@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="theme.css">
+<link rel="icon" type="image/svg+xml" href="venfit-logo.svg">
+<link rel="stylesheet" href="legal-ui.css">
+<title>벤핏 | 구매 어시스턴트</title>
+<style>
+  :root {
+    --blue: var(--action);
+    --blue-dark: var(--accent);
+    --blue-soft: var(--accent-wash);
+    --canvas: var(--paper);
+    font-family: Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    background: var(--canvas);
+    color: var(--ink);
+    font-size: 15px;
+  }
+  * { box-sizing: border-box; }
+  body { display: flex; flex-direction: column; height: 100dvh; margin: 0; }
+  button, input { font: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  h1, h2, h3, p { margin: 0; }
+  p { line-height: 1.65; word-break: keep-all; overflow-wrap: anywhere; }
+  svg { width: 19px; height: 19px; flex: none; }
+  .icon { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .topbar { background: var(--surface); border-bottom: 1px solid var(--line); }
+  .top-inner { max-width: 1440px; min-height: 72px; margin: auto; padding: 12px 38px; display: flex; align-items: center; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 11px; white-space: nowrap; }
+  .brand-logo { display: block; width: 34px; height: 34px; border-radius: 5px; flex: none; }
+  .brand-name { font-size: 24px; font-weight: 790; letter-spacing: -.07em; }
+  .brand-name span { color: var(--accent); }
+  .workspace { border-left: 1px solid var(--line); padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .top-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .demo { color: var(--blue-dark); font-size: 12px; font-weight: 720; background: var(--blue-soft); border-radius: 20px; padding: 6px 10px; white-space: nowrap; }
+  .erp-link { font-size: 13px; font-weight: 710; padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; }
+  .erp-link:hover { color: var(--blue-dark); background: var(--blue-soft); }
+  .reset { display: inline-flex; align-items: center; gap: 7px; }
+  .layout { margin: 0 auto; padding: 22px 28px; width: 100%; max-width: 1440px; min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(285px, 335px); gap: 20px; }
+  .chat, .guide { border: 1px solid var(--line); border-radius: 19px; min-width: 0; min-height: 0; }
+  .chat { overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; color: var(--chat-text); background: var(--chat-surface); box-shadow: 0 8px 30px #25347708; }
+  .chat-head { display: flex; align-items: center; gap: 13px; padding: 17px 25px; border-bottom: 1px solid var(--line); }
+  .avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--blue-soft); color: var(--blue-dark); flex: none; }
+  .chat-head .avatar { width: 42px; height: 42px; border-radius: 13px; }
+  .chat-head h1 { font-size: 17px; letter-spacing: -.035em; }
+  .chat-head p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .guide-toggle { display: none; }
+  .chat-log { position: relative; overflow-y: auto; padding: 18px 25px 22px; scrollbar-color: var(--line-strong) transparent; }
+  .chat-divider { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 13px; margin: 1px 0 18px; }
+  .chat-divider::before, .chat-divider::after { content: ""; height: 1px; background: var(--line); flex: 1; }
+  .turn { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .turn:not(.archived-turn) { animation: chat-turn-in 170ms ease-out; }
+    @keyframes chat-turn-in {
+      from { opacity: .55; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  }
+  .turn:last-child { margin-bottom: 0; }
+  .message { min-width: 0; width: min(100%, 660px); }
+  .message h2 { font-size: 12px; color: var(--muted); margin: 2px 0 6px; font-weight: 700; }
+  .reply { width: fit-content; max-width: 100%; padding: 9px 13px; border-radius: 18px; background: var(--chat-assistant-fill); font-size: 14px; }
+  .user { justify-content: flex-end; }
+  .user-message { min-width: 0; max-width: 90%; }
+  .user .reply { margin-left: auto; color: var(--chat-user-text); background: var(--chat-user-fill); }
+  .user .chat-timestamp { text-align: right; }
+  fieldset { border: 0; min-width: 0; padding: 0; margin: 9px 0 0; }
+  .card { border: 1px solid var(--line); border-radius: 13px; padding: 13px; background: var(--surface); }
+  .card h3 { font-size: 15px; margin-bottom: 7px; letter-spacing: -.025em; }
+  .card p { font-size: 13px; color: var(--muted); }
+  .card ol { margin: 8px 0; padding-inline-start: 20px; font-size: 13px; line-height: 1.65; }
+  .card .status-line { color: var(--success); }
+  .request-list { padding: 2px 13px; }
+  .request-heading { margin-top: 15px; }
+  .request { display: grid; grid-template-columns: 35px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; }
+  .request + .request { border-top: 1px solid var(--line); }
+  .request-icon { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 9px; color: var(--accent); background: var(--accent-wash); }
+  .request b { font-size: 14px; }
+  .request p { font-size: 12px; margin-top: 2px; }
+  button { border: 1px solid transparent; border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 710; min-height: 33px; }
+  .primary { background: var(--blue); color: white; }
+  .primary:hover:not(:disabled) { background: var(--action-hover); }
+  .secondary { background: var(--blue-soft); color: var(--blue-dark); }
+  .secondary:hover:not(:disabled) { background: var(--surface-hover); }
+  .quiet { background: var(--surface); color: var(--muted); border-color: var(--line); }
+  .quiet:hover:not(:disabled) { color: var(--blue-dark); background: var(--surface-hover); }
+  button:disabled { opacity: .55; }
+  .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+  .request-data { display: flex; flex-wrap: wrap; gap: 8px 21px; margin: 10px 0 0; }
+  .request-data div { display: grid; gap: 4px; }
+  .request-data dt { font-size: 12px; color: var(--muted); }
+  .request-data dd { margin: 0; font-weight: 690; font-size: 13px; }
+  .shortage { color: var(--error); }
+  .supplier-list { margin-top: 7px; }
+  .supplier-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: start; padding: 11px 1px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .supplier-row input { width: 17px; height: 17px; margin: 1px 2px 0 0; accent-color: var(--accent); }
+  .supplier-row b, .request b { overflow-wrap: anywhere; }
+  .supplier-summary { min-width: 0; cursor: pointer; }
+  .supplier-summary b { font-size: 14px; }
+  .supplier-reason, .supplier-terms { display: block; margin-top: 3px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+  .supplier-terms { font-size: 12px; }
+  .supplier-row .erp-link { justify-self: start; }
+  .contact { display: grid; gap: 5px 12px; grid-template-columns: minmax(70px, auto) minmax(0, 1fr); padding: 7px 0; align-items: center; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .quote-upload { display: grid; gap: 9px; margin-top: 10px; }
+  .quote-upload label { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }
+  .quote-upload :is(select, input) { font: inherit; width: 100%; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; }
+  .quote-upload button { justify-self: start; }
+  .contact span { overflow-wrap: anywhere; }
+  .status-line { margin-bottom: 10px; }
+  .table-scroll { overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+  th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-size: 12px; }
+  .quote-top { background: var(--surface-hover); }
+  .composer { border-top: 1px solid var(--line); padding: 12px 25px 13px; }
+  .composer-row { border: 1px solid var(--line); border-radius: 12px; padding: 5px; display: flex; align-items: center; gap: 5px; }
+  .composer-row:focus-within { border-color: var(--accent); }
+  .composer input { min-width: 0; width: 100%; border: 0; padding: 7px 9px; color: var(--ink); background: var(--surface); outline: none; }
+  .composer input::placeholder { color: var(--muted); }
+  .send { display: grid; place-items: center; width: 34px; padding: 0; flex: none; }
+  .hint { color: var(--muted); font-size: 11px; margin: 6px 1px 0; }
+  .guide { padding: 23px; background: var(--surface-raised); overflow-y: auto; }
+  .guide-heading { display: flex; align-items: center; gap: 9px; }
+  .guide-heading svg { color: var(--accent); }
+  .guide h2 { font-size: 18px; letter-spacing: -.035em; }
+  .step-count { color: var(--blue-dark); font-size: 12px; font-weight: 740; margin-left: auto; white-space: nowrap; }
+  .progress { display: flex; gap: 4px; margin: 15px 0 17px; }
+  .progress span { height: 4px; flex: 1; border-radius: 4px; background: var(--line); }
+  .progress .reached { background: var(--blue); }
+  .step-detail { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--accent-wash); margin-bottom: 18px; }
+  .step-detail h3 { font-size: 15px; margin-bottom: 5px; letter-spacing: -.025em; }
+  .step-detail p { font-size: 12px; color: var(--muted); }
+  .guide-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+  .guide-list li { display: flex; align-items: center; gap: 11px; padding: 6px 7px; min-height: 37px; font-size: 13px; color: var(--muted); border-radius: 8px; }
+  .guide-list .current { color: var(--blue-dark); background: var(--accent-wash); font-weight: 740; }
+  .guide-list .done { color: var(--muted); }
+  .step-number { width: 23px; height: 23px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); font-size: 11px; flex: none; }
+  .current .step-number { background: var(--blue); color: #fff; border-color: var(--accent); }
+  .done .step-number { background: var(--accent-wash); color: var(--blue-dark); border-color: var(--accent-wash); }
+  .guide-note { color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px; font-size: 11px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  @media (max-width: 960px) {
+    .layout { padding: 20px; gap: 14px; grid-template-columns: minmax(0, 1fr) 265px; }
+    .top-inner { padding-inline: 20px; }
+    .guide { padding: 16px; }
+    .chat-head, .chat-log, .composer { padding-inline: 17px; }
+  }
+  @media (max-width: 720px) {
+    .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; padding: 8px; gap: 8px; }
+    .top-inner { min-height: 61px; gap: 8px; padding: 8px 12px; }
+    .top-actions { gap: 7px; }
+    .workspace, .layout:not(.show-guide) .guide { display: none; }
+    .guide { max-height: min(34dvh, 300px); }
+    .guide-toggle { display: inline-block; margin-left: auto; flex: none; white-space: nowrap; }
+    .guide-toggle[aria-expanded="true"] { color: var(--blue-dark); background: var(--blue-soft); }
+    .chat, .guide { border-radius: 10px; }
+    .chat-head { padding-block: 10px; }
+    .composer input, .contact input { font-size: 16px; }
+  }
+  @media (max-width: 480px) {
+    .top-inner { min-height: 52px; flex-wrap: wrap; }
+    .brand-name { font-size: 21px; }
+    .top-actions .demo, .reset svg { display: none; }
+    .brand { gap: 6px; }
+    .brand-logo { width: 24px; height: 24px; }
+    .top-actions { margin-left: auto; flex-wrap: wrap; }
+    .chat-head, .chat-log, .composer { padding-inline: 10px; }
+    .chat-head { gap: 8px; }
+    .chat-head .avatar { width: 32px; height: 32px; }
+    .chat-head h1 { font-size: 15px; }
+    .chat-head p { display: none; }
+    .turn { gap: 6px; }
+    .turn .avatar { width: 27px; height: 27px; }
+    .request { grid-template-columns: minmax(0, 1fr) auto; }
+    .request-icon { display: none; }
+    .supplier-row { grid-template-columns: auto minmax(0, 1fr); gap: 5px 8px; }
+    .supplier-row .erp-link { grid-column: 2; }
+  }
+  @media (max-height: 520px) {
+    .layout { padding-block: 6px; }
+    .top-inner { min-height: 48px; padding-block: 5px; }
+    .chat-head, .composer { padding-block: 6px; }
+    .hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M19 4H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2v3l5-3h7a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z"/><path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="2.8"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></symbol>
+  <symbol id="i-steps" viewBox="0 0 24 24"><path d="M10 5h10M10 12h10m-10 7h10M4 5h.01M4 12h.01M4 19h.01"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1 6m-1-6V5m0 6h6"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+</svg>
+<header class="topbar">
+  <div class="top-inner">
+    <div class="brand"><img class="brand-logo" src="venfit-logo.svg" alt="" width="34" height="34"><span class="brand-name">Ven<span>:</span>Fit</span></div>
+    <span class="workspace">구매 업무</span>
+    <div class="top-actions">
+      <a id="erp-return" class="quiet erp-link" href="/#procurement">ERP 구매함</a>
+      <span class="demo">시연 모드</span>
+      <button class="quiet reset" type="button" id="reset"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>처음부터</button>
+    </div>
+  </div>
+</header>
+<main class="layout">
+  <section class="chat" aria-labelledby="chat-title">
+    <header class="chat-head">
+      <span class="avatar"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></span>
+      <div><h1 id="chat-title">벤핏 구매 어시스턴트</h1><p>구매요청 확인부터 견적 비교와 발주까지</p></div>
+      <button class="quiet guide-toggle" type="button" aria-expanded="false" aria-controls="scenario-guide">진행 안내</button>
+    </header>
+    <div id="log" class="chat-log" role="log" aria-label="채팅 기록" tabindex="0"></div>
+    <form class="composer" id="composer">
+      <label class="sr-only" for="prompt">메시지</label>
+      <div class="composer-row">
+        <input id="prompt" placeholder="예: 구매 요청 목록 보여줘" autocomplete="off" maxlength="160" required>
+        <button class="primary send" type="submit" aria-label="메시지 보내기"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
+      </div>
+      <p class="hint">채팅 속 버튼을 누르거나 요청 번호를 입력해 시연을 시작할 수 있어요.</p>
+    </form>
+  </section>
+  <aside class="guide" id="scenario-guide" aria-labelledby="guide-title">
+    <div class="guide-heading"><svg class="icon" aria-hidden="true"><use href="#i-steps"/></svg><h2 id="guide-title">시나리오 안내</h2><span class="step-count" id="step-count"></span></div>
+    <div class="progress" id="progress" aria-hidden="true"></div>
+    <div class="step-detail" id="step-detail" aria-live="polite"></div>
+    <ol class="guide-list" id="step-list"></ol>
+    <p class="guide-note">기존 거래처와 신규 후보에게 견적을 요청할 수 있어요. 업체 등록과 발주는 ERP에서 처리합니다.</p>
+  </aside>
+</main>
+<script src="api.js"></script>
+<script src="chat-history.js"></script>
+<script src="legal-ui.js"></script>
+<script>
+  const guideToggle = document.querySelector('.guide-toggle');
+  guideToggle.addEventListener('click', () => {
+    const expanded = document.querySelector('.layout').classList.toggle('show-guide');
+    guideToggle.setAttribute('aria-expanded', String(expanded));
+  });
+
+  let requests = [], suppliers = [], erp, busy = false;
+  const params = new URLSearchParams(location.search);
+  const linkedRequest = params.get('request');
+  const conversationId = params.get('conversation');
+  const workHistory = conversationId ? createChatHistory('buyer-demo', 'work') : null;
+  const savedConversation = workHistory?.get(conversationId);
+  let conversation = savedConversation || { id: conversationId, title: '구매 작업', request: linkedRequest, messages: [], updated: 0 };
+  let restoringConversation = Boolean(savedConversation);
+  const steps = [
+    ['요청 선택', '요청 부서에서 접수한 부품 구매·수리 요청을 선택하세요.'],
+    ['요청 검토', '품목, 규격, 수량, 희망 일정을 확인하고 요청 검토를 완료하세요.'],
+    ['견적요청 대상 추천', 'ERP 거래처와 신규 공급 후보를 확인하고 견적을 받을 업체를 선택하세요.'],
+    ['견적요청 발송', '메일 초안을 확인하고 ERP 테스트 발송을 승인하세요.'],
+    ['회신 확인 및 견적 입력', '업체 회신을 받은 뒤 PDF를 올리거나 ERP에 단가와 납기를 입력하세요.'],
+    ['견적 비교 및 ERP 전달', '저장된 회신 견적을 비교하세요. 조건 조정이 필요하면 협상 가이드로 검토할 수 있어요.'],
+  ];
+  const log = document.getElementById('log');
+  const prompt = document.getElementById('prompt');
+  const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const money = new Intl.NumberFormat('ko-KR');
+  let stage, requestIndex, selected, rfqId, finished;
+  const returnLink = document.getElementById('erp-return');
+  const approvalKeys = new Map();
+
+  async function approveErp(action, details) {
+    const path = `requests/${currentRequest().id}/approvals`;
+    const operation = JSON.stringify([path, action, details]);
+    if (!approvalKeys.has(operation)) approvalKeys.set(operation, crypto.randomUUID());
+    const result = await erpApi(path, { key: approvalKeys.get(operation), action, details });
+    return result.data;
+  }
+
+  function icon(name) {
+    return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  }
+
+  function button(label, action, value = '', style = 'primary', accessibleLabel = label) {
+    return `<button type="button" class="${style}" data-action="${action}" data-value="${escapeHtml(value)}" aria-label="${escapeHtml(accessibleLabel)}">${label}</button>`;
+  }
+
+  function safeText(value) {
+    const span = document.createElement('span');
+    span.textContent = value;
+    return span.innerHTML;
+  }
+
+  function setStep(index, complete = false) {
+    stage = index;
+    document.getElementById('step-count').textContent = complete ? '시연 완료' : `${index + 1} / ${steps.length}`;
+    document.getElementById('step-detail').innerHTML = complete
+      ? '<h3>구매 작업 완료</h3><p>구매요청 목록에서 다른 요청을 열 수 있어요.</p>'
+      : `<h3>${steps[index][0]}</h3><p>${steps[index][1]}</p>`;
+    document.getElementById('progress').innerHTML = steps.map((_, i) => `<span class="${i <= index ? 'reached' : ''}"></span>`).join('');
+    document.getElementById('step-list').innerHTML = steps.map(([title], i) => {
+      const done = complete || i < index;
+      const current = !complete && i === index;
+      return `<li class="${done ? 'done' : current ? 'current' : ''}" ${current ? 'aria-current="step"' : ''}><span class="step-number" aria-hidden="true">${done ? '✓' : i + 1}</span>${title}${done ? '<span class="sr-only">완료</span>' : ''}</li>`;
+    }).join('');
+    const placeholders = ['예: PR-0002 진행', '예: 등록 거래처 조회', '선택할 업체의 체크박스를 표시해 주세요', '수신 주소를 확인한 뒤 발송을 승인해 주세요', '예: 저장된 견적 불러오기', '예: 견적 결과를 ERP로 전달해줘'];
+    prompt.placeholder = complete ? '예: 구매 요청 목록' : placeholders[index];
+  }
+
+  function isReadingLatest() {
+    const tail = log.lastElementChild;
+    const previous = tail?.classList.contains('user') ? tail.previousElementSibling : tail;
+    if (!previous?.classList.contains('turn')) return true;
+    const visibleEnd = log.scrollTop + log.clientHeight;
+    return visibleEnd >= previous.offsetTop + Math.min(previous.offsetHeight, 40);
+  }
+
+  function turnMarkup(role, html, sentAt, card = '', archived = false) {
+    const archiveClass = archived ? ' archived-turn' : '';
+    const timestamp = chatTimestamp(sentAt)?.outerHTML || '';
+    if (role === 'user') {
+      return `<article class="turn user${archiveClass}"><div class="user-message"><p class="reply"><span class="sr-only">나: </span>${html}</p>${timestamp}</div></article>`;
+    }
+    return `<article class="turn${archiveClass}"><span class="avatar">${icon('chat')}</span><div class="message"><h2>벤핏</h2><p class="reply">${html}</p>${card ? `<fieldset><legend class="sr-only">이 메시지에서 할 수 있는 작업</legend>${card}</fieldset>` : ''}${timestamp}</div></article>`;
+  }
+
+  function saveMessage(role, text, sentAt) {
+    if (!workHistory || restoringConversation || !text.trim()) return;
+    const stored = workHistory.get(conversationId);
+    if (!stored && (savedConversation || conversation.updated || role === 'assistant')) return;
+    conversation = workHistory.save({
+      ...conversation,
+      title: stored?.customTitle ? stored.title : conversation.title,
+      customTitle: stored?.customTitle,
+      messages: [...(stored?.messages ?? conversation.messages), { role, text, sentAt }],
+    });
+  }
+
+  function attachRequest(request) {
+    if (!workHistory || !request) return;
+    conversation = { ...conversation, request: request.id,
+      title: conversation.customTitle ? conversation.title : `${request.id} · ${request.name}` };
+  }
+
+  function say(text, card = '', focus = true) {
+    const follow = log.clientHeight > 0 && isReadingLatest();
+    const sentAt = Date.now();
+    log.insertAdjacentHTML('beforeend', turnMarkup('assistant', text, sentAt, card));
+    const latest = log.lastElementChild;
+    saveMessage('assistant', latest.querySelector('.reply').textContent, sentAt);
+    if (!follow) return;
+    if (focus) {
+      const control = latest.querySelector('button, input');
+      if (control) control.focus({ preventScroll: true });
+    }
+    const top = latest.offsetHeight > log.clientHeight - 24 ? latest.offsetTop - 12 : log.scrollHeight;
+    log.scrollTo({ top, behavior: motionPreference.matches ? 'instant' : 'smooth' });
+  }
+
+  function advance(message) {
+    const active = log.querySelector('fieldset:not(:disabled)');
+    if (active) active.disabled = true;
+    if (!restoringConversation) userMessage(message);
+  }
+
+  function userMessage(message) {
+    const sentAt = Date.now();
+    log.insertAdjacentHTML('beforeend', turnMarkup('user', safeText(message), sentAt));
+    saveMessage('user', message, sentAt);
+  }
+
+  function currentRequest() {
+    return requests[requestIndex];
+  }
+
+  async function showRequests(focus = false, openId = null, created = []) {
+    requestIndex = null;
+    selected = [];
+    rfqId = null;
+    finished = false;
+    const archive = conversation.messages.map(({ role, text, sentAt }) =>
+      turnMarkup(role, safeText(text), sentAt, '', true)).join('');
+    log.innerHTML = (archive ? `<div class="chat-divider">이전 대화</div>${archive}` : '') +
+      '<div class="chat-divider">구매요청 처리</div>';
+    log.scrollTop = log.scrollHeight;
+    returnLink.href = '/#procurement';
+    returnLink.textContent = 'ERP 구매함';
+    setStep(0);
+    erp = await erpApi('erp');
+    suppliers = erp.candidates;
+    requests = erp.requests.filter(item => ['submitted', 'reviewed', 'quoted'].includes(item.status));
+    const index = requests.findIndex(item => item.id === openId);
+    const order = erp.orders.find(item => item.request === openId);
+    attachRequest(erp.requests.find(item => item.id === openId));
+    if (!restoringConversation || (index === -1 && !order)) {
+      showRequestList(created, focus && !openId);
+    }
+    if (!openId) return;
+    if (index !== -1) {
+      await showRequest(index);
+      return;
+    }
+    if (order) {
+      setReturnLink(order.request);
+      finished = true;
+      setStep(5, true);
+      say(`이미 ERP에서 ${order.id} 발주서를 생성한 구매요청이에요.`, `<div class="card">${erpDetailLink(order.id, 'ERP에서 발주 확인 ↗')}</div>`);
+      return;
+    }
+    say('해당 요청을 진행하려면 ERP 구매함에서 검토를 완료해 주세요.');
+  }
+
+  function showRequestList(created, focus) {
+    const label = item => {
+      if (item.transfer) return 'ERP 전달 완료';
+      if (item.status === 'quoted') return '견적요청 발송';
+      if (!item.sourcing) return '후보 조회 필요';
+      return item.sourcing.candidate_count ? `신규 후보 ${item.sourcing.candidate_count}곳 확인` : '신규 후보 없음';
+    };
+    const rows = requests.map((item, i) => `<div class="request"><span class="request-icon">${icon('doc')}</span>
+      <div><b>${item.id} · ${safeText(item.name)} ${safeText(item.spec)}</b><p>${safeText(item.line)} · ${item.kind === 'repair' ? '수리' : '구매'} · ${item.quantity}개 · ${label(item)}</p></div>
+      <button type="button" class="secondary" data-action="request" data-value="${i}" aria-label="${item.id} 진행">열기</button></div>`).join('');
+    const message = created.length ? `더미 요청 ${created.length}건을 접수했어요.` : `안녕하세요. 처리할 구매·수리 요청이 ${requests.length}건 있어요. 어떤 요청을 살펴볼까요?`;
+    say(message, `<div class="card"><div class="actions">${button('더미 구매요청 만들기', 'create-demo')}${button('요청 새로 불러오기', 'reset', '', 'quiet')}</div>
+      ${rows || '<p class="request-heading">진행할 요청이 없어요.</p>'}</div>`, focus);
+  }
+
+  async function createDemoRequests() {
+    const created = await erpApi('demo/requests', {});
+    userMessage('더미 구매요청을 만들어줘');
+    await showRequests(true, null, created);
+  }
+
+  function setReturnLink(id) {
+    returnLink.href = `/#procurement/${id}`;
+    returnLink.textContent = 'ERP 요청 상세';
+  }
+
+  function erpDetailLink(id, label = 'ERP에서 요청 상세 확인 ↗') {
+    return `<a class="quiet erp-link" href="/#procurement/${id}">${label}</a>`;
+  }
+
+  async function showRequest(index) {
+    requestIndex = index;
+    const request = currentRequest();
+    attachRequest(request);
+    setReturnLink(request.id);
+    advance(`${request.id} 진행`);
+    if (request.transfer) {
+      showTransfer(await erpApi(`quote-transfers/${request.transfer}`));
+      return;
+    }
+    if (request.status === 'quoted') {
+      await showQuoteEntry(erp.rfqs.find(rfq => rfq.request === request.id).id);
+      return;
+    }
+    setStep(1);
+    say(`이 요청의 품목과 수량을 확인했어요. 견적요청 대상 업체를 조회할까요?`, `<div class="card">
+      <h3>${request.id} · ${safeText(request.name)}</h3>
+      <dl class="request-data"><div><dt>요청 유형</dt><dd>${request.kind === 'repair' ? '수리 가능 여부' : '구매'}</dd></div><div><dt>규격</dt><dd>${safeText(request.spec)}</dd></div><div><dt>요청 수량</dt><dd>${request.quantity}개</dd></div><div><dt>희망 일정</dt><dd>${request.urgent ? 'ASAP' : request.date}</dd></div></dl>
+      <div class="actions">${button(request.status === 'submitted' ? '검토 완료하고 후보 조회' : '견적요청 후보 조회', 'search')}</div></div>`);
+  }
+
+  async function showCandidates() {
+    const request = currentRequest();
+    if (request.status === 'submitted') {
+      await erpApi(`requests/${request.id}/review`, {});
+      request.status = 'reviewed';
+    }
+    const result = await erpApi(`requests/${request.id}/sourcing`, {});
+    const catalog = request.catalog_terms || {};
+    const matches = erp.candidates.filter(vendor => catalog[vendor.id]);
+    suppliers = [...(matches.length || result.candidates.length ? matches : erp.candidates), ...result.candidates];
+    const rows = suppliers.map(vendor => {
+      const terms = catalog[vendor.id];
+      return `<label class="supplier-row">
+        <input type="checkbox" name="candidate" value="${safeText(vendor.id)}" ${vendor.business || (!result.candidates.length && terms) ? 'checked' : ''}>
+        <span class="supplier-summary"><b>${safeText(vendor.name)}</b> · ${vendor.business ? '신규 후보' : '등록 거래처'}
+        <span class="supplier-terms">${safeText(vendor.email)}${vendor.business ? ' · 예시 사업자번호 ' + safeText(vendor.business) : ''}</span>
+        ${terms && request.kind !== 'repair' ? `<span class="supplier-terms">ERP 기준 단가 ${money.format(terms.price)}원 · 예상 납기 ${terms.days}일</span>` : ''}</span></label>`;
+    }).join('');
+    const reasons = suppliers.map(vendor => `<li><b>${safeText(vendor.name)}</b> · ${safeText(vendor.reason || (catalog[vendor.id] ? 'ERP에 같은 품목의 공급 조건이 있어요.' : '공급 가능 여부를 견적에서 확인해야 해요.'))}</li>`).join('');
+    advance('견적요청 후보를 조회해줘');
+    setStep(2);
+    const discovery = result.candidates.length ? `신규 후보 ${result.candidates.length}곳을 확인했어요.` : '신규 업체도 확인했지만 같은 품목의 후보를 찾지 못했어요.';
+    say(`같은 품목을 취급하는 기존 거래처가 ${result.existing_count}곳이에요. ${discovery}${result.notified ? ' 구매 담당자 알림이 기록됐어요.' : ''}`, `<div class="card">
+      <h3>견적요청 대상 <span id="vendor-count">${suppliers.filter(vendor => vendor.business || (!result.candidates.length && catalog[vendor.id])).length}곳 선택</span></h3>
+      <div class="supplier-list">${rows || '<p>이 요청에서 확인할 수 있는 업체가 없어요.</p>'}</div>
+      ${rows ? `<details><summary>추천 근거 보기</summary><ul>${reasons}</ul></details>
+      <div class="actions">${button('견적요청 메일 작성', 'confirm-vendors')}${button('선택 해제', 'clear-vendors', '', 'quiet')}</div>` : ''}</div>`);
+  }
+
+  function confirmVendors() {
+    const ids = [...log.querySelectorAll('fieldset:not(:disabled) input[name="candidate"]:checked')].map(input => input.value);
+    if (!ids.length) { say('견적요청을 보낼 업체를 선택해 주세요.'); return; }
+    selected = suppliers.filter(vendor => ids.includes(vendor.id));
+    const item = currentRequest();
+    const subject = `[${item.kind === 'repair' ? '수리 가능 여부·견적 요청' : '견적 요청'}] ${item.name}`;
+    advance(`${selected.map(vendor => vendor.name).join(', ')}에 견적요청 메일을 작성해줘`);
+    setStep(3);
+    say('견적요청 메일을 작성했어요. ERP에서 업체별로 발송할까요?', `<div class="card"><h3>견적요청 메일 초안</h3>
+      ${selected.map(vendor => `<div class="contact"><b>${safeText(vendor.name)}</b><span>${safeText(vendor.email)}</span></div>`).join('')}
+      <p><b>${safeText(subject)}</b></p><p>${safeText(item.name)} (${safeText(item.spec)}) ${item.quantity}개의 ${item.kind === 'repair' ? '수리 가능 여부와 견적' : '구매 견적'}을 요청합니다. 희망 일정 ${item.urgent ? 'ASAP' : item.date} 기준 단가와 예상 소요 일정을 PDF로 회신해 주세요.</p>
+      <div class="actions">${button('이메일 발송 승인', 'send-rfq')}</div></div>`);
+  }
+
+  async function sendRfq() {
+    const { quantity, date, reason } = currentRequest();
+    const rfq = await approveErp('send_rfq', { suppliers: selected.map(item => item.id), request: { quantity, date, reason } });
+    advance('견적요청 이메일 발송을 승인할게');
+    await showQuoteEntry(rfq.id);
+  }
+
+  async function showQuoteEntry(id) {
+    rfqId = id;
+    const rfq = await erpApi(`rfqs/${id}`);
+    const received = rfq.recipients.filter(vendor => vendor.received);
+    setStep(4);
+    const rows = rfq.recipients.map(vendor => `<div class="contact"><b>${safeText(vendor.name)}</b>
+      <span>${vendor.received ? safeText(vendor.name) + '_견적서.pdf · 더미 회신' : '회신 대기'} · ${safeText(vendor.email)}</span></div>`).join('');
+    const options = rfq.recipients.map(vendor => `<option value="${safeText(vendor.supplier)}">${safeText(vendor.name)}</option>`).join('');
+    say(`${id} 견적요청을 확인했어요. ${received.length ? `업체 회신 ${received.length}건이 도착했어요.` : '테스트 발송 기록이 있고 회신을 기다리고 있어요.'}`, `<div class="card">
+      <h3>업체별 발송·회신</h3>${rows}
+      <div class="actions">${received.length < rfq.recipients.length ? button('더미 회신 받기', 'receive') : ''}
+        <a class="quiet erp-link" href="/#mail/${id}">테스트 수신함 확인 ↗</a></div></div>
+      <div class="card"><h3>PDF 견적서 첨부</h3><form class="quote-upload">
+        <label>회신 업체 <select name="supplier" required>${options}</select></label>
+        <label>PDF 파일 <input type="file" name="file" accept=".pdf,application/pdf" required></label>
+        <button class="secondary" type="submit">PDF에서 견적 읽기</button></form>
+        <div class="actions">${received.length ? button('데모 견적 일괄 입력', 'demo-quotes') : ''}
+        <a class="quiet erp-link" href="/#procurement/${currentRequest().id}/manual">ERP에서 직접 입력 ↗</a>
+        ${button('저장된 견적 비교', 'compare', '', 'secondary')}</div></div>`);
+  }
+
+  async function receiveReplies() {
+    await approveErp('demo_receive_replies', {});
+    advance('더미 회신을 확인할게');
+    await showQuoteEntry(rfqId);
+  }
+
+  async function uploadPdf(form) {
+    const fields = new FormData(form);
+    const file = fields.get('file');
+    const query = new URLSearchParams({ supplier: fields.get('supplier'), filename: file.name, key: crypto.randomUUID() });
+    const result = await erpApi(`requests/${currentRequest().id}/quotes/pdf?${query}`, file);
+    say(`${safeText(file.name)}에서 단가 ${money.format(result.price)}원과 예상 납기 ${result.days}일을 읽어 ERP에 저장했어요.`);
+  }
+
+  async function compareQuotes() {
+    const [quotes, rfq] = await Promise.all([erpApi(`requests/${currentRequest().id}/quotes`), erpApi(`rfqs/${rfqId}`)]);
+    if (!quotes.length) throw new Error('저장된 견적이 없어요. PDF를 올리거나 ERP에서 단가·납기를 입력해 주세요.');
+    selected = quotes;
+    advance('ERP에 저장된 견적을 비교할게');
+    setStep(5);
+    const request = currentRequest();
+    const lowest = quotes.reduce((best, quote) => quote.price < best.price ? quote : best);
+    const baseline = Math.min(...Object.values(request.catalog_terms || {}).map(terms => terms.price));
+    const name = supplier => rfq.recipients.find(vendor => vendor.supplier === supplier)?.name || supplier;
+    const percent = request.kind === 'purchase' && Number.isFinite(baseline) ? Math.round((baseline - lowest.price) / baseline * 100) : 0;
+    const comparison = percent > 0 ? `${safeText(name(lowest.supplier))}의 단가가 기존 ERP 기준 단가보다 ${percent}% 낮아요.` : '업체별 실제 회신의 단가와 납기를 확인해 주세요.';
+    const rows = quotes.map(quote => {
+      const vendor = name(quote.supplier);
+      return `<tr><td><div class="legal-quote-supplier"><b>${safeText(vendor)}</b>
+        ${button('협상 가이드', 'negotiation-guide', quote.supplier, 'secondary', `${vendor} 협상 가이드`)}</div></td>
+        <td>${money.format(quote.price)}원</td><td>${money.format(quote.price * request.quantity)}원</td><td>${quote.days}일</td></tr>`;
+    }).join('');
+    say(`회신 견적 ${quotes.length}건을 비교했어요. ${comparison}`, `<div class="card"><h3>업체별 견적 비교</h3><div class="table-scroll">
+      <table><thead><tr><th scope="col">업체</th><th scope="col">단가</th><th scope="col">합계</th><th scope="col">예상 납기</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <section class="legal-negotiation" hidden>
+        <h3>협상 가이드</h3>
+        <form class="legal-negotiation-form" data-request="${escapeHtml(request.id)}">
+          <label>거래 유형 <select name="trade_type">
+            <option value="unknown">아직 확인하지 못했어요</option><option value="goods">기성품 구매</option>
+            <option value="manufacturing">주문 제작</option><option value="repair">수리 위탁</option><option value="other">기타</option>
+          </select></label>
+          <label>단가 확정 여부 <select name="price_status">
+            <option value="unknown">아직 확인하지 못했어요</option><option value="unagreed">견적 협의 중</option>
+            <option value="agreed">이미 단가를 확정했어요</option>
+          </select></label>
+          <label class="legal-wide">조건 조정 사유 (선택)<input name="reason" maxlength="500" placeholder="예: 발주 수량 변경"></label>
+          <label class="legal-wide">검토할 메일 문구 (선택)<textarea name="draft" maxlength="2000"></textarea></label>
+          <button type="submit" class="primary">협상안 검토</button>
+        </form>
+        <p class="legal-progress" role="status"></p>
+        <div class="legal-negotiation-result" aria-live="polite"></div>
+      </section>
+      <div class="actions">${button('전체 견적 결과 ERP 전달 승인', 'transfer')}${button('회신·견적 입력 다시 보기', 'quote-entry', '', 'quiet')}</div></div>`);
+  }
+
+  function openNegotiationGuide(control) {
+    const section = control.closest('.card').querySelector('.legal-negotiation');
+    const form = section.querySelector('form');
+    if (form.dataset.supplier !== control.dataset.value) {
+      form.reset();
+      form.dataset.supplier = control.dataset.value;
+      section.querySelector('.legal-negotiation-result').replaceChildren();
+      section.querySelector('.legal-progress').textContent = '';
+    }
+    const vendor = control.closest('.legal-quote-supplier').querySelector('b').textContent;
+    section.querySelector('h3').textContent = `${vendor} 협상 가이드`;
+    section.hidden = false;
+    form.elements.trade_type.focus();
+  }
+
+  async function reviewNegotiation(form) {
+    if (form.dataset.sending) return;
+    const section = form.closest('.legal-negotiation');
+    const progress = section.querySelector('.legal-progress');
+    const output = section.querySelector('.legal-negotiation-result');
+    const controls = form.closest('.card').querySelectorAll('[data-action="negotiation-guide"]');
+    const submit = form.querySelector('button[type="submit"]');
+    const fields = new FormData(form);
+    const initial = JSON.stringify([...fields]);
+    const payload = { ...Object.fromEntries(fields), supplier: form.dataset.supplier };
+    form.dataset.sending = 'true';
+    submit.disabled = true;
+    controls.forEach(control => { control.disabled = true; });
+    output.replaceChildren();
+    progress.textContent = '견적 조건과 법령 근거를 검토하는 중이에요.';
+    try {
+      const result = await requestLegal(`requests/${form.dataset.request}/legal/negotiation`, payload);
+      if (!form.isConnected || form.closest('fieldset').disabled) return;
+      if (initial !== JSON.stringify([...new FormData(form)])) {
+        progress.textContent = '입력한 내용이 바뀌었어요. 다시 검토해 주세요.';
+        return;
+      }
+      const answer = document.createElement('p');
+      answer.textContent = result.answer;
+      output.append(answer, legalAnswerDetails(result));
+      progress.textContent = '';
+    } catch (error) {
+      progress.textContent = error.message;
+    } finally {
+      delete form.dataset.sending;
+      submit.disabled = false;
+      controls.forEach(control => { control.disabled = false; });
+    }
+  }
+
+  async function transferQuotes() {
+    const receipt = await approveErp('transfer_quotes', { quotes: selected });
+    advance('회신 견적 전체를 ERP로 전달해줘');
+    showTransfer(receipt);
+  }
+
+  function showTransfer(receipt) {
+    finished = true;
+    setStep(5, true);
+    const labels = { registered: '업체 등록', ordered: '발주', received: '입고' };
+    const events = receipt.erp_events.map(event => `<li>${labels[event.kind]} · ${safeText(event.reference)}</li>`).join('');
+    say(`회신 견적 ${receipt.quotes.length}건을 ERP에 전달했어요. 이후 업체 등록과 발주는 ERP에서 진행해요.`, `<div class="card">
+      <h3>ERP 견적 전달 ${receipt.id}</h3><h4>ERP 후속 상태</h4>${events ? `<ul>${events}</ul>` : '<p>수신한 ERP 후속 상태가 없어요.</p>'}
+      <div class="actions">${erpDetailLink(receipt.id, 'ERP 전달 내역 확인 ↗')}
+      ${button('후속 상태 새로 불러오기', 'refresh-transfer', receipt.id, 'quiet')}
+      ${button('다른 구매요청 보기', 'reset', '', 'secondary')}</div></div>`);
+  }
+
+  function updateCandidateCount() {
+    const card = document.getElementById('vendor-count');
+    const choices = card.closest('.card');
+    const count = choices.querySelectorAll('input:checked').length;
+    card.textContent = `${count}곳 선택`;
+    choices.querySelector('[data-action="confirm-vendors"]').disabled = count === 0;
+  }
+
+  async function perform(action) {
+    if (busy) return;
+    busy = true;
+    log.setAttribute('aria-busy', 'true');
+    try {
+      await action();
+    } catch (error) {
+      say(safeText(error.message), '', false);
+    } finally {
+      busy = false;
+      log.setAttribute('aria-busy', 'false');
+    }
+  }
+
+  log.addEventListener('click', event => {
+    const control = event.target.closest('button[data-action]');
+    if (!control || busy) return;
+    const { action, value } = control.dataset;
+    switch (action) {
+      case 'request': perform(() => showRequest(Number(value))); break;
+      case 'create-demo': perform(createDemoRequests); break;
+      case 'search': perform(showCandidates); break;
+      case 'confirm-vendors': confirmVendors(); break;
+      case 'clear-vendors':
+        log.querySelectorAll('fieldset:not(:disabled) input[name="candidate"]').forEach(input => { input.checked = false; });
+        updateCandidateCount();
+        break;
+      case 'send-rfq': perform(sendRfq); break;
+      case 'receive': perform(receiveReplies); break;
+      case 'demo-quotes': perform(async () => { await approveErp('demo_record_quotes', {}); await compareQuotes(); }); break;
+      case 'compare': perform(compareQuotes); break;
+      case 'negotiation-guide': openNegotiationGuide(control); break;
+      case 'quote-entry': perform(async () => { advance('회신·견적 입력을 다시 볼게'); await showQuoteEntry(rfqId); }); break;
+      case 'transfer': perform(transferQuotes); break;
+      case 'refresh-transfer': perform(async () => { advance('ERP 후속 상태를 확인할게'); showTransfer(await erpApi(`quote-transfers/${value}`)); }); break;
+      case 'reset': perform(() => showRequests(true)); break;
+    }
+  });
+
+  log.addEventListener('submit', event => {
+    if (event.target.matches('.quote-upload')) {
+      event.preventDefault();
+      perform(() => uploadPdf(event.target));
+    } else if (event.target.matches('.legal-negotiation-form')) {
+      event.preventDefault();
+      reviewNegotiation(event.target);
+    }
+  });
+
+  log.addEventListener('input', event => {
+    const form = event.target.closest('.legal-negotiation-form');
+    if (!form || form.dataset.sending) return;
+    const section = form.closest('.legal-negotiation');
+    const output = section.querySelector('.legal-negotiation-result');
+    if (output.firstChild) {
+      output.replaceChildren();
+      section.querySelector('.legal-progress').textContent = '입력한 내용이 바뀌었어요. 다시 검토해 주세요.';
+    }
+  });
+
+  log.addEventListener('change', event => {
+    if (event.target.name === 'candidate') updateCandidateCount();
+  });
+
+  document.getElementById('reset').addEventListener('click', () => {
+    prompt.value = '';
+    perform(() => showRequests(true));
+  });
+
+  document.getElementById('composer').addEventListener('submit', event => {
+    event.preventDefault();
+    const text = prompt.value.trim();
+    if (!text || busy) return;
+    prompt.value = '';
+    const request = text.match(/^(PR-\d{4,10})\s*(?:진행|선택)?$/i);
+    if (stage === 0 && request) {
+      const index = requests.findIndex(item => item.id === request[1].toUpperCase());
+      if (index !== -1) return perform(() => showRequest(index));
+    }
+    if ((stage === 0 || finished) && /목록|다른\s*(?:업무|구매)/.test(text)) return perform(() => showRequests(true));
+    if (stage === 1 && /조회|진행/.test(text)) return perform(showCandidates);
+    if (stage === 2 && /메일|견적/.test(text)) return confirmVendors();
+    if (stage === 3 && /발송|보내/.test(text)) return perform(sendRfq);
+    if (stage === 4 && /견적.*(?:불러|비교)/.test(text)) return perform(compareQuotes);
+    if (stage === 5 && !finished && /전달|전송/.test(text)) return perform(transferQuotes);
+    userMessage(text);
+    say(`지금은 ${finished ? '시연을 마쳤어요. 다른 요청은 구매요청 목록에서 시작할 수 있어요.' : `‘${steps[stage][0]}’ 단계예요. 채팅에 표시된 버튼으로 진행할 수 있어요.`}`, '', false);
+  });
+
+  perform(() => showRequests(false, linkedRequest || conversation.request)).finally(() => {
+    restoringConversation = false;
+  });
+</script>
+</body>
+</html>
