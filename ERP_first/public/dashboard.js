@@ -115,15 +115,15 @@ function buyerOverview(state, receiving, today) {
   return metrics + dashboardRegisters(requests + deliveries, procurementChart(state.requests) + orders);
 }
 
-function operatorOverview(state, receiving) {
+function operatorOverview(state, receiving, department) {
   const shortages = state.jobs.filter(job => job.stock < job.need).sort((a, b) => (b.need - b.stock) - (a.need - a.stock));
-  const openRequests = state.requests.filter(item => item.status !== 'ordered');
+  const openRequests = state.requests.filter(item => item.status !== 'ordered' && !item.transfer);
   const inspections = receiving.receipts.filter(receipt => receipt.inspected === null);
   const metrics = dashboardMetrics([
     ['작업지시', state.jobs.length, 'production', 'work', '등록된 작업 기준'],
     ['자재 부족 작업', shortages.length, 'production/shortages', 'stock', '필요 수량이 현재고보다 많음', true],
-    ['진행 중 구매요청', openRequests.length, 'my-requests/open', 'requests', '접수부터 발주 전까지'],
-    ['검수 대기', inspections.length, 'receipt/inspect', 'receipt', '도착 후 검수를 기다리는 자재', true],
+    ['진행 중 구매요청', openRequests.length, 'my-requests/open', 'requests', '아직 처리 중인 내 요청'],
+    ...(department ? [] : [['검수 대기', inspections.length, 'receipt/inspect', 'receipt', '도착 후 검수를 기다리는 자재', true]]),
   ]);
   const work = dashboardTable('자재 부족 작업', ['작업지시', '품목·창고', '필요 수량', '현재고', '부족 수량'],
     shortages.slice(0, 5).map(job => [
@@ -140,16 +140,16 @@ function operatorOverview(state, receiving) {
       `${requestLink(item.id)}<span class="cell-note">납기 ${text(item.date)}</span>`,
       `${text(item.name)}${item.site ? `<span class="cell-note">${text(item.site)}</span>` : ''}`, status(item),
     ]), '접수된 구매요청이 없습니다.', 'my-requests', '요청 목록');
-  return metrics + dashboardRegisters(work + pending, readinessChart(state.jobs) + requests);
+  return metrics + dashboardRegisters(work + (department ? '' : pending), readinessChart(state.jobs) + requests);
 }
 
-function renderDashboard(state, receiving, buyer) {
+function renderDashboard(state, receiving, buyer, department) {
   const today = dashboardToday();
-  const title = buyer ? '구매 운영 대시보드' : '공정 운영 대시보드';
+  const title = buyer ? '구매 운영 대시보드' : `${department || '공정 운영'} 대시보드`;
   const description = buyer ? '구매요청 검토부터 발주와 납품까지 확인하세요.'
-    : '작업에 필요한 자재와 현장 검수 현황을 확인하세요.';
+    : department ? '작업 자재와 내가 접수한 요청을 확인하세요.' : '작업에 필요한 자재와 현장 검수 현황을 확인하세요.';
   return `<div class="erp-dashboard"><header class="dashboard-head">
     <div><h1>${title}</h1><p>${description}</p></div>
     <time datetime="${today}">${icon('calendar')}${dashboardDate.format()}</time>
-  </header>${buyer ? buyerOverview(state, receiving, today) : operatorOverview(state, receiving)}</div>`;
+  </header>${buyer ? buyerOverview(state, receiving, today) : operatorOverview(state, receiving, department)}</div>`;
 }

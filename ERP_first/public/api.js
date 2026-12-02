@@ -25,6 +25,11 @@ async function erpApi(path, data, method = 'POST', { notifyChanges = true, signa
   return result;
 }
 
+function demoAccountLabel(account) {
+  if (account.department) return account.department.replace(/팀$/, '') + ' 담당자';
+  return account.name;
+}
+
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',

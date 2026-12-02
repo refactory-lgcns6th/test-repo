@@ -1,6 +1,7 @@
 """Smart-factory fixtures and transactional goods receiving for the local ERP."""
 from datetime import date, timedelta
 import json
+from pathlib import Path
 from uuid import UUID, uuid4
 
 
@@ -8,6 +9,19 @@ class DomainError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+VENDORS = {
+    'A': ('한결제어', 100000, 3),
+    'B': ('세온산업', 120000, 4),
+    'C': ('다온정밀', 104000, 7),
+    'D': ('유진시스템', 90000, 6),
+    'E': ('태원테크', 102000, 4),
+    'F': ('정우산전', 110000, 5),
+    'G': ('미래부품', 99000, 8),
+    'H': ('신성기전', 108000, 5),
+    'I': ('동우ENG', 98000, 9),
+}
 
 
 # On first installation each project gets its own site, warehouse and work orders.
@@ -26,6 +40,57 @@ JOBS = [
     ('SF-03', 'WO-SF-302', 'MAT-IO', 'I/O 모듈', '디지털 입력 16점 · 24 V DC', '분산 제어반 배선', '평택 이송라인 창고', 2, 8, '최유진'),
 ]
 DEMO_JOBS = ('WO-SF-101', 'WO-SF-201', 'WO-SF-301')
+
+
+def catalog_rows():
+    catalog = json.loads(Path(__file__).with_name('demo_supplier_catalog.json').read_text(encoding='utf-8'))
+    for company in catalog:
+        for material in company['materials']:
+            yield {**company, 'material': material, 'reason': f"{company['reason']} ({material})",
+                   'metadata': json.dumps(company['metadata'], ensure_ascii=False)}
+
+
+def migrate_v8(db, approve):
+    db.execute("ALTER TABLE suppliers ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'")
+    db.execute("ALTER TABLE supplier_catalog ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'")
+    db.execute('ALTER TABLE work_orders ADD COLUMN archived INTEGER NOT NULL DEFAULT 0')
+    regions = {'A': '경기 안양', 'C': '경북 구미', 'E': '경기 평택',
+               'F': '충북 청주', 'H': '경남 창원', 'I': '인천 남동구'}
+    for vendor, region in regions.items():
+        metadata = {'region': region, 'website': f'https://vendor-{vendor.lower()}.example',
+                    'source_kind': 'demo_erp', 'source_label': 'ERP 시연 데이터', 'observed_at': '2026-12-02'}
+        db.execute("""UPDATE suppliers SET name=COALESCE(NULLIF(name,''),?),
+                      email=COALESCE(NULLIF(email,''),?), contact=COALESCE(NULLIF(contact,''),'영업팀'),
+                      terms=COALESCE(NULLIF(terms,''),'월말 마감 후 30일'), metadata=? WHERE id=?""",
+                   (VENDORS[vendor][0], f'sales-{vendor.lower()}@example.test',
+                    json.dumps(metadata, ensure_ascii=False), vendor))
+    # Existing catalog edits and removed prospects survive the upgrade.
+    db.executemany('UPDATE supplier_catalog SET metadata=:metadata WHERE id=:id AND material=:material', catalog_rows())
+
+    code = 'MAT-VALVE-DN30'
+    vendors = {row['id'] for row in db.execute("SELECT id FROM suppliers WHERE id IN ('A','E')")}
+    if vendors and db.execute('SELECT 1 FROM materials WHERE code=?', (code,)).fetchone():
+        db.executemany('INSERT OR IGNORE INTO supplier_items (supplier,code,price,days) VALUES (?,?,?,?)',
+                       [(vendor, code, 100000 if vendor == 'A' else 102000, 7 if vendor == 'A' else 5)
+                        for vendor in vendors])
+        job = 'WO-HIST-DN30'
+        warehouse = '밸브 과거실적 창고'
+        if db.execute('SELECT 1 FROM work_orders WHERE id=?', (job,)).fetchone():
+            job += '-' + uuid4().hex[:8].upper()
+        if db.execute('SELECT 1 FROM inventory WHERE code=? AND warehouse=?', (code, warehouse)).fetchone():
+            warehouse += ' ' + uuid4().hex[:8].upper()
+        db.execute('INSERT INTO inventory VALUES (?,?,0)', (code, warehouse))
+        db.execute("""INSERT INTO work_orders (id,line,process,code,warehouse,need,manager,archived)
+                      VALUES (?,'설비팀','밸브 교체 납품 실적',?,?,2,'홍길동',1)""", (job, code, warehouse))
+        for vendor, opened, price, days, rejection in (
+            ('E', date(2026, 10, 14), 103000, 5, ''),
+            ('E', date(2026, 11, 3), 102000, 5, '시트 누설'),
+            ('A', date(2026, 11, 17), 100000, 7, ''),
+        ):
+            if vendor in vendors:
+                seed_document(db, approve, job, 2, opened, 'delivered', [vendor], vendor, 'DN30 교체용 과거 납품 실적',
+                              rejection_reason=rejection, historical_terms=(price, days))
+    db.execute('PRAGMA user_version = 8')
 
 
 def migrate_v4(db, approve):
@@ -119,52 +184,61 @@ def seed_documents(db, approve, vendors):
     ]
     for job, quantity, offset, stage, winner, reason in cases:
         opened = today + timedelta(days=offset)
-        due = (opened + timedelta(days=7)).isoformat()
-        key = db.execute('''INSERT INTO requests (job,quantity,date,reason,status,created,actor)
-                            VALUES (?,?,?,?,?,?, 'operator-demo')''',
-                         (job, quantity, due, reason, 'submitted', f'{opened} 08:30:00')).lastrowid
-        if stage == 'submitted':
-            continue
-        db.execute("UPDATE requests SET status='reviewed', review_actor='buyer-demo', reviewed_at=? WHERE id=?",
-                   (f'{opened} 09:00:00', key))
-        if stage == 'reviewed':
-            continue
-        sent_at = f'{opened} 09:30:00'
-        seed_approval(db, approve, key, 'send_rfq', {
-            'suppliers': vendors, 'request': {'quantity': quantity, 'date': due, 'reason': reason},
-        }, sent_at)
-        db.execute('UPDATE rfqs SET created=? WHERE request=?', (sent_at, key))
-        received_at = f'{opened} 10:00:00'
+        seed_document(db, approve, job, quantity, opened, stage, vendors, vendors[winner], reason,
+                      rejection_reason='포트 링크 불량' if winner == 1 else '')
+
+
+def seed_document(db, approve, job, quantity, opened, stage, vendors, chosen, reason, *,
+                  rejection_reason='', historical_terms=None):
+    due = (opened + timedelta(days=7)).isoformat()
+    key = db.execute('''INSERT INTO requests (job,quantity,date,reason,status,created,actor)
+                        VALUES (?,?,?,?,?,?, 'operator-demo')''',
+                     (job, quantity, due, reason, 'submitted', f'{opened} 08:30:00')).lastrowid
+    if stage == 'submitted':
+        return
+    db.execute("UPDATE requests SET status='reviewed', review_actor='buyer-demo', reviewed_at=? WHERE id=?",
+               (f'{opened} 09:00:00', key))
+    if stage == 'reviewed':
+        return
+    sent_at = f'{opened} 09:30:00'
+    seed_approval(db, approve, key, 'send_rfq', {
+        'suppliers': vendors, 'request': {'quantity': quantity, 'date': due, 'reason': reason},
+    }, sent_at)
+    db.execute('UPDATE rfqs SET created=? WHERE request=?', (sent_at, key))
+    received_at = f'{opened} 10:00:00'
+    if historical_terms is None:
         seed_approval(db, approve, key, 'demo_receive_replies', {}, received_at, source='manual')
-        db.execute('UPDATE mail_replies SET received=? WHERE request=?', (received_at, key))
-        seed_approval(db, approve, key, 'demo_record_quotes', {}, f'{opened} 10:15:00', source='manual')
-        if stage == 'quoted':
-            continue
-        chosen = vendors[winner]
-        ordered_at = f'{opened} 11:00:00'
-        quote = dict(db.execute('SELECT price,days FROM quotes WHERE request=? AND supplier=?', (key, chosen)).fetchone())
-        approval = seed_approval(db, approve, key, 'create_order', {'supplier': chosen, 'quote': quote}, ordered_at, source='manual')
-        lead = quote['days']
-        promised = opened + timedelta(days=lead)
-        db.execute('UPDATE orders SET created=?, promised=? WHERE request=?', (ordered_at, promised.isoformat(), key))
-        approval['data'].update(created=ordered_at, promised=promised.isoformat())
-        db.execute('UPDATE approvals SET result=? WHERE key=?', (json.dumps(approval, ensure_ascii=False), approval['key']))
-        if stage in ('pending', 'delivered'):
-            arrived = (promised + timedelta(days=1 if winner == 1 else 0)).isoformat()
-            count = 3 if stage == 'pending' else quantity
-            receipt = db.execute('INSERT INTO receipts (request,quantity,actor,created,key) VALUES (?,?,\'operator-demo\',?,?)',
-                                 (key, count, f'{arrived} 08:00:00', str(uuid4()))).lastrowid
-            if stage == 'delivered':
-                # One late historical lot needed a replacement after inspection.
-                bad = int(winner == 1)
-                inspected = f'{arrived} 09:00:00'
-                record_inspection(db, receipt, count-bad, bad, '포트 링크 불량' if bad else '', 'operator-demo', str(uuid4()), inspected)
-                if bad:
-                    replacement_day = (promised + timedelta(days=3)).isoformat()
-                    replacement = db.execute('''INSERT INTO receipts (request,quantity,actor,created,key)
-                                                VALUES (?,1,'operator-demo',?,?)''',
-                                             (key, f'{replacement_day} 08:00:00', str(uuid4()))).lastrowid
-                    record_inspection(db, replacement, 1, 0, '', 'operator-demo', str(uuid4()), f'{replacement_day} 09:00:00')
+    else:
+        db.execute('INSERT INTO mail_replies (request,supplier,price,days) VALUES (?,?,?,?)',
+                   (key, chosen, *historical_terms))
+    db.execute('UPDATE mail_replies SET received=? WHERE request=?', (received_at, key))
+    seed_approval(db, approve, key, 'demo_record_quotes', {}, f'{opened} 10:15:00', source='manual')
+    if stage == 'quoted':
+        return
+    ordered_at = f'{opened} 11:00:00'
+    quote = dict(db.execute('SELECT price,days FROM quotes WHERE request=? AND supplier=?', (key, chosen)).fetchone())
+    approval = seed_approval(db, approve, key, 'create_order', {'supplier': chosen, 'quote': quote}, ordered_at, source='manual')
+    lead = quote['days']
+    promised = opened + timedelta(days=lead)
+    db.execute('UPDATE orders SET created=?, promised=? WHERE request=?', (ordered_at, promised.isoformat(), key))
+    approval['data'].update(created=ordered_at, promised=promised.isoformat())
+    db.execute('UPDATE approvals SET result=? WHERE key=?', (json.dumps(approval, ensure_ascii=False), approval['key']))
+    if stage in ('pending', 'delivered'):
+        arrived = (promised + timedelta(days=int(bool(rejection_reason)))).isoformat()
+        count = 3 if stage == 'pending' else quantity
+        receipt = db.execute('INSERT INTO receipts (request,quantity,actor,created,key) VALUES (?,?,\'operator-demo\',?,?)',
+                             (key, count, f'{arrived} 08:00:00', str(uuid4()))).lastrowid
+        if stage == 'delivered':
+            # One late historical lot needed a replacement after inspection.
+            bad = int(bool(rejection_reason))
+            inspected = f'{arrived} 09:00:00'
+            record_inspection(db, receipt, count-bad, bad, rejection_reason, 'operator-demo', str(uuid4()), inspected)
+            if bad:
+                replacement_day = (promised + timedelta(days=3)).isoformat()
+                replacement = db.execute('''INSERT INTO receipts (request,quantity,actor,created,key)
+                                            VALUES (?,1,'operator-demo',?,?)''',
+                                         (key, f'{replacement_day} 08:00:00', str(uuid4()))).lastrowid
+                record_inspection(db, replacement, 1, 0, '', 'operator-demo', str(uuid4()), f'{replacement_day} 09:00:00')
 
 
 def seed_approval(db, approve, key, action, details, created, *, source='venfit'):

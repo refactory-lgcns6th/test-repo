@@ -7,7 +7,7 @@
   <script src="theme.js"></script>
   <link rel="icon" type="image/svg+xml" href="venfit-logo.svg">
   <link rel="stylesheet" href="theme.css">
-  <link rel="stylesheet" href="erp.css?v=history-menu">
+  <link rel="stylesheet" href="erp.css?v=demo-mail">
   <link rel="stylesheet" href="dashboard.css">
   <link rel="stylesheet" href="legal-ui.css">
   <script src="api.js" defer></script>
@@ -17,7 +17,7 @@
   <script src="legal-ui.js" defer></script>
   <script src="intake.js" defer></script>
   <script src="sidebar.js" defer></script>
-  <script src="erp.js?v=legal-mode" defer></script>
+  <script src="erp.js?v=demo-mail" defer></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -68,6 +68,9 @@
         <div class="crumb"><span id="role-area">공정 운영</span> <span class="crumb-separator" aria-hidden="true">/</span> <strong id="crumb">대시보드</strong></div>
       </div>
       <div class="top-actions" id="account-actions" hidden>
+        <a class="button secondary" id="demo-mail-link" href="/mail.html" target="_blank" rel="opener" aria-label="시연 메일함 새 창에서 열기" title="시연 메일함 새 창에서 열기" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg><span>메일함</span>
+        </a>
         <button class="button secondary theme-toggle" type="button" data-theme-toggle aria-label="다크 모드" aria-pressed="false" title="다크 모드 전환">
           <svg class="icon theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A8.7 8.7 0 0 1 10 3.2 8.9 8.9 0 1 0 20.8 14z"/></svg>
           <svg class="icon theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
@@ -79,7 +82,7 @@
             <svg class="icon account-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </summary>
           <div class="account-menu-panel">
-            <button class="account-option" type="button" id="switch-account"></button>
+            <div id="switch-accounts"></div>
             <a class="account-option" href="/login.html" target="_blank" rel="noopener">새 창에서 로그인<span aria-hidden="true">↗</span></a>
           </div>
         </details>
@@ -126,6 +129,7 @@
               </div>
               <input id="venfit-message" name="message" aria-label="메시지" placeholder="메시지를 입력하세요" maxlength="500" autocomplete="off" required>
               <button type="submit" class="button primary">보내기</button>
+              <p id="intake-progress" role="status"></p>
             </form>
           </section>
           <div id="venfit-work-panel" class="chat-frame" role="tabpanel" aria-labelledby="venfit-work-tab" hidden>

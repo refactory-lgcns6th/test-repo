@@ -17,7 +17,9 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 import site_data
 import venfit_work
+import negotiation
 import legal
+import intake_agent
 from site_data import DomainError
 
 import details
@@ -47,8 +49,7 @@ def load_local_settings():
     for line in path.read_text(encoding='utf-8').splitlines():
         key, separator, value = line.strip().partition('=')
         if separator and key in {
-            'GEMINI_API_KEY', 'GEMINI_EMBEDDING_MODEL', 'GEMINI_EMBEDDING_DIMENSIONS',
-            'GEMINI_GENERATION_MODEL', 'GEMINI_REQUEST_TIMEOUT_MS', 'GEMINI_MAX_OUTPUT_TOKENS',
+            'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_REQUEST_TIMEOUT_MS', 'ANTHROPIC_MAX_OUTPUT_TOKENS',
         }:
             os.environ.setdefault(key, value.strip())
 
@@ -102,6 +103,13 @@ def initialize(path):
                 request INTEGER NOT NULL, supplier TEXT NOT NULL,
                 price INTEGER NOT NULL CHECK (price > 0), days INTEGER NOT NULL CHECK (days > 0),
                 PRIMARY KEY (request, supplier), FOREIGN KEY (request, supplier) REFERENCES mail(request, supplier)
+            );
+            CREATE TABLE IF NOT EXISTS negotiation_rounds (
+                request INTEGER PRIMARY KEY, supplier TEXT NOT NULL, body TEXT NOT NULL,
+                original_price INTEGER NOT NULL, original_days INTEGER NOT NULL,
+                sent TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, received TEXT,
+                revised_price INTEGER, revised_days INTEGER,
+                FOREIGN KEY (request, supplier) REFERENCES quotes(request, supplier)
             );
             CREATE TABLE IF NOT EXISTS approvals (
                 key TEXT PRIMARY KEY, request INTEGER NOT NULL REFERENCES requests(id),
@@ -164,19 +172,40 @@ def initialize(path):
             db.execute('PRAGMA user_version = 5')
         if version < 6:
             venfit_work.migrate(db)
+        if version < 7:
+            venfit_work.migrate_catalog(db)
+        if version < 8:
+            site_data.migrate_v8(db, apply_approval)
+        if version < 9:
+            venfit_work.migrate_sourcing(db)
+        if version < 10:
+            migrate_intake(db)
 
 
-def erp_data(db, role):
+def migrate_intake(db):
+    intake_agent.migrate(db)
+    db.execute('ALTER TABLE sourcing_runs ADD COLUMN existing_state TEXT')
+    db.execute('ALTER TABLE sourcing_runs ADD COLUMN existing_checked_at TEXT')
+    db.execute('ALTER TABLE sourcing_runs ADD COLUMN existing_snapshot TEXT')
+    db.execute('PRAGMA user_version = 10')
+
+
+def erp_data(db, role, actor, *, intake_only=False):
     jobs = work_orders(db)
+    owner = actor if role == 'operator' else None
+    visible = db.execute("SELECT * FROM requests WHERE status != 'deleted' AND (? IS NULL OR actor=?) ORDER BY id DESC", (owner, owner))
     common = {
-        'jobs': jobs,
+        'jobs': [job for job in jobs if not job['archived']],
         'inventory': details.inventory(db),
-        'requests': [request_data(db, row, jobs) for row in db.execute("SELECT * FROM requests WHERE status != 'deleted' ORDER BY id DESC")],
+        'requests': [request_data(db, row, jobs) for row in visible],
     }
     if role == 'operator':
+        if intake_only:
+            for request in common['requests']:
+                request['sourcing'] = None
         return {
             **common, 'candidates': [], 'rfqs': [], 'mail': [], 'approvals': [],
-            'orders': [{'id': doc_id('PO', row['request']), 'request': doc_id('PR', row['request'])}
+            'orders': [] if intake_only else [{'id': doc_id('PO', row['request']), 'request': doc_id('PR', row['request'])}
                        for row in db.execute('SELECT request FROM orders ORDER BY request DESC')],
         }
     contacts = db.execute('SELECT * FROM suppliers ORDER BY id')
@@ -217,15 +246,30 @@ def request_fields(data):
 
 def create_request(db, data, actor=None):
     job = data.get('job')
-    if not isinstance(job, str) or not db.execute('SELECT 1 FROM work_orders WHERE id = ?', (job,)).fetchone():
+    if not isinstance(job, str) or not db.execute('SELECT 1 FROM work_orders WHERE id = ? AND archived = 0', (job,)).fetchone():
         raise DomainError('작업지시를 확인하세요.')
     kind, urgent = data.get('kind', 'purchase'), data.get('urgent', False)
     if kind not in ('purchase', 'repair') or type(urgent) is not bool:
         raise DomainError('요청 유형과 긴급 여부를 확인하세요.')
     cursor = db.execute('''INSERT INTO requests (job, quantity, date, reason, status, actor, kind, urgent)
                            VALUES (?, ?, ?, ?, 'submitted', ?, ?, ?)''', (job, *request_fields(data), actor, kind, urgent))
-    venfit_work.source_request(db, cursor.lastrowid)
+    db.execute("INSERT INTO sourcing_runs (request,existing_count,existing_state) VALUES (?,0,'pending')",
+               (cursor.lastrowid,))
     return request_data(db, get_request(db, cursor.lastrowid))
+
+
+def run_supplier_performance(db, key):
+    run = db.execute('''SELECT w.code, s.existing_state FROM sourcing_runs s
+        JOIN requests r ON r.id=s.request JOIN work_orders w ON w.id=r.job WHERE s.request=?''', (key,)).fetchone()
+    if not run or run['existing_state'] not in ('pending', 'failed'):
+        return
+    try:
+        suppliers = details.existing_supplier_performance(db, run['code'])
+        db.execute("""UPDATE sourcing_runs SET existing_state='complete', existing_count=?,
+            existing_checked_at=CURRENT_TIMESTAMP, existing_snapshot=? WHERE request=?""",
+                   (len(suppliers), json.dumps(suppliers, ensure_ascii=False), key))
+    except (sqlite3.Error, DomainError):
+        db.execute("UPDATE sourcing_runs SET existing_state='failed' WHERE request=?", (key,))
 
 
 def create_demo_requests(db, actor=None):
@@ -246,8 +290,10 @@ def change_request(db, row, data, method):
     if method == 'DELETE':
         db.execute("UPDATE requests SET status = 'deleted' WHERE id = ?", (row['id'],))
         return {'id': doc_id('PR', row['id'])}
-    db.execute("UPDATE requests SET quantity = ?, date = ?, reason = ?, status = 'submitted', review_actor = NULL, reviewed_at = NULL WHERE id = ?",
-               (*request_fields(data), row['id']))
+    quantity, due, reason = request_fields(data)
+    urgent = row['urgent'] if due == row['date'] else 0
+    db.execute("""UPDATE requests SET quantity=?, date=?, reason=?, urgent=?, status='submitted',
+                  review_actor=NULL, reviewed_at=NULL WHERE id=?""", (quantity, due, reason, urgent, row['id']))
     return request_data(db, get_request(db, row['id']))
 
 
@@ -301,11 +347,16 @@ def send_rfq(db, row, data, *, source):
         if previous and previous['source'] != source:
             raise DomainError('이미 견적요청이 발송됐습니다. ERP에서 해당 요청을 다시 열어 주세요.', 409)
         return {'id': doc_id('RFQ', key), 'suppliers': sent}
-    contacts = {item['id']: item['email'] for item in db.execute('SELECT * FROM suppliers')}
+    contacts = dict(db.execute('''SELECT s.id,s.email FROM suppliers s JOIN supplier_items i ON i.supplier=s.id
+                                  JOIN work_orders w ON w.code=i.code WHERE w.id=?''', (row['job'],)))
     if source == 'venfit':
         contacts.update(db.execute('SELECT id,email FROM sourcing_candidates WHERE request=?', (key,)))
+    elif not contacts:
+        contacts = dict(db.execute('SELECT id,email FROM suppliers'))
     if any(supplier not in contacts for supplier in intended):
-        raise DomainError('등록 거래처 또는 이 요청에서 확인한 견적 후보를 선택하세요.', 409)
+        raise DomainError('현재 요청의 업체 선택 목록에서 견적요청 대상을 선택하세요.', 409)
+    if 'recipient_emails' in data and data['recipient_emails'] != {supplier: contacts[supplier] for supplier in intended}:
+        raise DomainError('수신자 이메일이 변경됐습니다. 요청을 다시 열고 메일 초안을 확인해 주세요.', 409)
     db.execute('INSERT INTO rfqs (request) VALUES (?)', (key,))
     db.executemany('INSERT INTO mail VALUES (?, ?, ?)', [(key, supplier, contacts[supplier]) for supplier in intended])
     db.execute("UPDATE requests SET status = 'quoted' WHERE id = ?", (key,))
@@ -386,7 +437,9 @@ def apply_approval(db, row, data, actor=None, *, source='venfit'):
     action, details = data.get('action'), data.get('details')
     demo_actions = {'demo_receive_replies': receive_demo_replies, 'demo_record_quotes': record_demo_quotes}
     actions = ('send_rfq', *demo_actions)
-    actions += ('record_quote', 'create_order') if source == 'manual' else ('transfer_quotes',)
+    actions += ('record_quote', 'create_order') if source == 'manual' else (
+        'transfer_quotes', 'send_negotiation', 'demo_receive_revision',
+    )
     if action not in actions or not isinstance(details, dict):
         raise DomainError('승인 종류와 내용을 확인하세요.')
     if source == 'manual' and action == 'create_order' and 'quote' not in details:
@@ -402,11 +455,17 @@ def apply_approval(db, row, data, actor=None, *, source='venfit'):
         result = send_rfq(db, row, details, source=source)
     elif action == 'record_quote':
         result = record_quote(db, row, details)
+    elif action == 'send_negotiation':
+        venfit_work.require_open_quotes(db, row)
+        result = negotiation.send(db, request, details)
+    elif action == 'demo_receive_revision':
+        venfit_work.require_open_quotes(db, row)
+        result = negotiation.receive(db, request, details)
     elif action in demo_actions:
         venfit_work.require_open_quotes(db, row)
         result = demo_actions[action](db, request)
     elif action == 'transfer_quotes':
-        result = venfit_work.save_transfer(db, row, actor, lambda key: supplier_candidate(key)['name'], details.get('quotes'))
+        result = venfit_work.save_transfer(db, row, actor, lambda key: supplier_candidate(key)['name'], details)
     else:
         result = create_order(db, row, details)
         if db.execute('SELECT 1 FROM quote_transfers WHERE request=?', (request,)).fetchone():
@@ -455,7 +514,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def current_user(self, db, cookie_name):
         return db.execute('''
-            SELECT u.id, u.role, u.name FROM erp_users u
+            SELECT u.id, u.role, u.name, u.department FROM erp_users u
             JOIN erp_sessions s ON s.user_id = u.id
             WHERE s.token_hash = ? AND s.expires_at > ?
         ''', (self.session_hash(cookie_name), int(time()))).fetchone()
@@ -475,7 +534,7 @@ class Handler(SimpleHTTPRequestHandler):
             db.execute('DELETE FROM erp_sessions WHERE token_hash = ?', (previous,))
             return {'ok': True}, f'{cookie_name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'
         account = data.get('account')
-        user = db.execute('SELECT id, role, name FROM erp_users WHERE id = ?', (account,)).fetchone() if isinstance(account, str) else None
+        user = db.execute('SELECT id, role, name, department FROM erp_users WHERE id = ?', (account,)).fetchone() if isinstance(account, str) else None
         if not user:
             raise DomainError('로그인할 시연 계정을 선택하세요.')
         now = int(time())
@@ -505,18 +564,29 @@ class Handler(SimpleHTTPRequestHandler):
         return super().send_head()
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if not path.startswith('/api/'):
             return super().do_GET()
         try:
             with closing(db_connect(self.database)) as db:
                 db.execute('BEGIN')
+                if path == '/api/auth/accounts':
+                    self.send_json(fetch_all(db, '''SELECT id, role, name, department FROM erp_users
+                        ORDER BY CASE id WHEN 'equipment-demo' THEN 1 WHEN 'production-demo' THEN 2
+                        WHEN 'materials-demo' THEN 3 WHEN 'buyer-demo' THEN 4 ELSE 5 END'''))
+                    return
                 user = self.require_user(db)
                 if path == '/api/auth/session':
                     self.send_json(dict(user))
                     return
                 if path == '/api/erp':
-                    self.send_json(erp_data(db, user['role']))
+                    self.send_json(erp_data(db, user['role'], user['id'], intake_only=bool(user['department'])))
+                    return
+                if path == '/api/demo/mailbox':
+                    if user['role'] != 'buyer':
+                        raise DomainError('현재 계정에서 사용할 수 없는 작업입니다.', 403)
+                    self.send_json(details.demo_mailbox(db))
                     return
                 transfer = re.fullmatch(r'/api/quote-transfers/QT-([0-9]{4,10})', path)
                 if transfer:
@@ -524,9 +594,11 @@ class Handler(SimpleHTTPRequestHandler):
                         raise DomainError('현재 계정에서 사용할 수 없는 작업입니다.', 403)
                     self.send_json(venfit_work.transfer_receipt(db, int(transfer[1])))
                     return
-                resource = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})/(quotes|approvals|sourcing)', path)
+                resource = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})/(quotes|approvals|sourcing|negotiation|comparison)', path)
                 if not resource:
-                    self.send_json(details.read_document(db, path, user['role']))
+                    material = parse_qs(url.query).get('material', [None])[0]
+                    self.send_json(details.read_document(db, path, user['role'], actor=user['id'], material=material,
+                                                         intake_only=bool(user['department'])))
                     return
                 if user['role'] != 'buyer':
                     raise DomainError('현재 계정에서 사용할 수 없는 작업입니다.', 403)
@@ -535,8 +607,12 @@ class Handler(SimpleHTTPRequestHandler):
                     if request['status'] not in ('quoted', 'ordered'):
                         raise DomainError('견적요청을 먼저 발송하세요.', 409)
                     result = fetch_all(db, 'SELECT supplier, price, days FROM quotes WHERE request = ? ORDER BY supplier', (request['id'],))
+                elif resource[2] == 'comparison':
+                    result = details.compare_quotes(db, request)
                 elif resource[2] == 'sourcing':
-                    result = venfit_work.sourcing_result(db, request['id'])
+                    result = details.sourcing_result(db, request['id'])
+                elif resource[2] == 'negotiation':
+                    result = negotiation.get_round(db, request['id'])
                 else:
                     result = details.approvals(db, request['id'])
             self.send_json(result)
@@ -574,6 +650,9 @@ class Handler(SimpleHTTPRequestHandler):
                 request_key = int(negotiation[1]) if negotiation else None
                 self.send_json(self.legal_turn(data, request_key))
                 return
+            if method == 'POST' and path == '/api/intake/chat':
+                self.send_json(self.intake_turn(data))
+                return
             cookie = None
             with closing(db_connect(self.database)) as db, db:
                 db.execute('BEGIN IMMEDIATE')
@@ -583,11 +662,65 @@ class Handler(SimpleHTTPRequestHandler):
                 else:
                     user = self.require_user(db)
                     payload, status = self.write_record(db, path, data, method, user)
+            if method == 'POST' and path in ('/api/requests', '/api/demo/requests'):
+                for request in (payload if isinstance(payload, list) else [payload]):
+                    key = int(request['id'][3:])
+                    self.lookup_after_intake(key)
+                    if user['department']:
+                        request['sourcing'] = None
+                    else:
+                        with closing(db_connect(self.database)) as db:
+                            request['sourcing'] = request_data(db, get_request(db, key))['sourcing']
             self.send_json(payload, status, cookie)
         except DomainError as error:
             self.send_json({'error': str(error)}, error.status)
         except (ValueError, UnicodeDecodeError):
             self.send_json({'error': '요청 형식을 확인하세요.'}, 400)
+
+    def lookup_after_intake(self, key):
+        with closing(db_connect(self.database)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            run_supplier_performance(db, key)
+
+    def intake_turn(self, data):
+        conversation, message_id = intake_agent.identifiers(data)
+        message = legal_text(data, 'message', '채팅 메시지', 1000, required=True)
+        with closing(db_connect(self.database)) as db:
+            db.execute('BEGIN')
+            user = self.require_user(db, 'operator')
+            actor = user['id']
+            replay = intake_agent.saved_reply(db, actor, conversation, message_id)
+            if replay:
+                return replay
+            previous = intake_agent.previous_turn(db, actor, conversation)
+            draft = json.loads(previous['draft']) if previous else {}
+            catalog = intake_agent.catalog(db)
+
+        draft, answer, options, fields = intake_agent.next_turn(user['department'], message, draft, catalog)
+        request = None
+        with closing(db_connect(self.database)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if self.require_user(db, 'operator')['id'] != actor:
+                raise DomainError('계정이 바뀌었어요. 현재 계정에서 다시 시도해 주세요.', 403)
+            replay = intake_agent.saved_reply(db, actor, conversation, message_id)
+            if replay:
+                return replay
+            latest = intake_agent.previous_turn(db, actor, conversation)
+            if (latest['rowid'] if latest else None) != (previous['rowid'] if previous else None):
+                raise DomainError('이 대화에 새 답변이 도착했어요. 확인한 뒤 다시 보내 주세요.', 409)
+            if fields:
+                request = create_request(db, fields, actor)
+                kind = '수리 가능 여부 문의를' if request['kind'] == 'repair' else '구매요청을'
+                due = '긴급 요청' if request['urgent'] else request['date']
+                answer = (f"{request['id']} {kind} 접수했어요. "
+                          f"{request['name']} {request['spec']} {request['quantity']}{request['unit']} · {due}")
+                draft = {}
+            reply = {'answer': answer, 'options': options, 'draft': {'request': request['id']} if request else {}}
+            db.execute('INSERT INTO intake_turns VALUES (?, ?, ?, ?, ?)',
+                       (actor, conversation, message_id, json.dumps(draft), json.dumps(reply)))
+        if request:
+            self.lookup_after_intake(int(request['id'][3:]))
+        return reply
 
     def legal_turn(self, data, request_key):
         with closing(db_connect(self.database)) as db:
@@ -659,14 +792,18 @@ class Handler(SimpleHTTPRequestHandler):
         if (path == '/api/requests' and role != 'operator') or (
             role != 'buyer' and (
                 path == '/api/demo/requests' or path == '/api/suppliers' or path.startswith('/api/suppliers/')
-                or path.endswith(('/review', '/approvals', '/manual', '/sourcing', '/erp-events'))
+                or path.endswith(('/review', '/approvals', '/manual', '/sourcing', '/existing-suppliers', '/erp-events'))
             )
         ):
             raise DomainError('현재 계정에서 사용할 수 없는 작업입니다.', 403)
         if method in ('PATCH', 'DELETE'):
             request = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})', path)
             if request:
-                return change_request(db, get_request(db, int(request[1])), data, method), 200
+                row = details.check_request_owner(get_request(db, int(request[1])), role, actor)
+                updated = change_request(db, row, data, method)
+                if method == 'PATCH' and user['department']:
+                    updated['sourcing'] = None
+                return updated, 200
             supplier = re.fullmatch(r'/api/suppliers/([A-I]|VEN-[A-F0-9]{8})', path)
             if supplier:
                 return change_supplier(db, supplier[1], data, method), 200
@@ -680,7 +817,7 @@ class Handler(SimpleHTTPRequestHandler):
         arrival = re.fullmatch(r'/api/orders/PO-([0-9]{4,10})/receipts', path)
         inspection = re.fullmatch(r'/api/receipts/GR-([0-9]{4,10})/inspection', path)
         if arrival or inspection:
-            if role != 'operator':
+            if role != 'operator' or user['department']:
                 raise DomainError('현장 공정 담당자만 입고·검수를 등록할 수 있습니다.', 403)
             if arrival:
                 record = site_data.receive(db, int(arrival[1]), data, actor)
@@ -690,12 +827,19 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 record = site_data.inspect_receipt(db, int(inspection[1]), data, actor)
             return details.read_document(db, '/api/receipts/' + record['id'], role), 201 if arrival else 200
-        action = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})/(review|approvals|manual|sourcing|erp-events)', path)
+        action = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})/(review|approvals|manual|sourcing|existing-suppliers|erp-events)', path)
         if not action:
             raise DomainError('요청 경로를 찾을 수 없습니다.', 404)
         row = get_request(db, int(action[1]))
+        if action[2] == 'existing-suppliers':
+            run_supplier_performance(db, row['id'])
+            return details.sourcing_result(db, row['id']), 200
         if action[2] == 'sourcing':
-            return venfit_work.source_request(db, row['id']), 200
+            try:
+                venfit_work.source_request(db, row)
+            except sqlite3.Error as error:
+                raise DomainError('신규 업체 조회 결과를 저장하지 못했습니다. 다시 시도해 주세요.', 503) from error
+            return details.sourcing_result(db, row['id']), 200
         if action[2] == 'erp-events':
             return venfit_work.receive_event(db, row['id'], data)
         if action[2] == 'review':
@@ -707,10 +851,20 @@ class Handler(SimpleHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--setup', action='store_true', help='prepare demo data and check the legal corpus, then exit')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--db', type=Path, default=ROOT / 'erp-demo.sqlite3')
     args = parser.parse_args()
     load_local_settings()
+    if args.setup:
+        try:
+            count = legal.check_corpus()
+        except RuntimeError as error:
+            parser.exit(1, f'{error}\n')
+        initialize(args.db)
+        print(f'시연 시드 준비 완료 · {args.db}')
+        print(f'법령 검색 자료 확인 · {count}건')
+        return
     with ThreadingHTTPServer(('127.0.0.1', args.port), partial(Handler, database=args.db)) as server:
         initialize(args.db)
         print(f'ERP demo: http://127.0.0.1:{args.port}/', flush=True)

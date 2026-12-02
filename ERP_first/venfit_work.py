@@ -3,13 +3,9 @@ import json
 import re
 import subprocess
 
-from site_data import DomainError
+from site_data import DomainError, catalog_rows
 
 
-DIRECTORY = (
-    ('EXT-GAON', '가온유체기술', 'sales@gaon-flow.example', '123-XX-*****', '지정 부품 사이트 · 제품 규격 일치', 95000, 3),
-    ('EXT-HANBIT', '한빛밸브솔루션', 'quote@hanbit-valve.example', '208-XX-*****', '검색 결과 · 공급사 카탈로그 규격 일치', 98000, 5),
-)
 EVENT_LABELS = {'registered': '업체 등록', 'ordered': '발주', 'received': '입고'}
 
 
@@ -44,27 +40,44 @@ def migrate(db):
     db.execute('PRAGMA user_version = 6')
 
 
-def source_request(db, key):
-    row = db.execute('''SELECT r.status, w.code FROM requests r JOIN work_orders w ON w.id=r.job WHERE r.id=?''', (key,)).fetchone()
+def migrate_catalog(db):
+    db.execute('''CREATE TABLE supplier_catalog (
+        material TEXT NOT NULL REFERENCES materials(code), id TEXT NOT NULL,
+        name TEXT NOT NULL, email TEXT NOT NULL, business TEXT NOT NULL, reason TEXT NOT NULL,
+        price INTEGER NOT NULL CHECK (price > 0), days INTEGER NOT NULL CHECK (days > 0),
+        PRIMARY KEY (material, id)
+    )''')
+    db.executemany('''INSERT INTO supplier_catalog (material,id,name,email,business,reason,price,days)
+                      SELECT :material,:id,:name,:email,:business,:reason,:price,:days
+                      WHERE EXISTS (SELECT 1 FROM materials WHERE code=:material)''', catalog_rows())
+    db.execute('PRAGMA user_version = 7')
+
+
+def migrate_sourcing(db):
+    db.execute('ALTER TABLE sourcing_runs ADD COLUMN new_checked_at TEXT')
+    db.execute('UPDATE sourcing_runs SET new_checked_at = checked')
+    db.execute("ALTER TABLE sourcing_candidates ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'")
+    db.execute('''INSERT INTO sourcing_runs (request, existing_count)
+        SELECT r.id, count(i.supplier) FROM requests r JOIN work_orders w ON w.id=r.job
+        LEFT JOIN supplier_items i ON i.code=w.code
+        WHERE NOT EXISTS (SELECT 1 FROM sourcing_runs WHERE request=r.id) GROUP BY r.id''')
+    db.execute('PRAGMA user_version = 9')
+
+
+def source_request(db, row):
     if row['status'] not in ('submitted', 'reviewed'):
         raise DomainError('견적요청 발송 전까지만 후보를 다시 확인할 수 있습니다.', 409)
-    matches = db.execute('SELECT count(*) FROM supplier_items WHERE code=?', (row['code'],)).fetchone()[0]
-    candidates = DIRECTORY if row['code'].startswith('MAT-VALVE-') else ()
-    db.execute('''INSERT INTO sourcing_runs VALUES (?, ?, CURRENT_TIMESTAMP, CASE WHEN ? THEN CURRENT_TIMESTAMP END)
-                  ON CONFLICT(request) DO UPDATE SET existing_count=excluded.existing_count, checked=excluded.checked,
-                  notified=COALESCE(sourcing_runs.notified, excluded.notified)''', (key, matches, bool(candidates)))
+    key = row['id']
+    db.execute('''UPDATE sourcing_runs SET new_checked_at=CURRENT_TIMESTAMP, existing_count=(
+        SELECT count(*) FROM supplier_items i JOIN work_orders w ON w.code=i.code WHERE w.id=?
+    ) WHERE request=?''', (row['job'], key))
     db.execute('DELETE FROM sourcing_candidates WHERE request=?', (key,))
-    db.executemany('INSERT INTO sourcing_candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [(key, *vendor) for vendor in candidates])
-    return sourcing_result(db, key)
-
-
-def sourcing_result(db, key):
-    run = db.execute('SELECT existing_count, checked, notified FROM sourcing_runs WHERE request=?', (key,)).fetchone()
-    if run is None:
-        return None
-    candidates = [dict(row) for row in db.execute('''SELECT id, name, email, business, reason
-                               FROM sourcing_candidates WHERE request=? ORDER BY id''', (key,))]
-    return {**dict(run), 'candidates': candidates}
+    db.execute('''INSERT INTO sourcing_candidates (request,id,name,email,business,reason,price,days,metadata)
+        SELECT ?, c.id, c.name, c.email, c.business, c.reason, c.price, c.days, c.metadata
+        FROM supplier_catalog c JOIN work_orders w ON w.code=c.material
+        WHERE w.id=? AND json_extract(c.metadata, '$.sales_status')='영업 중'
+          AND NOT EXISTS (SELECT 1 FROM suppliers s WHERE s.id=c.id
+                          OR s.id=json_extract(c.metadata, '$.erp_supplier_id'))''', (key, row['job']))
 
 
 def transfer_id(key):
@@ -78,24 +91,27 @@ def transfer_receipt(db, key):
     return {**json.loads(row['payload']), 'id': transfer_id(key), 'created': row['created'], 'erp_events': event_list(db, key)}
 
 
-def save_transfer(db, row, actor, supplier_name, expected=None):
+def save_transfer(db, row, actor, supplier_name, details):
     key = row['id']
-    if db.execute('SELECT 1 FROM quote_transfers WHERE request=?', (key,)).fetchone():
-        return transfer_receipt(db, key)
-    quotes = [dict(quote) for quote in db.execute('''SELECT q.supplier, m.email, COALESCE(c.name,s.name) AS name, q.price, q.days
+    selected = details.get('quotes')
+    reason = details.get('selection_reason')
+    if not isinstance(selected, list) or len(selected) != 1 or not isinstance(selected[0], dict):
+        raise DomainError('전달할 최종 견적 한 건을 선택하세요.')
+    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+        raise DomainError('선정 사유를 1~500자로 입력하세요.')
+    expected = selected[0]
+    if not isinstance(expected.get('supplier'), str) or any(type(expected.get(f)) is not int for f in ('price', 'days')):
+        raise DomainError('선택한 업체와 단가·납기를 확인하세요.')
+    require_open_quotes(db, row)
+    saved = db.execute('''SELECT q.supplier, q.price, q.days, m.email, COALESCE(c.name,s.name) AS name
         FROM quotes q JOIN mail m USING (request,supplier) LEFT JOIN sourcing_candidates c ON c.request=q.request AND c.id=q.supplier
-        LEFT JOIN suppliers s ON s.id=q.supplier WHERE q.request=? ORDER BY q.supplier''', (key,))]
-    if row['status'] != 'quoted' or not quotes:
-        raise DomainError('ERP에 전달할 저장 견적을 입력해 주세요.', 409)
-    if expected is not None and expected != [{field: quote[field] for field in ('supplier', 'price', 'days')} for quote in quotes]:
-        raise DomainError('저장된 견적이 변경됐습니다. 최신 견적을 다시 비교해 주세요.', 409)
-    unread = db.execute('''SELECT 1 FROM mail_replies r LEFT JOIN quotes q USING (request,supplier)
-                           WHERE r.request=? AND q.supplier IS NULL''', (key,)).fetchone()
-    if unread:
-        raise DomainError('도착한 모든 회신 견적을 입력한 뒤 전달해 주세요.', 409)
-    for quote in quotes:
-        quote['name'] = quote['name'] or supplier_name(quote['supplier'])
-    payload = {'request': f'PR-{key:04d}', 'rfq': f'RFQ-{key:04d}', 'quantity': row['quantity'], 'kind': row['kind'], 'quotes': quotes}
+        LEFT JOIN suppliers s ON s.id=q.supplier WHERE q.request=? AND q.supplier=?''', (key, expected['supplier'])).fetchone()
+    if not saved or expected != {field: saved[field] for field in ('supplier', 'price', 'days')}:
+        raise DomainError('선택한 견적이 변경됐습니다. 최신 단가와 납기를 다시 확인하세요.', 409)
+    quote = dict(saved)
+    quote['name'] = quote['name'] or supplier_name(quote['supplier'])
+    payload = {'request': f'PR-{key:04d}', 'rfq': f'RFQ-{key:04d}', 'quantity': row['quantity'],
+               'kind': row['kind'], 'quotes': [quote], 'selection_reason': reason.strip()}
     db.execute('INSERT INTO quote_transfers (request,payload,actor) VALUES (?,?,?)', (key, json.dumps(payload, ensure_ascii=False), actor))
     return transfer_receipt(db, key)
 

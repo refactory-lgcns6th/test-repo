@@ -1,21 +1,10 @@
 """Role-aware ERP document queries over a single SQLite read transaction."""
+import json
 import re
+from datetime import date, timedelta
 
-from site_data import DomainError, delivery
+from site_data import DomainError, VENDORS, delivery
 from venfit_work import event_list, transfer_id
-
-
-VENDORS = {
-    'A': ('한결제어', 100000, 3),
-    'B': ('세온산업', 120000, 4),
-    'C': ('다온정밀', 104000, 7),
-    'D': ('유진시스템', 90000, 6),
-    'E': ('태원테크', 102000, 4),
-    'F': ('정우산전', 110000, 5),
-    'G': ('미래부품', 99000, 8),
-    'H': ('신성기전', 108000, 5),
-    'I': ('동우ENG', 98000, 9),
-}
 
 
 def doc_id(prefix, key):
@@ -33,6 +22,12 @@ def get_request(db, key):
     return row
 
 
+def check_request_owner(row, role, actor):
+    if role == 'operator' and (not actor or row['actor'] != actor):
+        raise DomainError('본인이 접수한 요청만 확인할 수 있습니다.', 403)
+    return row
+
+
 def order_data(row):
     return {**dict(row), 'id': doc_id('PO', row['request']), 'request': doc_id('PR', row['request']),
             'rfq': doc_id('RFQ', row['request']), 'total': row['price'] * row['quantity']}
@@ -47,7 +42,7 @@ def supplier_candidate(key, profile=None):
 
 def work_orders(db, *, job_id=None, code=None):
     return fetch_all(db, '''
-        SELECT j.id, j.line, j.process, j.code, j.warehouse, j.need, j.manager AS owner,
+        SELECT j.id, j.line, j.process, j.code, j.warehouse, j.need, j.manager AS owner, j.archived,
                p.name AS project, p.site, m.name, m.spec, m.unit, i.stock,
                CASE WHEN i.stock < j.need THEN '자재 부족' ELSE '작업 준비' END AS status
         FROM work_orders j JOIN materials m ON m.code = j.code
@@ -63,13 +58,67 @@ def request_data(db, row, jobs=None):
         jobs = work_orders(db, job_id=row['job'])
     job = next(item for item in jobs if item['id'] == row['job'])
     transfer = db.execute('SELECT 1 FROM quote_transfers WHERE request=?', (row['id'],)).fetchone()
-    sourcing = db.execute('''SELECT existing_count, notified, (SELECT count(*) FROM sourcing_candidates c
+    sourcing = db.execute('''SELECT existing_count, existing_state, new_checked_at, notified, (SELECT count(*) FROM sourcing_candidates c
                               WHERE c.request = r.request) AS candidate_count
                               FROM sourcing_runs r WHERE r.request=?''', (row['id'],)).fetchone()
-    return {**dict(row), 'id': doc_id('PR', row['id']), 'transfer': transfer_id(row['id']) if transfer else None,
+    if transfer:
+        stage, next_action = 'ERP 전송 완료', 'receipt'
+    elif row['status'] == 'ordered':
+        stage, next_action = '발주 완료', 'order'
+    elif row['status'] == 'quoted':
+        saved, received = db.execute('''SELECT EXISTS(SELECT 1 FROM quotes WHERE request=?),
+                                            EXISTS(SELECT 1 FROM mail_replies WHERE request=?)''', (row['id'], row['id'])).fetchone()
+        stage = '비교·협상' if saved or received else '견적 회신 대기'
+        next_action = 'compare' if saved else 'quote-entry'
+    elif row['status'] == 'reviewed' or (sourcing and sourcing['new_checked_at']):
+        stage = '업체 확인'
+        next_action = 'select' if row['status'] == 'reviewed' else 'review'
+    else:
+        stage, next_action = '접수', 'review'
+    requester = db.execute('SELECT name, department FROM erp_users WHERE id=?', (row['actor'],)).fetchone()
+    return {**dict(row), 'workflow_stage': stage, 'next_action': next_action, 'id': doc_id('PR', row['id']), 'transfer': transfer_id(row['id']) if transfer else None,
+            'requester': requester['name'] if requester else None, 'department': requester['department'] if requester else None,
             'sourcing': dict(sourcing) if sourcing else None,
             **{field: job[field] for field in
                ('name', 'need', 'stock', 'code', 'line', 'spec', 'unit', 'warehouse', 'project', 'site')}}
+
+
+def existing_supplier_performance(db, code):
+    existing = []
+    for terms in db.execute('SELECT supplier, price, days FROM supplier_items WHERE code=? ORDER BY supplier', (code,)):
+        vendor = supplier_detail(db, terms['supplier'], material=code)
+        last_order = vendor['orders'][0] if vendor['orders'] else None
+        receipts = last_order['receipts'] if last_order else []
+        existing.append({'id': vendor['id'], 'name': vendor['name'], 'email': vendor['email'],
+                         'metadata': vendor['metadata'], 'price': terms['price'], 'days': terms['days'],
+                         'performance': vendor['performance'],
+                         'last_order': last_order['id'] if last_order else None,
+                         'last_receipt': receipts[0]['id'] if receipts else None})
+    return existing
+
+
+def sourcing_result(db, key):
+    run = dict(db.execute('''SELECT w.code, s.checked, s.new_checked_at, s.notified, s.existing_state,
+        s.existing_checked_at, s.existing_snapshot FROM requests r
+        JOIN work_orders w ON w.id=r.job LEFT JOIN sourcing_runs s ON s.request=r.id WHERE r.id=?''', (key,)).fetchone())
+    snapshot = run.pop('existing_snapshot')
+    if snapshot is not None:
+        existing = json.loads(snapshot)
+        contacts = {row['id']: row for row in db.execute('SELECT id, name, email FROM suppliers')}
+        for supplier in existing:
+            contact = contacts.get(supplier['id'])
+            if contact:
+                supplier.update(name=contact['name'] or supplier['name'], email=contact['email'])
+        existing = [supplier for supplier in existing if supplier['id'] in contacts]
+    elif run['existing_state'] is None:
+        existing = existing_supplier_performance(db, run['code'])
+    else:
+        existing = []
+    candidates = fetch_all(db, '''SELECT id, name, email, business, reason, metadata
+        FROM sourcing_candidates WHERE request=? ORDER BY id''', (key,))
+    for candidate in candidates:
+        candidate['metadata'] = json.loads(candidate['metadata'])
+    return {**run, 'existing_count': len(existing), 'existing_suppliers': existing, 'candidates': candidates}
 
 
 def inventory(db):
@@ -131,7 +180,7 @@ def receipts(db, *, order=None, receipt=None, material=None, job=None):
     return rows
 
 
-def order_documents(db, role, *, key=None, supplier=None):
+def order_documents(db, role, *, key=None, supplier=None, material=None):
     rows = fetch_all(db, '''
         SELECT o.request, o.quantity, o.price, o.supplier, s.name AS supplier_name,
                o.created, o.promised, j.id AS job, j.code, j.warehouse,
@@ -141,9 +190,9 @@ def order_documents(db, role, *, key=None, supplier=None):
         FROM orders o JOIN requests r ON r.id = o.request JOIN work_orders j ON j.id = r.job
         JOIN materials m ON m.code = j.code JOIN suppliers s ON s.id = o.supplier
         LEFT JOIN projects p ON p.id = j.project
-        WHERE (? IS NULL OR o.request = ?) AND (? IS NULL OR o.supplier = ?)
+        WHERE (? IS NULL OR o.request = ?) AND (? IS NULL OR o.supplier = ?) AND (? IS NULL OR j.code = ?)
         ORDER BY o.created DESC, o.request DESC
-    ''', (key, key, supplier, supplier))
+    ''', (key, key, supplier, supplier, material, material))
     documents = []
     for row in rows:
         number = row['request']
@@ -155,33 +204,34 @@ def order_documents(db, role, *, key=None, supplier=None):
             name = row['supplier_name'] or supplier_candidate(row['supplier'])['name']
             document.update(rfq=doc_id('RFQ', number), supplier=row['supplier'], supplier_name=name,
                             price=row['price'], total=row['price'] * row['quantity'])
-        if key is not None:
+        if key is not None or material is not None:
             document['receipts'] = receipts(db, order=number)
         documents.append(document)
     return documents
 
 
-def work_detail(db, key):
+def work_detail(db, key, owner=None):
     job = first(work_orders(db, job_id=key), '작업지시')
-    rows = db.execute("SELECT * FROM requests WHERE job = ? AND status != 'deleted' ORDER BY id DESC", (key,))
+    rows = db.execute("SELECT * FROM requests WHERE job = ? AND status != 'deleted' AND (? IS NULL OR actor=?) ORDER BY id DESC", (key, owner, owner))
     job['requests'] = [request_data(db, row, [job]) for row in rows]
     job['receipts'] = receipts(db, job=key)
     return job
 
 
-def material_detail(db, code):
+def material_detail(db, code, owner=None):
     material = first(fetch_all(db, 'SELECT code, name, spec, unit FROM materials WHERE code = ?', (code,)), '품목')
     material['warehouses'] = fetch_all(db, 'SELECT warehouse, stock FROM inventory WHERE code = ? ORDER BY warehouse', (code,))
-    material['jobs'] = work_orders(db, code=code)
+    jobs = work_orders(db, code=code)
+    material['jobs'] = [job for job in jobs if not job['archived']]
     rows = db.execute("""SELECT r.* FROM requests r JOIN work_orders j ON j.id = r.job
-                         WHERE j.code = ? AND r.status != 'deleted' ORDER BY r.id DESC""", (code,))
-    material['requests'] = [request_data(db, row, material['jobs']) for row in rows]
+                         WHERE j.code = ? AND r.status != 'deleted' AND (? IS NULL OR r.actor=?) ORDER BY r.id DESC""", (code, owner, owner))
+    material['requests'] = [request_data(db, row, jobs) for row in rows]
     material['receipts'] = receipts(db, material=code)
     return material
 
 
-def request_detail(db, key, role):
-    record = get_request(db, key)
+def request_detail(db, key, role, actor):
+    record = check_request_owner(get_request(db, key), role, actor)
     doc = request_data(db, record)
     people = db.execute('''
         SELECT u.name AS owner, reviewer.name AS reviewer FROM requests r
@@ -227,6 +277,45 @@ def rfq_detail(db, key):
     return doc
 
 
+def compare_quotes(db, request):
+    if request['status'] not in ('quoted', 'ordered'):
+        raise DomainError('견적요청을 먼저 발송하세요.', 409)
+    key = request['id']
+    sourcing = sourcing_result(db, key)
+    history = {s['id']: s for s in sourcing['existing_suppliers']}
+    traded = [s for s in history.values() if s['performance']['last_price'] is not None]
+    reference = max(traded, key=lambda s: s['performance']['last_trade'] or '', default=None)
+    today = date.today()
+    offers = fetch_all(db, '''SELECT q.supplier, q.price, q.days, m.email, COALESCE(c.name,s.name) AS name
+        FROM quotes q JOIN mail m USING (request,supplier)
+        LEFT JOIN suppliers s ON s.id=q.supplier LEFT JOIN sourcing_candidates c ON c.request=q.request AND c.id=q.supplier
+        WHERE q.request=? ORDER BY q.supplier''', (key,))
+    for offer in offers:
+        supplier = offer['supplier']
+        offer['name'] = offer['name'] or supplier_candidate(supplier)['name']
+        offer['total'] = offer['price'] * request['quantity']
+        offer['expected_date'] = (today + timedelta(days=offer['days'])).isoformat()
+        offer['meets_due'] = offer['expected_date'] <= request['date']
+        offer['performance'] = history.get(supplier, {}).get('performance')
+    offers.sort(key=lambda offer: (not offer['meets_due'], offer['total'], offer['days'], offer['supplier']))
+    counts = db.execute('''SELECT COUNT(*) AS recipients, COUNT(r.received) AS replies FROM mail m
+                           LEFT JOIN mail_replies r USING(request,supplier) WHERE m.request=?''', (key,)).fetchone()
+    return {'quotes': offers, 'recipients': counts['recipients'], 'awaiting_reply': counts['recipients'] - counts['replies'],
+            'compared_on': today.isoformat(), 'baseline': {'supplier': reference['name'],
+            'price': reference['performance']['last_price'], 'date': reference['performance']['last_trade']} if reference else None}
+
+
+def rfq_mail_text(number, item, rfq):
+    repairing = rfq['kind'] == 'repair'
+    due = 'ASAP' if rfq['urgent'] else rfq['date']
+    return {
+        'subject': f"[{'수리 가능 여부·견적 요청' if repairing else '견적 요청'}] {number} · {item}",
+        'body': f"{item} ({rfq['spec']}) {rfq['quantity']}{rfq['unit']}의 "
+                f"{'수리 가능 여부와 견적' if repairing else '구매 견적'}을 요청합니다. "
+                f"희망 일정 {due} 기준 단가와 예상 소요 일정을 회신해 주세요.",
+    }
+
+
 def mail_detail(db, key, supplier):
     rfq = rfq_detail(db, key)
     recipient = first([row for row in rfq['recipients'] if row['supplier'] == supplier], '견적 발송')
@@ -234,25 +323,70 @@ def mail_detail(db, key, supplier):
                        (key, supplier)).fetchone()
     return {**recipient, 'rfq': rfq['id'], 'request': rfq['request'], 'created': rfq['created'],
             'project': rfq['project'], 'owner': rfq['owner'], 'site': rfq['site'], 'order': rfq['order'], 'transfer': rfq['transfer'],
-            'reply': dict(reply) if reply else None,
-            'subject': f"[{'수리 가능 여부·견적 요청' if rfq['kind'] == 'repair' else '견적 요청'}] {rfq['id']} · {rfq['name']}",
-            'body': f"{rfq['name']} ({rfq['spec']}) {rfq['quantity']}{rfq['unit']}의 "
-                    f"{'수리 가능 여부와 견적' if rfq['kind'] == 'repair' else '구매 견적'}을 요청합니다. "
-                    f"희망 일정 {'ASAP' if rfq['urgent'] else rfq['date']} 기준 단가와 예상 소요 일정을 회신해 주세요."}
+            'reply': dict(reply) if reply else None, **rfq_mail_text(rfq['id'], rfq['name'], rfq)}
 
 
-def supplier_detail(db, key):
-    contact = first(fetch_all(db, 'SELECT id, name, email, contact, terms FROM suppliers WHERE id = ?', (key,)), '거래처')
+def demo_mailbox(db):
+    rows = fetch_all(db, '''
+        SELECT q.request AS key, q.created, r.kind, r.urgent, r.quantity, r.date, r.reason,
+               mat.name AS item, mat.spec, mat.unit, m.supplier, m.email,
+               COALESCE(c.name, s.name) AS name, reply.received, reply.price, reply.days,
+               r.status = 'quoted' AND t.request IS NULL AS open_quotes,
+               n.sent AS negotiation_sent, n.body AS negotiation_body, n.received AS revision_received,
+               n.revised_price, n.revised_days
+        FROM mail m JOIN rfqs q ON q.request = m.request JOIN requests r ON r.id = m.request
+        JOIN work_orders w ON w.id = r.job JOIN materials mat ON mat.code = w.code
+        LEFT JOIN suppliers s ON s.id = m.supplier
+        LEFT JOIN sourcing_candidates c ON c.request = m.request AND c.id = m.supplier
+        LEFT JOIN mail_replies reply ON reply.request = m.request AND reply.supplier = m.supplier
+        LEFT JOIN quote_transfers t ON t.request = m.request
+        LEFT JOIN negotiation_rounds n ON n.request = m.request AND n.supplier = m.supplier
+        ORDER BY q.created DESC, q.request DESC, m.supplier
+    ''')
+    sent, received = [], []
+    for row in rows:
+        key = row.pop('key')
+        price, days = row.pop('price'), row.pop('days')
+        open_quotes = row.pop('open_quotes')
+        negotiated, body = row.pop('negotiation_sent'), row.pop('negotiation_body')
+        revision, revised_price, revised_days = row.pop('revision_received'), row.pop('revised_price'), row.pop('revised_days')
+        row.update(rfq=doc_id('RFQ', key), request=doc_id('PR', key),
+                   name=row['name'] or supplier_candidate(row['supplier'])['name'],
+                   message_kind='rfq', round=0, can_receive=bool(open_quotes and not row['received']),
+                   urgent=bool(row['urgent']))
+        row.update(rfq_mail_text(row['rfq'], row['item'], row))
+        sent.append(row)
+        if row['received']:
+            received.append({**row, 'price': price, 'days': days})
+        if negotiated:
+            message = {**row, 'message_kind': 'negotiation', 'round': 1, 'created': negotiated,
+                       'subject': f"{row['item']} 수정 견적 요청", 'body': body, 'received': revision,
+                       'can_receive': bool(open_quotes and not revision)}
+            sent.append(message)
+            if revision:
+                received.append({**message, 'price': revised_price, 'days': revised_days})
+    sent.sort(key=lambda row: (row['created'], row['round']), reverse=True)
+    received.sort(key=lambda row: (row['received'], row['round']), reverse=True)
+    return {'sent': sent, 'received': received}
+
+
+def supplier_detail(db, key, *, material=None):
+    contact = first(fetch_all(db, 'SELECT id, name, email, contact, terms, metadata FROM suppliers WHERE id = ?', (key,)), '거래처')
     contact['name'] = contact['name'] or supplier_candidate(key)['name']
-    orders = order_documents(db, 'buyer', supplier=key)
+    contact['metadata'] = json.loads(contact['metadata'])
+    orders = order_documents(db, 'buyer', supplier=key, material=material)
     catalog = fetch_all(db, '''
-        SELECT m.code, m.name, m.spec, m.unit FROM supplier_items i JOIN materials m ON m.code = i.code
-        WHERE i.supplier = ? ORDER BY m.code
-    ''', (key,))
+        SELECT m.code, m.name, m.spec, m.unit, i.price AS reference_price FROM supplier_items i
+        JOIN materials m ON m.code = i.code
+        WHERE i.supplier = ? AND (? IS NULL OR m.code = ?) ORDER BY m.code
+    ''', (key, material, material))
     items = {item['code']: {**item, 'price': None, 'last_trade': None} for item in catalog}
     on_time = assessed = rejected = 0
     for order in orders:
-        item = items.setdefault(order['code'], {k: order[k] for k in ('code', 'name', 'spec', 'unit')})
+        if order['code'] not in items:
+            items[order['code']] = {field: order[field] for field in ('code', 'name', 'spec', 'unit')}
+            items[order['code']]['reference_price'] = None
+        item = items[order['code']]
         if item.get('price') is None:
             item.update(price=order['price'], last_trade=order['created'])
         movement = order['delivery']
@@ -267,12 +401,14 @@ def supplier_detail(db, key):
                 on_time += latest <= order['promised']
     rfqs = fetch_all(db, '''
         SELECT m.request, r.created FROM mail m JOIN rfqs r ON r.request = m.request
-        WHERE m.supplier = ? ORDER BY r.created DESC, r.request DESC
-    ''', (key,))
+        JOIN requests pr ON pr.id=m.request JOIN work_orders w ON w.id=pr.job
+        WHERE m.supplier = ? AND (? IS NULL OR w.code = ?) ORDER BY r.created DESC, r.request DESC
+    ''', (key, material, material))
     for rfq in rfqs:
         rfq.update(id=doc_id('RFQ', rfq['request']), request=doc_id('PR', rfq['request']))
     return {**contact, 'materials': list(items.values()), 'orders': orders, 'rfqs': rfqs,
             'performance': {'orders': len(orders), 'on_time': on_time, 'assessed': assessed, 'rejected': rejected,
+                            'last_price': orders[0]['price'] if orders else None,
                             'last_trade': orders[0]['created'] if orders else None}}
 
 
@@ -280,17 +416,25 @@ DOC_NUMBER = r'[0-9]{4,10}'
 SUPPLIER_ID = r'(?:[A-I]|VEN-[A-F0-9]{8})'
 
 
-def read_document(db, path, role):
+def read_document(db, path, role, *, actor=None, material=None, intake_only=False):
+    if intake_only and (path == '/api/receiving' or path.startswith(('/api/receiving/', '/api/receipts/'))):
+        raise DomainError('현재 계정에서 사용할 수 없는 작업입니다.', 403)
     if path == '/api/receiving':
         return {'orders': order_documents(db, role), 'receipts': receipts(db)}
     if role != 'buyer' and path.startswith(('/api/orders/', '/api/rfqs/', '/api/suppliers/')):
         raise DomainError('현재 계정에서 사용할 수 없는 작업입니다.', 403)
     route = re.fullmatch(r'/api/(work-orders|materials)/([A-Za-z0-9-]+)', path)
     if route:
-        return work_detail(db, route[2]) if route[1] == 'work-orders' else material_detail(db, route[2])
+        owner = actor if role == 'operator' else None
+        document = work_detail(db, route[2], owner) if route[1] == 'work-orders' else material_detail(db, route[2], owner)
+        if intake_only:
+            document['receipts'] = []
+            for request in document['requests']:
+                request['sourcing'] = None
+        return document
     route = re.fullmatch(rf'/api/suppliers/({SUPPLIER_ID})', path)
     if route:
-        return supplier_detail(db, route[1])
+        return supplier_detail(db, route[1], material=material)
     route = re.fullmatch(rf'/api/rfqs/RFQ-({DOC_NUMBER})/mail/({SUPPLIER_ID}|EXT-[A-Z]+)', path)
     if route:
         return mail_detail(db, int(route[1]), route[2])
@@ -305,5 +449,8 @@ def read_document(db, path, role):
         return first(receipts(db, receipt=int(route[1])), '입고')
     route = re.fullmatch(rf'/api/requests/PR-({DOC_NUMBER})', path)
     if route:
-        return request_detail(db, int(route[1]), role)
+        document = request_detail(db, int(route[1]), role, actor)
+        if intake_only:
+            document.update(order=None, delivery=None, erp_events=[], sourcing=None)
+        return document
     raise DomainError('요청 경로를 찾을 수 없습니다.', 404)

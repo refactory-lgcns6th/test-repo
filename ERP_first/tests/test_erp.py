@@ -2,6 +2,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import date, timedelta
 from functools import partial
 from http.cookiejar import CookieJar
 from pathlib import Path
@@ -36,7 +37,7 @@ def sample_quote_pdf():
     return bytes(document)
 
 
-class ERPTests(TestCase):
+class ERPServerCase(TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -66,6 +67,41 @@ class ERPTests(TestCase):
 
     def login(self, role):
         return self.call('/api/auth/login', data={'account': f'{role}-demo'})
+
+
+class ERPTests(ERPServerCase):
+    def test_demo_mailbox_shows_sent_and_received_messages_to_buyers(self):
+        mailbox = '/api/demo/mailbox'
+        self.call(mailbox, 401)
+        self.login('operator')
+        self.call(mailbox, 403)
+        draft = {'quantity': 2, 'date': '2026-12-07', 'reason': '시연 메일함 확인'}
+        created = self.call('/api/requests', 201, {'job': 'WO-VALVE-DN30', **draft})
+        pr = created['id']
+        route = '/api/requests/' + pr
+        self.login('buyer')
+        self.call(route + '/review', data={})
+
+        def approve(action, details):
+            return self.call(route + '/approvals', data={'key': str(uuid4()), 'action': action, 'details': details})['data']
+
+        rfq = approve('send_rfq', {'suppliers': ['A'], 'request': draft})['id']
+        first = self.call(mailbox)
+        sent = next(row for row in first['sent'] if row['request'] == pr)
+        self.assertEqual((sent['rfq'], sent['email'], sent['item'], sent['spec'], sent['quantity']),
+                         (rfq, 'a@example.com', '버터플라이 밸브', 'DN30', 2))
+        self.assertIn('버터플라이 밸브', sent['body'])
+        self.assertTrue(sent['can_receive'])
+        self.assertFalse(any(row['request'] == pr for row in first['received']))
+        self.assertEqual(approve('demo_receive_replies', {}), {'received': 1})
+        self.assertEqual(approve('demo_receive_replies', {}), {'received': 0})
+        initialize(self.database)
+        latest = self.call(mailbox)
+        self.assertFalse(next(row for row in latest['sent'] if row['request'] == pr)['can_receive'])
+        replies = [row for row in latest['received'] if row['request'] == pr]
+        self.assertEqual([(row['supplier'], row['price'], row['days']) for row in replies], [('A', 100000, 7)])
+        self.assertTrue(replies[0]['received'])
+        self.assertEqual(self.call(route + '/quotes'), [])
 
     def test_legal_routes_require_buyer_and_validate_the_input(self):
         chat = '/api/legal/chat'
@@ -102,7 +138,9 @@ class ERPTests(TestCase):
 
     def test_v5_migration_preserves_existing_quotes_and_orders(self):
         original = self.database.with_name('v5.sqlite3')
-        with patch('server.venfit_work.migrate'):
+        with (patch('server.venfit_work.migrate'), patch('server.venfit_work.migrate_catalog'),
+              patch('server.site_data.migrate_v8'), patch('server.venfit_work.migrate_sourcing'),
+              patch('server.migrate_intake')):
             initialize(original)
         with closing(sqlite3.connect(original)) as db:
             quotes = db.execute('SELECT * FROM quotes ORDER BY request,supplier').fetchall()
@@ -110,14 +148,28 @@ class ERPTests(TestCase):
         initialize(original)
         initialize(original)
         with closing(sqlite3.connect(original)) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 6)
-            self.assertEqual(db.execute('SELECT * FROM quotes ORDER BY request,supplier').fetchall(), quotes)
-            self.assertEqual(db.execute('SELECT * FROM orders ORDER BY request').fetchall(), orders)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 10)
+            self.assertEqual(db.execute('SELECT * FROM quotes WHERE request<=? ORDER BY request,supplier',
+                                        (max(q[0] for q in quotes),)).fetchall(), quotes)
+            self.assertEqual(db.execute('SELECT * FROM orders WHERE request<=? ORDER BY request',
+                                        (max(o[0] for o in orders),)).fetchall(), orders)
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
-    def test_valve_request_to_erp_quote_transfer(self):
+    def test_supplier_catalog_is_seeded_once_and_read_on_search(self):
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO supplier_items VALUES ('E', 'MAT-VALVE-DN30', 99000, 5)")
+            count = db.execute('SELECT count(*) FROM supplier_catalog').fetchone()[0]
+            db.execute("UPDATE supplier_catalog SET name = '시연 후보 수정' WHERE material = 'MAT-VALVE-DN30' AND id = 'EXT-GAON'")
+        initialize(self.database)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM supplier_catalog').fetchone()[0], count)
+        self.login('operator')
+        created = self.call('/api/requests', 201, {'job': 'WO-VALVE-DN30', 'quantity': 2,
+            'date': '2026-12-07', 'reason': '업체 카탈로그 조회'})
+        self.login('buyer')
+        candidates = self.call('/api/requests/' + created['id'] + '/sourcing', data={})['candidates']
+        self.assertEqual([row['name'] for row in candidates], ['시연 후보 수정', '한빛밸브솔루션'])
+
+    def test_valve_request_to_erp_quote_transfer(self):
         self.login('operator')
         draft = {'job': 'WO-VALVE-DN30', 'quantity': 2, 'date': '2026-12-10', 'reason': '고장 교체', 'kind': 'repair'}
         request = self.call('/api/requests', 201, draft)
@@ -125,9 +177,10 @@ class ERPTests(TestCase):
         self.assertEqual((request['spec'], request['kind']), ('DN30', 'repair'))
         self.call(route + '/sourcing', 403)
         self.login('buyer')
-        result = self.call(route + '/sourcing')
+        self.assertFalse(self.call(route + '/sourcing')['candidates'])
+        result = self.call(route + '/sourcing', data={})
         self.assertEqual((result['existing_count'], len(result['candidates'])), (2, 2))
-        self.assertIsNotNone(result['notified'])
+        self.assertIsNotNone(result['new_checked_at'])
         selected = [vendor['id'] for vendor in result['candidates']]
         self.call('/api/suppliers/' + selected[0], 404)
 
@@ -140,10 +193,11 @@ class ERPTests(TestCase):
         self.call(route + '/approvals', 400, {'key': str(uuid4()), 'action': 'create_order', 'details': {'supplier': selected[0]}})
         act('approvals', 'demo_receive_replies')
         act('approvals', 'demo_record_quotes')
-        transfer = act('approvals', 'transfer_quotes')
-        self.assertEqual(transfer, act('approvals', 'transfer_quotes'))
+        quote = self.call(route + '/quotes')[0]
+        selection = {'quotes': [quote], 'selection_reason': '희망 일정 충족'}
+        transfer = act('approvals', 'transfer_quotes', selection)
         saved = self.call('/api/quote-transfers/' + transfer['id'])
-        self.assertEqual({line['supplier'] for line in saved['quotes']}, set(selected))
+        self.assertEqual([line['supplier'] for line in saved['quotes']], [quote['supplier']])
         self.assertEqual(self.call(route)['transfer'], transfer['id'])
         self.assertIsNone(self.call(route)['order'])
         event = {'kind': 'ordered', 'reference': 'ERP-PO-10'}
@@ -211,6 +265,84 @@ class ERPTests(TestCase):
         self.call(route, data={}, method='DELETE')
         self.assertNotIn(updated['id'], [row['id'] for row in self.call('/api/erp')['requests']])
 
+    def test_request_owner_and_progress(self):
+        self.login('operator')
+        draft = {'job': 'WO-VALVE-DN30', 'quantity': 2, 'date': '2026-12-12', 'reason': '교체용'}
+        mine = self.call('/api/requests', 201, draft)['id']
+        route = '/api/requests/' + mine
+        self.assertEqual(self.call(route)['workflow_stage'], '접수')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO erp_users (id, role, name) VALUES ('second', 'operator', '다른 담당자')")
+            db.execute("UPDATE requests SET actor='second' WHERE id=?", (int(mine[3:]),))
+        self.call(route, 403)
+        self.call(route, 403, draft, method='PATCH')
+        self.call(route, 403, {}, method='DELETE')
+        for path in ['/api/erp', '/api/work-orders/WO-VALVE-DN30', '/api/materials/MAT-VALVE-DN30']:
+            self.assertNotIn(mine, [pr['id'] for pr in self.call(path)['requests']])
+        self.login('buyer')
+        self.call(route + '/review', data={})
+        self.assertEqual(self.call(route)['workflow_stage'], '업체 확인')
+
+    def test_comparison_ranks_eligible_quotes_and_uses_actual_purchase_price(self):
+        self.login('operator')
+        draft = {'quantity': 2, 'reason': '희망 일정과 실제 발주 단가 비교',
+                 'date': (date.today() + timedelta(days=4)).isoformat()}
+        pr = self.call('/api/requests', 201, {'job': 'WO-VALVE-DN30', **draft})
+        route = '/api/requests/' + pr['id']
+        self.call(route + '/comparison', 403)
+        self.login('buyer')
+        self.call(route + '/sourcing', data={})
+        self.call(route + '/review', data={})
+        def approve(action, details):
+            self.call(route + '/approvals', data={'action': action, 'key': str(uuid4()), 'details': details})
+        approve('send_rfq', {'suppliers': ['A', 'EXT-GAON'], 'request': draft})
+        self.assertEqual(self.call(route + '/comparison')['awaiting_reply'], 2)
+        approve('demo_receive_replies', {})
+        approve('demo_record_quotes', {})
+        comparison = self.call(route + '/comparison')
+        self.assertEqual(comparison['baseline']['price'], 100000)
+        best, late = comparison['quotes']
+        self.assertEqual((best['supplier'], best['total'], best['meets_due']), ('EXT-GAON', 190000, True))
+        self.assertEqual((late['supplier'], late['total'], late['meets_due']), ('A', 200000, False))
+        self.call(route + '/manual', data={'key': str(uuid4()), 'action': 'record_quote',
+            'details': {'supplier': 'A', 'price': 80000, 'days': 7}})
+        comparison = self.call(route + '/comparison')
+        self.assertEqual([q['supplier'] for q in comparison['quotes']], ['EXT-GAON', 'A'])
+        self.assertEqual(comparison['baseline']['price'], 100000)
+        self.assertEqual(comparison['awaiting_reply'], 0)
+
+    def test_only_selected_quote_transfers_and_legacy_receipts_stay_readable(self):
+        self.login('buyer')
+        route = '/api/requests/PR-0007'
+        quotes = self.call(route + '/quotes')
+        selected = quotes[1]
+        self.assertGreaterEqual(len(quotes), 2)
+        def approval(items, reason):
+            return {'key': str(uuid4()), 'action': 'transfer_quotes',
+                    'details': {'quotes': items, 'selection_reason': reason}}
+        path = route + '/approvals'
+        self.call(path, 400, approval(quotes, '복수 선택'))
+        self.call(path, 400, approval([selected], '  '))
+        self.call(path, 409, approval([{**selected, 'days': selected['days'] + 1}], '이전 조건'))
+        confirm = approval([selected], '희망 일정 충족 및 공급 조건')
+        transferred = self.call(path, data=confirm)
+        self.assertEqual(self.call(path, data=confirm), transferred)
+        self.call(path, 409, approval([quotes[0]], '다른 업체'))
+        receipt = self.call('/api/quote-transfers/QT-0007')
+        self.assertEqual([q['supplier'] for q in receipt['quotes']], [selected['supplier']])
+        self.assertEqual(receipt['selection_reason'], confirm['details']['selection_reason'])
+        self.login('operator')
+        own = self.call(route)
+        self.assertEqual(own['workflow_stage'], 'ERP 전송 완료')
+        self.assertNotIn('quotes', own)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            legacy = {**receipt, 'quotes': quotes}
+            del legacy['selection_reason']
+            db.execute("UPDATE quote_transfers SET payload=? WHERE request=7", (json.dumps(legacy),))
+        initialize(self.database)
+        self.login('buyer')
+        self.assertEqual(self.call('/api/quote-transfers/QT-0007')['quotes'], quotes)
+
     def test_demo_windows_use_separate_sessions_in_one_cookie_jar(self):
         first, second = uuid4().hex, uuid4().hex
         self.call('/api/auth/login', data={'account': 'operator-demo'}, window=first)
@@ -228,6 +360,8 @@ class ERPTests(TestCase):
         self.assertEqual(self.call('/api/auth/session', window=first)['role'], 'operator')
 
     def test_approval_to_order(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO supplier_items VALUES ('A', 'MAT-0101', 100000, 3)")
         self.login('operator')
         state = self.call('/api/erp')
         mcp = next(job for job in state['jobs'] if job['code'] == 'MAT-0101')
@@ -295,8 +429,8 @@ class ERPTests(TestCase):
 
     def test_manual_purchase_can_continue_in_venfit(self):
         self.login('operator')
-        route = '/api/requests/PR-0001'
-        request = self.call(route)
+        request = self.call('/api/requests', 201, {'job': 'WO-SF-101', 'quantity': 2, 'date': '2026-12-09', 'reason': '수동 처리'})
+        route = '/api/requests/' + request['id']
         snapshot = {key: request[key] for key in ('quantity', 'date', 'reason')}
 
         def payload(action, details):
@@ -323,7 +457,7 @@ class ERPTests(TestCase):
         self.call(route + '/manual', 409, payload('create_order', {'supplier': 'A', 'quote': quote}))
         self.call(route + '/approvals', 400, payload('create_order', {'supplier': 'A', 'quote': quote}))
         order = payload('create_order', {'supplier': 'A', 'quote': updated})
-        transferred = self.call(route + '/approvals', data=payload('transfer_quotes', {'quotes': [{'supplier': 'A', **updated}]}))
+        transferred = self.call(route + '/approvals', data=payload('transfer_quotes', {'quotes': [{'supplier': 'A', **updated}], 'selection_reason': '희망 일정 충족'}))
         self.assertEqual(len(transferred['data']['quotes']), 1)
         with ThreadPoolExecutor() as executor:
             results = list(executor.map(lambda _: self.call(route + '/manual', data={**order, 'key': str(uuid4())}), range(2)))
@@ -436,6 +570,10 @@ class ERPTests(TestCase):
         supplier = self.call('/api/suppliers/A')
         self.assertIn(po, [r['id'] for r in supplier['orders']])
         self.assertGreaterEqual(supplier['performance']['rejected'], 1)
+        valves = self.call('/api/suppliers/A?material=MAT-VALVE-DN30')
+        self.assertEqual((valves['performance']['last_price'], valves['performance']['rejected']), (100000, 0))
+        self.assertEqual({r['code'] for r in valves['orders']}, {'MAT-VALVE-DN30'})
+        self.assertEqual(valves['orders'][0]['receipts'][0]['accepted'], 2)
         self.assertEqual(self.call(receipt)['reason'], '포트 1개 불량')
         self.assertEqual(self.call(route)['status'], 'ordered')
         before_restart = self.call(receiving)

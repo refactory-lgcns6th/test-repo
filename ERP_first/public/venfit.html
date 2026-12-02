@@ -104,12 +104,15 @@
   .supplier-summary b { font-size: 14px; }
   .supplier-reason, .supplier-terms { display: block; margin-top: 3px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
   .supplier-terms { font-size: 12px; }
-  .supplier-row .erp-link { justify-self: start; }
+  .supplier-docs { display: grid; justify-items: start; gap: 5px; }
   .contact { display: grid; gap: 5px 12px; grid-template-columns: minmax(70px, auto) minmax(0, 1fr); padding: 7px 0; align-items: center; border-bottom: 1px solid var(--line); font-size: 13px; }
   .quote-upload { display: grid; gap: 9px; margin-top: 10px; }
   .quote-upload label { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }
   .quote-upload :is(select, input) { font: inherit; width: 100%; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; }
   .quote-upload button { justify-self: start; }
+  .final-quote-form { margin-top: 14px; }
+  .final-quote-form label { display: grid; gap: 6px; color: var(--ink); font-size: 13px; }
+  .final-quote-form textarea { width: 100%; min-height: 54px; resize: vertical; border: 1px solid var(--line); border-radius: 5px; padding: 8px; font: inherit; color: var(--ink); background: var(--surface); }
   .contact span { overflow-wrap: anywhere; }
   .status-line { margin-bottom: 10px; }
   .table-scroll { overflow: auto; }
@@ -179,7 +182,7 @@
     .request { grid-template-columns: minmax(0, 1fr) auto; }
     .request-icon { display: none; }
     .supplier-row { grid-template-columns: auto minmax(0, 1fr); gap: 5px 8px; }
-    .supplier-row .erp-link { grid-column: 2; }
+    .supplier-docs { grid-column: 2; display: flex; flex-wrap: wrap; }
   }
   @media (max-height: 520px) {
     .layout { padding-block: 6px; }
@@ -212,7 +215,7 @@
   <section class="chat" aria-labelledby="chat-title">
     <header class="chat-head">
       <span class="avatar"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></span>
-      <div><h1 id="chat-title">벤핏 구매 어시스턴트</h1><p>구매요청 확인부터 견적 비교와 발주까지</p></div>
+      <div><h1 id="chat-title">벤핏 구매 어시스턴트</h1><p>구매요청 확인부터 선정 견적의 ERP 전송까지</p></div>
       <button class="quiet guide-toggle" type="button" aria-expanded="false" aria-controls="scenario-guide">진행 안내</button>
     </header>
     <div id="log" class="chat-log" role="log" aria-label="채팅 기록" tabindex="0"></div>
@@ -301,7 +304,7 @@
       const current = !complete && i === index;
       return `<li class="${done ? 'done' : current ? 'current' : ''}" ${current ? 'aria-current="step"' : ''}><span class="step-number" aria-hidden="true">${done ? '✓' : i + 1}</span>${title}${done ? '<span class="sr-only">완료</span>' : ''}</li>`;
     }).join('');
-    const placeholders = ['예: PR-0002 진행', '예: 등록 거래처 조회', '선택할 업체의 체크박스를 표시해 주세요', '수신 주소를 확인한 뒤 발송을 승인해 주세요', '예: 저장된 견적 불러오기', '예: 견적 결과를 ERP로 전달해줘'];
+    const placeholders = ['예: PR-0002 진행', '품목과 기존 거래처를 확인해 주세요', '견적을 받을 업체를 선택해 주세요', '수신 주소를 확인한 뒤 발송을 승인해 주세요', '예: 저장된 견적 불러오기', '예: 견적 결과를 ERP로 전달해줘'];
     prompt.placeholder = complete ? '예: 구매 요청 목록' : placeholders[index];
   }
 
@@ -385,7 +388,6 @@
     returnLink.textContent = 'ERP 구매함';
     setStep(0);
     erp = await erpApi('erp');
-    suppliers = erp.candidates;
     requests = erp.requests.filter(item => ['submitted', 'reviewed', 'quoted'].includes(item.status));
     const index = requests.findIndex(item => item.id === openId);
     const order = erp.orders.find(item => item.request === openId);
@@ -411,14 +413,19 @@
   function showRequestList(created, focus) {
     const label = item => {
       if (item.transfer) return 'ERP 전달 완료';
-      if (item.status === 'quoted') return '견적요청 발송';
-      if (!item.sourcing) return '후보 조회 필요';
-      return item.sourcing.candidate_count ? `신규 후보 ${item.sourcing.candidate_count}곳 확인` : '신규 후보 없음';
+      if (item.next_action === 'compare') return '저장된 견적 비교';
+      if (item.next_action === 'quote-entry') return item.workflow_stage === '견적 회신 대기' ? '견적 회신 대기' : '도착한 회신 입력';
+      if (item.sourcing?.existing_state === 'failed') return '기존 업체 실적 조회 실패';
+      if (item.sourcing?.existing_state === 'pending') return '기존 업체 실적 조회 대기';
+      if (!item.sourcing?.new_checked_at) return item.sourcing?.existing_state === 'complete'
+        ? '기존 업체 실적 확인 · 신규 조회 전' : '신규 업체 조회 전';
+      return item.sourcing.candidate_count ? `신규 후보 ${item.sourcing.candidate_count}곳 확인` : '일치하는 신규 업체 없음';
     };
     const rows = requests.map((item, i) => `<div class="request"><span class="request-icon">${icon('doc')}</span>
-      <div><b>${item.id} · ${safeText(item.name)} ${safeText(item.spec)}</b><p>${safeText(item.line)} · ${item.kind === 'repair' ? '수리' : '구매'} · ${item.quantity}개 · ${label(item)}</p></div>
+      <div><b>${item.id} · ${safeText(item.name)} ${safeText(item.spec)}</b><p>${safeText([item.department, item.requester].filter(Boolean).join(' · ') || item.line)} · ${item.kind === 'repair' ? '수리 가능 여부 문의' : '구매'} · ${item.quantity}개${item.urgent ? ' · 긴급' : ''} · ${label(item)}</p></div>
       <button type="button" class="secondary" data-action="request" data-value="${i}" aria-label="${item.id} 진행">열기</button></div>`).join('');
-    const message = created.length ? `더미 요청 ${created.length}건을 접수했어요.` : `안녕하세요. 처리할 구매·수리 요청이 ${requests.length}건 있어요. 어떤 요청을 살펴볼까요?`;
+    const pending = requests.filter(item => !item.transfer).length;
+    const message = created.length ? `더미 요청 ${created.length}건을 접수했어요.` : `진행 중인 구매·수리 요청이 ${pending}건 있어요. 어떤 요청을 살펴볼까요?`;
     say(message, `<div class="card"><div class="actions">${button('더미 구매요청 만들기', 'create-demo')}${button('요청 새로 불러오기', 'reset', '', 'quiet')}</div>
       ${rows || '<p class="request-heading">진행할 요청이 없어요.</p>'}</div>`, focus);
   }
@@ -449,83 +456,122 @@
       return;
     }
     if (request.status === 'quoted') {
-      await showQuoteEntry(erp.rfqs.find(rfq => rfq.request === request.id).id);
+      rfqId = erp.rfqs.find(rfq => rfq.request === request.id).id;
+      if (request.next_action === 'compare') await compareQuotes();
+      else await showQuoteEntry(rfqId);
       return;
     }
-    setStep(1);
-    say(`이 요청의 품목과 수량을 확인했어요. 견적요청 대상 업체를 조회할까요?`, `<div class="card">
-      <h3>${request.id} · ${safeText(request.name)}</h3>
-      <dl class="request-data"><div><dt>요청 유형</dt><dd>${request.kind === 'repair' ? '수리 가능 여부' : '구매'}</dd></div><div><dt>규격</dt><dd>${safeText(request.spec)}</dd></div><div><dt>요청 수량</dt><dd>${request.quantity}개</dd></div><div><dt>희망 일정</dt><dd>${request.urgent ? 'ASAP' : request.date}</dd></div></dl>
-      <div class="actions">${button(request.status === 'submitted' ? '검토 완료하고 후보 조회' : '견적요청 후보 조회', 'search')}</div></div>`);
+    showCandidates(await erpApi(`requests/${request.id}/sourcing`));
   }
 
-  async function showCandidates() {
+  function checkedVendors() {
+    return [...log.querySelectorAll('fieldset:not(:disabled) input[name="candidate"]:checked')].map(input => input.value);
+  }
+
+  function showCandidates(result, checked = []) {
     const request = currentRequest();
-    if (request.status === 'submitted') {
-      await erpApi(`requests/${request.id}/review`, {});
-      request.status = 'reviewed';
-    }
-    const result = await erpApi(`requests/${request.id}/sourcing`, {});
-    const catalog = request.catalog_terms || {};
-    const matches = erp.candidates.filter(vendor => catalog[vendor.id]);
-    suppliers = [...(matches.length || result.candidates.length ? matches : erp.candidates), ...result.candidates];
+    const reviewed = request.status === 'reviewed';
+    setStep(reviewed ? 2 : 1);
+    suppliers = [...result.existing_suppliers, ...result.candidates];
+    const discovery = !result.new_checked_at ? '신규 업체 조회 전' :
+      result.candidates.length ? `신규 업체 ${result.candidates.length}곳 확인` : '일치하는 신규 업체 없음';
+    const needsRetry = ['failed', 'pending'].includes(result.existing_state);
+    const existingStatus = result.existing_state === 'failed' ? '기존 업체 실적 조회 실패'
+      : needsRetry ? '기존 업체 실적 조회 대기'
+      : result.existing_count ? `기존 업체 ${result.existing_count}곳${result.existing_state === 'complete' ? ' 실적 조회 완료' : ''}`
+      : '등록된 공급업체 없음';
     const rows = suppliers.map(vendor => {
-      const terms = catalog[vendor.id];
-      return `<label class="supplier-row">
-        <input type="checkbox" name="candidate" value="${safeText(vendor.id)}" ${vendor.business || (!result.candidates.length && terms) ? 'checked' : ''}>
-        <span class="supplier-summary"><b>${safeText(vendor.name)}</b> · ${vendor.business ? '신규 후보' : '등록 거래처'}
-        <span class="supplier-terms">${safeText(vendor.email)}${vendor.business ? ' · 예시 사업자번호 ' + safeText(vendor.business) : ''}</span>
-        ${terms && request.kind !== 'repair' ? `<span class="supplier-terms">ERP 기준 단가 ${money.format(terms.price)}원 · 예상 납기 ${terms.days}일</span>` : ''}</span></label>`;
+      const history = vendor.performance;
+      const last = history?.last_price != null
+        ? `최근 발주 ${safeText(history.last_trade?.slice(0, 10) || '날짜 미확인')} · 단가 ${money.format(history.last_price)}원`
+        : '이 품목의 발주 이력 없음';
+      const evidence = history
+        ? `${last} · 완료 납품 ${history.assessed}건 중 정시 ${history.on_time}건 · 검수 불합격 ${history.rejected}개`
+        : `${safeText(vendor.reason)} · ERP 거래 이력 없음`;
+      const profile = [vendor.metadata.region, vendor.metadata.sales_status, vendor.metadata.source_label,
+        vendor.metadata.observed_at].filter(Boolean).join(' · ');
+      return `<div class="supplier-row"><input type="checkbox" name="candidate" id="vendor-${log.childElementCount}-${escapeHtml(vendor.id)}" value="${escapeHtml(vendor.id)}" ${checked.includes(vendor.id) ? 'checked' : ''}>
+        <label class="supplier-summary" for="vendor-${log.childElementCount}-${escapeHtml(vendor.id)}"><b>${safeText(vendor.name)}</b> · ${history ? '등록 거래처' : '신규 후보'}
+        <span class="supplier-terms">${safeText(vendor.email)}${profile ? ' · ' + safeText(profile) : ''}</span>
+        ${history ? `<span class="supplier-terms">ERP 참고 단가 ${money.format(vendor.price)}원 · 참고 납기 ${vendor.days}일</span>` : ''}
+        <span class="supplier-terms">${evidence}</span></label>
+        ${vendor.last_order ? `<span class="supplier-docs">${erpDetailLink(vendor.last_order, safeText(vendor.last_order) + ' 발주 ↗')}
+        ${vendor.last_receipt ? `<a class="quiet erp-link" href="/#receipt/${escapeHtml(vendor.last_receipt)}">${safeText(vendor.last_receipt)} 검수 ↗</a>` : ''}</span>` : ''}</div>`;
     }).join('');
-    const reasons = suppliers.map(vendor => `<li><b>${safeText(vendor.name)}</b> · ${safeText(vendor.reason || (catalog[vendor.id] ? 'ERP에 같은 품목의 공급 조건이 있어요.' : '공급 가능 여부를 견적에서 확인해야 해요.'))}</li>`).join('');
-    advance('견적요청 후보를 조회해줘');
-    setStep(2);
-    const discovery = result.candidates.length ? `신규 후보 ${result.candidates.length}곳을 확인했어요.` : '신규 업체도 확인했지만 같은 품목의 후보를 찾지 못했어요.';
-    say(`같은 품목을 취급하는 기존 거래처가 ${result.existing_count}곳이에요. ${discovery}${result.notified ? ' 구매 담당자 알림이 기록됐어요.' : ''}`, `<div class="card">
-      <h3>견적요청 대상 <span id="vendor-count">${suppliers.filter(vendor => vendor.business || (!result.candidates.length && catalog[vendor.id])).length}곳 선택</span></h3>
-      <div class="supplier-list">${rows || '<p>이 요청에서 확인할 수 있는 업체가 없어요.</p>'}</div>
-      ${rows ? `<details><summary>추천 근거 보기</summary><ul>${reasons}</ul></details>
-      <div class="actions">${button('견적요청 메일 작성', 'confirm-vendors')}${button('선택 해제', 'clear-vendors', '', 'quiet')}</div>` : ''}</div>`);
+    const controls = reviewed ? (rows ? button('견적요청 메일 작성', 'confirm-vendors') : '') : button('검토 완료', 'review');
+    say(`${request.id} · ${safeText(request.name)} ${safeText(request.spec)} ${request.quantity}개 · ${request.kind === 'repair' ? '수리 가능 여부 문의' : '구매'} · ${request.urgent ? '긴급 요청' : '희망 일정 ' + request.date}`, `<div class="card">
+      <h3>견적요청 대상 <span data-vendor-count>0곳 선택</span></h3>
+      <p>${existingStatus} · ${discovery}</p>
+      ${request.kind === 'repair' ? '<p>업체별 수리 가능 여부는 견적 문의에서 확인해 주세요.</p>' : ''}
+      <div class="supplier-list">${rows || '<p>이 품목으로 등록된 견적요청 대상이 없습니다.</p>'}</div>
+      <div class="actions">${controls}${needsRetry ? button('기존 업체 실적 다시 조회', 'retry-existing', '', 'secondary') : ''}${button('신규 업체 찾기', 'search', '', 'secondary')}
+      ${rows ? button('선택 해제', 'clear-vendors', '', 'quiet') : ''}</div>
+      <small class="supplier-terms">시연 데이터 · 품목코드 ${safeText(request.code)}</small></div>`);
+    updateCandidateCount();
+  }
+
+  async function reviewRequest() {
+    const request = currentRequest();
+    const checked = checkedVendors();
+    const reviewed = await erpApi(`requests/${request.id}/review`, {});
+    const result = await erpApi(`requests/${request.id}/sourcing`);
+    request.status = reviewed.status;
+    advance('검토 완료');
+    showCandidates(result, checked);
+  }
+
+  async function searchNewSuppliers() {
+    const request = currentRequest();
+    const checked = checkedVendors();
+    const result = await erpApi(`requests/${request.id}/sourcing`, {});
+    advance('신규 업체 찾기');
+    showCandidates(result, checked);
   }
 
   function confirmVendors() {
-    const ids = [...log.querySelectorAll('fieldset:not(:disabled) input[name="candidate"]:checked')].map(input => input.value);
+    const ids = checkedVendors();
     if (!ids.length) { say('견적요청을 보낼 업체를 선택해 주세요.'); return; }
     selected = suppliers.filter(vendor => ids.includes(vendor.id));
     const item = currentRequest();
     const subject = `[${item.kind === 'repair' ? '수리 가능 여부·견적 요청' : '견적 요청'}] ${item.name}`;
     advance(`${selected.map(vendor => vendor.name).join(', ')}에 견적요청 메일을 작성해줘`);
     setStep(3);
-    say('견적요청 메일을 작성했어요. ERP에서 업체별로 발송할까요?', `<div class="card"><h3>견적요청 메일 초안</h3>
+    say('견적요청 메일을 작성했어요. 승인하면 업체별 발송 기록이 시연 메일함에 생겨요.', `<div class="card"><h3>견적요청 메일 초안</h3>
       ${selected.map(vendor => `<div class="contact"><b>${safeText(vendor.name)}</b><span>${safeText(vendor.email)}</span></div>`).join('')}
       <p><b>${safeText(subject)}</b></p><p>${safeText(item.name)} (${safeText(item.spec)}) ${item.quantity}개의 ${item.kind === 'repair' ? '수리 가능 여부와 견적' : '구매 견적'}을 요청합니다. 희망 일정 ${item.urgent ? 'ASAP' : item.date} 기준 단가와 예상 소요 일정을 PDF로 회신해 주세요.</p>
-      <div class="actions">${button('이메일 발송 승인', 'send-rfq')}</div></div>`);
+      <div class="actions">${button('더미 이메일 보내기', 'send-rfq')}</div></div>`);
   }
 
   async function sendRfq() {
     const { quantity, date, reason } = currentRequest();
-    const rfq = await approveErp('send_rfq', { suppliers: selected.map(item => item.id), request: { quantity, date, reason } });
+    const rfq = await approveErp('send_rfq', {
+      suppliers: selected.map(item => item.id), request: { quantity, date, reason },
+      recipient_emails: Object.fromEntries(selected.map(item => [item.id, item.email])),
+    });
     advance('견적요청 이메일 발송을 승인할게');
     await showQuoteEntry(rfq.id);
+  }
+
+  function rfqMailCard(rfq, count) {
+    const rows = rfq.recipients.map(vendor => `<div class="contact"><b>${safeText(vendor.name)}</b>
+      <span>${vendor.received ? safeText(vendor.name) + '_견적서.pdf · 더미 회신' : '회신 대기'} · ${safeText(vendor.email)}</span></div>`).join('');
+    return `<h3>업체별 발송·회신</h3>${rows}
+      <div class="actions">${count < rfq.recipients.length ? button('더미 회신 받기', 'receive') : ''}
+        <a class="quiet erp-link" href="/mail.html?rfq=${encodeURIComponent(rfq.id)}#${count ? 'inbox' : 'sent'}" target="_blank" rel="opener">시연 메일함 열기 ↗</a></div>`;
   }
 
   async function showQuoteEntry(id) {
     rfqId = id;
     const rfq = await erpApi(`rfqs/${id}`);
-    const received = rfq.recipients.filter(vendor => vendor.received);
+    const count = rfq.recipients.filter(vendor => vendor.received).length;
     setStep(4);
-    const rows = rfq.recipients.map(vendor => `<div class="contact"><b>${safeText(vendor.name)}</b>
-      <span>${vendor.received ? safeText(vendor.name) + '_견적서.pdf · 더미 회신' : '회신 대기'} · ${safeText(vendor.email)}</span></div>`).join('');
-    const options = rfq.recipients.map(vendor => `<option value="${safeText(vendor.supplier)}">${safeText(vendor.name)}</option>`).join('');
-    say(`${id} 견적요청을 확인했어요. ${received.length ? `업체 회신 ${received.length}건이 도착했어요.` : '테스트 발송 기록이 있고 회신을 기다리고 있어요.'}`, `<div class="card">
-      <h3>업체별 발송·회신</h3>${rows}
-      <div class="actions">${received.length < rfq.recipients.length ? button('더미 회신 받기', 'receive') : ''}
-        <a class="quiet erp-link" href="/#mail/${id}">테스트 수신함 확인 ↗</a></div></div>
+    const options = rfq.recipients.map(vendor => `<option value="${escapeHtml(vendor.supplier)}">${safeText(vendor.name)}</option>`).join('');
+    say(`${id} 견적요청을 확인했어요. ${count ? `업체 회신 ${count}건이 도착했어요.` : '테스트 발송 기록이 있고 회신을 기다리고 있어요.'}`, `<div class="card" data-rfq-mail="${escapeHtml(id)}" data-received="${count}" aria-live="polite">${rfqMailCard(rfq, count)}</div>
       <div class="card"><h3>PDF 견적서 첨부</h3><form class="quote-upload">
         <label>회신 업체 <select name="supplier" required>${options}</select></label>
         <label>PDF 파일 <input type="file" name="file" accept=".pdf,application/pdf" required></label>
         <button class="secondary" type="submit">PDF에서 견적 읽기</button></form>
-        <div class="actions">${received.length ? button('데모 견적 일괄 입력', 'demo-quotes') : ''}
+        <div class="actions"><span data-record-replies>${count ? button('데모 견적 일괄 입력', 'demo-quotes') : ''}</span>
         <a class="quiet erp-link" href="/#procurement/${currentRequest().id}/manual">ERP에서 직접 입력 ↗</a>
         ${button('저장된 견적 비교', 'compare', '', 'secondary')}</div></div>`);
   }
@@ -545,59 +591,103 @@
   }
 
   async function compareQuotes() {
-    const [quotes, rfq] = await Promise.all([erpApi(`requests/${currentRequest().id}/quotes`), erpApi(`rfqs/${rfqId}`)]);
-    if (!quotes.length) throw new Error('저장된 견적이 없어요. PDF를 올리거나 ERP에서 단가·납기를 입력해 주세요.');
-    selected = quotes;
-    advance('ERP에 저장된 견적을 비교할게');
-    setStep(5);
     const request = currentRequest();
-    const lowest = quotes.reduce((best, quote) => quote.price < best.price ? quote : best);
-    const baseline = Math.min(...Object.values(request.catalog_terms || {}).map(terms => terms.price));
-    const name = supplier => rfq.recipients.find(vendor => vendor.supplier === supplier)?.name || supplier;
-    const percent = request.kind === 'purchase' && Number.isFinite(baseline) ? Math.round((baseline - lowest.price) / baseline * 100) : 0;
-    const comparison = percent > 0 ? `${safeText(name(lowest.supplier))}의 단가가 기존 ERP 기준 단가보다 ${percent}% 낮아요.` : '업체별 실제 회신의 단가와 납기를 확인해 주세요.';
-    const rows = quotes.map(quote => {
-      const vendor = name(quote.supplier);
-      return `<tr><td><div class="legal-quote-supplier"><b>${safeText(vendor)}</b>
-        ${button('협상 가이드', 'negotiation-guide', quote.supplier, 'secondary', `${vendor} 협상 가이드`)}</div></td>
-        <td>${money.format(quote.price)}원</td><td>${money.format(quote.price * request.quantity)}원</td><td>${quote.days}일</td></tr>`;
+    const [comparison, round] = await Promise.all([
+      erpApi(`requests/${request.id}/comparison`), erpApi(`requests/${request.id}/negotiation`),
+    ]);
+    const quotes = comparison.quotes;
+    if (!quotes.length) throw new Error('저장된 견적이 없어요. PDF를 올리거나 ERP에서 단가와 납기를 입력해 주세요.');
+    selected = quotes;
+    advance('저장된 견적을 비교할게');
+    setStep(5);
+    const best = quotes[0];
+    const due = best.meets_due ? '희망 일정을 충족하는 견적 중' : '희망 일정을 충족하는 견적이 없어, 접수된 견적 중';
+    const reason = `${due} 합계가 가장 낮습니다(${money.format(best.total)}원). 예상 납기는 ${best.expected_date}입니다.`;
+    const base = comparison.baseline;
+    const percent = base ? Math.round((base.price - best.price) / base.price * 1000) / 10 : null;
+    const diff = percent === 0 ? '같습니다' : `${Math.abs(percent)}% ${percent > 0 ? '낮습니다' : '높습니다'}`;
+    const reference = base ? `최근 같은 품목 발주 단가 · ${safeText(base.supplier)} ${money.format(base.price)}원 (${safeText(base.date)}). 추천 업체 단가는 이 기준과 비교해 ${diff}.` : '같은 품목의 기존 발주 이력이 없습니다.';
+    const name = supplier => quotes.find(q => q.supplier === supplier)?.name || supplier;
+    const rows = quotes.map(q => {
+      const h = q.performance;
+      const history = h?.orders ? `발주 ${h.orders}건 · 정시 ${h.on_time}/${h.assessed}건 · 검수 불합격 ${h.rejected}개` : '거래 이력 없음';
+      return `<tr><td><label><input type="radio" name="final-supplier" value="${escapeHtml(q.supplier)}" ${q === best ? 'checked' : ''} aria-label="${escapeHtml(q.name)} 최종 선택"></label></td>
+        <td><div class="legal-quote-supplier" data-price="${q.price}" data-days="${q.days}"><b>${safeText(q.name)}</b>
+        ${button('협상 가이드', 'negotiation-guide', q.supplier, 'secondary', q.name + ' 협상 가이드')}</div><small>${history}</small></td>
+        <td>${money.format(q.price)}원</td><td>${money.format(q.total)}원</td><td>${q.days}일 · ${q.expected_date}<br>${q.meets_due ? '희망 일정 충족' : '희망 일정 초과'}</td></tr>`;
     }).join('');
-    say(`회신 견적 ${quotes.length}건을 비교했어요. ${comparison}`, `<div class="card"><h3>업체별 견적 비교</h3><div class="table-scroll">
-      <table><thead><tr><th scope="col">업체</th><th scope="col">단가</th><th scope="col">합계</th><th scope="col">예상 납기</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <section class="legal-negotiation" hidden>
-        <h3>협상 가이드</h3>
-        <form class="legal-negotiation-form" data-request="${escapeHtml(request.id)}">
-          <label>거래 유형 <select name="trade_type">
-            <option value="unknown">아직 확인하지 못했어요</option><option value="goods">기성품 구매</option>
-            <option value="manufacturing">주문 제작</option><option value="repair">수리 위탁</option><option value="other">기타</option>
-          </select></label>
-          <label>단가 확정 여부 <select name="price_status">
-            <option value="unknown">아직 확인하지 못했어요</option><option value="unagreed">견적 협의 중</option>
-            <option value="agreed">이미 단가를 확정했어요</option>
-          </select></label>
-          <label class="legal-wide">조건 조정 사유 (선택)<input name="reason" maxlength="500" placeholder="예: 발주 수량 변경"></label>
-          <label class="legal-wide">검토할 메일 문구 (선택)<textarea name="draft" maxlength="2000"></textarea></label>
-          <button type="submit" class="primary">협상안 검토</button>
-        </form>
-        <p class="legal-progress" role="status"></p>
-        <div class="legal-negotiation-result" aria-live="polite"></div>
-      </section>
-      <div class="actions">${button('전체 견적 결과 ERP 전달 승인', 'transfer')}${button('회신·견적 입력 다시 보기', 'quote-entry', '', 'quiet')}</div></div>`);
+    say(`${safeText(best.name)}을 추천해요. ${safeText(reason)}`, `<div class="card"><h3>업체별 견적 비교</h3>
+      <p>회신 대기 ${comparison.awaiting_reply}곳 · 비교 ${quotes.length}/${comparison.recipients}곳 · 납기 산정일 ${comparison.compared_on}</p>
+      <p>${reference}</p><div class="table-scroll"><table><thead><tr><th>선택</th><th>업체 · 거래 실적</th><th>단가</th><th>합계</th><th>예상 납기</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${renderNegotiation(request.id, round, name)}
+      <form class="final-quote-form"><label>선정 사유<textarea name="reason" maxlength="500" required>${safeText(reason)}</textarea></label>
+      <div class="actions"><button type="submit" class="primary">선택한 견적 ERP 전송 승인</button>
+      ${button('회신·견적 입력 다시 보기', 'quote-entry', '', 'quiet')}</div></form></div>`);
+  }
+
+  function renderNegotiation(requestId, round, name) {
+    let record = '';
+    if (round) {
+      const original = `원 견적 ${money.format(round.original_price)}원 · ${round.original_days}일`;
+      const status = round.received
+        ? `수정 견적 ${money.format(round.revised_price)}원 · ${round.revised_days}일`
+        : '수정 견적 회신 대기';
+      record = `<section class="legal-negotiation" data-awaiting-revision="${round.received ? '' : escapeHtml(requestId)}">
+        <h3>${escapeHtml(name(round.supplier))} 협상 메일</h3><p>${original} → ${status}</p>
+        <details><summary>발송한 문구 확인</summary><p class="mail-body">${escapeHtml(round.body)}</p></details>
+        <div class="actions">${round.received ? '' : button('수정 견적 회신 받기', 'receive-revision', round.supplier)}
+        <a class="quiet erp-link" href="/mail.html?rfq=${encodeURIComponent(rfqId)}#${round.received ? 'inbox' : 'sent'}" target="_blank" rel="opener">시연 메일함 열기 ↗</a></div></section>`;
+    }
+    return `${record}<section class="legal-negotiation negotiation-editor" hidden>
+      <h3>협상 가이드</h3><p class="negotiation-terms"></p>
+      <form class="legal-negotiation-form" data-request="${escapeHtml(requestId)}">
+        <label>거래 유형 <select name="trade_type">
+          <option value="unknown">아직 확인하지 못했어요</option><option value="goods">기성품 구매</option>
+          <option value="manufacturing">주문 제작</option><option value="repair">수리 위탁</option><option value="other">기타</option>
+        </select></label>
+        <label>단가 확정 여부 <select name="price_status">
+          <option value="unknown">아직 확인하지 못했어요</option><option value="unagreed">견적 협의 중</option>
+          <option value="agreed">이미 단가를 확정했어요</option>
+        </select></label>
+        <label class="legal-wide">조건 조정 사유 (선택)<input name="reason" maxlength="500" placeholder="예: 발주 수량 변경"></label>
+        <label class="legal-wide">협상 메일 문구<textarea name="draft" maxlength="2000"></textarea></label>
+        <button type="submit" class="secondary">협상안 검토</button>
+        ${round ? '' : button('협상 메일 발송 승인', 'send-negotiation')}
+      </form>
+      <p class="legal-progress" role="status"></p>
+      <div class="legal-negotiation-result" aria-live="polite"></div></section>`;
   }
 
   function openNegotiationGuide(control) {
-    const section = control.closest('.card').querySelector('.legal-negotiation');
+    const section = control.closest('.card').querySelector('.negotiation-editor');
     const form = section.querySelector('form');
+    const row = control.closest('.legal-quote-supplier');
+    const vendor = row.querySelector('b').textContent;
     if (form.dataset.supplier !== control.dataset.value) {
       form.reset();
       form.dataset.supplier = control.dataset.value;
+      form.dataset.price = row.dataset.price;
+      form.dataset.days = row.dataset.days;
+      form.elements.draft.value = `${vendor} 담당자님, 보내주신 견적을 검토했습니다. 이번 요청 수량을 기준으로 조정 가능한 단가와 납기를 회신해 주세요.`;
+      section.querySelector('.negotiation-terms').textContent = `검토할 견적 · 단가 ${money.format(row.dataset.price)}원 · 예상 납기 ${row.dataset.days}일`;
       section.querySelector('.legal-negotiation-result').replaceChildren();
       section.querySelector('.legal-progress').textContent = '';
     }
-    const vendor = control.closest('.legal-quote-supplier').querySelector('b').textContent;
     section.querySelector('h3').textContent = `${vendor} 협상 가이드`;
     section.hidden = false;
     form.elements.trade_type.focus();
+  }
+
+  async function sendNegotiation(control) {
+    const form = control.closest('form');
+    const body = form.elements.draft.value.trim();
+    if (!body) {
+      form.elements.draft.focus();
+      throw new Error('발송할 협상 메일 문구를 입력해 주세요.');
+    }
+    await approveErp('send_negotiation', { supplier: form.dataset.supplier, body,
+      quote: { price: Number(form.dataset.price), days: Number(form.dataset.days) } });
+    await compareQuotes();
   }
 
   async function reviewNegotiation(form) {
@@ -605,7 +695,7 @@
     const section = form.closest('.legal-negotiation');
     const progress = section.querySelector('.legal-progress');
     const output = section.querySelector('.legal-negotiation-result');
-    const controls = form.closest('.card').querySelectorAll('[data-action="negotiation-guide"]');
+    const controls = form.closest('.card').querySelectorAll('[data-action="negotiation-guide"], [data-action="send-negotiation"]');
     const submit = form.querySelector('button[type="submit"]');
     const fields = new FormData(form);
     const initial = JSON.stringify([...fields]);
@@ -625,6 +715,18 @@
       const answer = document.createElement('p');
       answer.textContent = result.answer;
       output.append(answer, legalAnswerDetails(result));
+      if (result.suggested_draft) {
+        const useDraft = document.createElement('button');
+        useDraft.type = 'button';
+        useDraft.className = 'secondary';
+        useDraft.textContent = '제안 문구로 바꾸기';
+        useDraft.addEventListener('click', () => {
+          form.elements.draft.value = result.suggested_draft;
+          form.elements.draft.dispatchEvent(new Event('input', { bubbles: true }));
+          form.elements.draft.focus();
+        });
+        output.append(useDraft);
+      }
       progress.textContent = '';
     } catch (error) {
       progress.textContent = error.message;
@@ -635,9 +737,15 @@
     }
   }
 
-  async function transferQuotes() {
-    const receipt = await approveErp('transfer_quotes', { quotes: selected });
-    advance('회신 견적 전체를 ERP로 전달해줘');
+  async function transferQuotes(form) {
+    const supplier = form.closest('.card').querySelector('input[name="final-supplier"]:checked')?.value;
+    const quote = selected.find(q => q.supplier === supplier);
+    const reason = form.elements.reason.value.trim();
+    if (!quote || !reason) throw new Error('최종 업체와 선정 사유를 확인해 주세요.');
+    const receipt = await approveErp('transfer_quotes', {
+      quotes: [{ supplier, price: quote.price, days: quote.days }], selection_reason: reason,
+    });
+    advance(`${quote.name} 견적을 ERP로 전달할게`);
     showTransfer(receipt);
   }
 
@@ -647,18 +755,19 @@
     const labels = { registered: '업체 등록', ordered: '발주', received: '입고' };
     const events = receipt.erp_events.map(event => `<li>${labels[event.kind]} · ${safeText(event.reference)}</li>`).join('');
     say(`회신 견적 ${receipt.quotes.length}건을 ERP에 전달했어요. 이후 업체 등록과 발주는 ERP에서 진행해요.`, `<div class="card">
-      <h3>ERP 견적 전달 ${receipt.id}</h3><h4>ERP 후속 상태</h4>${events ? `<ul>${events}</ul>` : '<p>수신한 ERP 후속 상태가 없어요.</p>'}
+      <h3>ERP 견적 전달 ${receipt.id}</h3>${receipt.selection_reason ? `<p>선정 업체 · ${safeText(receipt.quotes[0].name)}</p><p>선정 사유 · ${safeText(receipt.selection_reason)}</p>` : ''}<h4>ERP 후속 상태</h4>${events ? `<ul>${events}</ul>` : '<p>수신한 ERP 후속 상태가 없어요.</p>'}
       <div class="actions">${erpDetailLink(receipt.id, 'ERP 전달 내역 확인 ↗')}
       ${button('후속 상태 새로 불러오기', 'refresh-transfer', receipt.id, 'quiet')}
       ${button('다른 구매요청 보기', 'reset', '', 'secondary')}</div></div>`);
   }
 
   function updateCandidateCount() {
-    const card = document.getElementById('vendor-count');
-    const choices = card.closest('.card');
-    const count = choices.querySelectorAll('input:checked').length;
+    const card = log.querySelector('fieldset:not(:disabled) [data-vendor-count]');
+    if (!card) return;
+    const count = checkedVendors().length;
     card.textContent = `${count}곳 선택`;
-    choices.querySelector('[data-action="confirm-vendors"]').disabled = count === 0;
+    const confirm = card.closest('.card').querySelector('[data-action="confirm-vendors"]');
+    if (confirm) confirm.disabled = count === 0;
   }
 
   async function perform(action) {
@@ -682,7 +791,8 @@
     switch (action) {
       case 'request': perform(() => showRequest(Number(value))); break;
       case 'create-demo': perform(createDemoRequests); break;
-      case 'search': perform(showCandidates); break;
+      case 'review': perform(reviewRequest); break;
+      case 'search': perform(searchNewSuppliers); break;
       case 'confirm-vendors': confirmVendors(); break;
       case 'clear-vendors':
         log.querySelectorAll('fieldset:not(:disabled) input[name="candidate"]').forEach(input => { input.checked = false; });
@@ -693,15 +803,28 @@
       case 'demo-quotes': perform(async () => { await approveErp('demo_record_quotes', {}); await compareQuotes(); }); break;
       case 'compare': perform(compareQuotes); break;
       case 'negotiation-guide': openNegotiationGuide(control); break;
+      case 'send-negotiation': perform(() => sendNegotiation(control)); break;
+      case 'receive-revision': perform(async () => {
+        await approveErp('demo_receive_revision', { supplier: value, round: 1 });
+        await compareQuotes();
+      }); break;
       case 'quote-entry': perform(async () => { advance('회신·견적 입력을 다시 볼게'); await showQuoteEntry(rfqId); }); break;
-      case 'transfer': perform(transferQuotes); break;
       case 'refresh-transfer': perform(async () => { advance('ERP 후속 상태를 확인할게'); showTransfer(await erpApi(`quote-transfers/${value}`)); }); break;
       case 'reset': perform(() => showRequests(true)); break;
+      case 'retry-existing': perform(async () => {
+        const checked = checkedVendors();
+        const result = await erpApi(`requests/${currentRequest().id}/existing-suppliers`, {});
+        advance('기존 업체 실적 다시 조회');
+        showCandidates(result, checked);
+      }); break;
     }
   });
 
   log.addEventListener('submit', event => {
-    if (event.target.matches('.quote-upload')) {
+    if (event.target.matches('.final-quote-form')) {
+      event.preventDefault();
+      perform(() => transferQuotes(event.target));
+    } else if (event.target.matches('.quote-upload')) {
       event.preventDefault();
       perform(() => uploadPdf(event.target));
     } else if (event.target.matches('.legal-negotiation-form')) {
@@ -721,8 +844,40 @@
     }
   });
 
+  erpChanges.addEventListener('message', async event => {
+    if (event.data !== 'changed' || finished) return;
+    const mailCard = log.querySelector('fieldset:not(:disabled) [data-rfq-mail]');
+    const waiting = log.querySelector('fieldset:not(:disabled) [data-awaiting-revision]:not([data-awaiting-revision=""])');
+    if (!mailCard && !waiting) return;
+    try {
+      if (mailCard) {
+        const rfq = await erpApi(`rfqs/${mailCard.dataset.rfqMail}`);
+        const count = rfq.recipients.filter(vendor => vendor.received).length;
+        const controls = mailCard.closest('fieldset');
+        if (mailCard.isConnected && !controls.disabled && count > Number(mailCard.dataset.received)) {
+          mailCard.dataset.received = String(count);
+          mailCard.innerHTML = rfqMailCard(rfq, count);
+          controls.querySelector('[data-record-replies]').innerHTML = button('데모 견적 일괄 입력', 'demo-quotes');
+        }
+        return;
+      }
+      const round = await erpApi(`requests/${waiting.dataset.awaitingRevision}/negotiation`);
+      if (round?.received && !waiting.closest('fieldset')?.disabled && waiting.isConnected && !busy) {
+        perform(compareQuotes);
+      }
+    } catch (error) {
+      const card = mailCard || waiting;
+      if (card.isConnected && !card.closest('fieldset').disabled) say(safeText(error.message), '', false);
+    }
+  });
+
   log.addEventListener('change', event => {
     if (event.target.name === 'candidate') updateCandidateCount();
+    if (event.target.name === 'final-supplier') {
+      const reason = event.target.closest('.card').querySelector('.final-quote-form textarea');
+      reason.value = '';
+      reason.placeholder = '선택한 업체의 가격·납기 등 선정 이유를 입력하세요.';
+    }
   });
 
   document.getElementById('reset').addEventListener('click', () => {
@@ -741,11 +896,23 @@
       if (index !== -1) return perform(() => showRequest(index));
     }
     if ((stage === 0 || finished) && /목록|다른\s*(?:업무|구매)/.test(text)) return perform(() => showRequests(true));
-    if (stage === 1 && /조회|진행/.test(text)) return perform(showCandidates);
+    if ((stage === 1 || stage === 2) && /신규.*(?:업체|거래처)|업체.*(?:검색|찾)/.test(text)) {
+      userMessage(text);
+      say('같은 품목의 신규 후보를 조회하려면 신규 업체 찾기를 눌러 주세요.', '', false);
+      return log.querySelector('fieldset:not(:disabled) [data-action="search"]')?.focus();
+    }
     if (stage === 2 && /메일|견적/.test(text)) return confirmVendors();
-    if (stage === 3 && /발송|보내/.test(text)) return perform(sendRfq);
+    if (stage === 3 && /발송|보내/.test(text)) {
+      userMessage(text);
+      say('수신처와 메일 초안을 확인한 뒤 더미 이메일 보내기를 눌러 승인해 주세요.', '', false);
+      return log.querySelector('fieldset:not(:disabled) [data-action="send-rfq"]')?.focus();
+    }
     if (stage === 4 && /견적.*(?:불러|비교)/.test(text)) return perform(compareQuotes);
-    if (stage === 5 && !finished && /전달|전송/.test(text)) return perform(transferQuotes);
+    if (stage === 5 && !finished && /전달|전송/.test(text)) {
+      userMessage(text);
+      say('최종 견적과 선정 사유를 확인하고 전송 승인 버튼을 눌러 주세요.', '', false);
+      return log.querySelector('fieldset:not(:disabled) .final-quote-form textarea')?.focus();
+    }
     userMessage(text);
     say(`지금은 ${finished ? '시연을 마쳤어요. 다른 요청은 구매요청 목록에서 시작할 수 있어요.' : `‘${steps[stage][0]}’ 단계예요. 채팅에 표시된 버튼으로 진행할 수 있어요.`}`, '', false);
   });

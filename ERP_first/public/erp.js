@@ -30,7 +30,7 @@ const roleArea = document.getElementById('role-area');
 const accountActions = document.getElementById('account-actions');
 const accountMenu = document.getElementById('account-menu');
 const accountToggle = accountMenu.querySelector('summary');
-const switchAccountButton = document.getElementById('switch-account');
+const switchAccounts = document.getElementById('switch-accounts');
 const logoutButton = document.getElementById('logout');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const narrowChat = matchMedia('(max-width: 560px)');
@@ -69,6 +69,7 @@ let currentUser;
 
 function text(value) { return escapeHtml(value ?? ''); }
 function isBuyer() { return currentUser?.role === 'buyer'; }
+function isIntakeOnly() { return Boolean(currentUser?.department); }
 function requestPage() { return isBuyer() ? 'procurement' : 'my-requests'; }
 function link(route, label) { return `<a href="#${text(route)}">${text(label)}</a>`; }
 function icon(name) { return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`; }
@@ -76,7 +77,7 @@ function action(route, label, style = 'primary', glyph = '') {
   return `<a class="button ${style}" href="${text(route)}">${glyph ? icon(glyph) : ''}${text(label)}</a>`;
 }
 function badge(label, style = '') { return `<span class="badge ${style}">${text(label)}</span>`; }
-function status(item) { return item.transfer && item.status !== 'ordered' ? badge('ERP 전달 완료') : badge(...statuses[item.status]); }
+function status(item) { if (!isBuyer() && item.workflow_stage) return badge(item.workflow_stage, statuses[item.status]?.[1]); return item.transfer && item.status !== 'ordered' ? badge('ERP 전달 완료') : badge(...statuses[item.status]); }
 function header(title, description, control = '') {
   return `<header class="page-head"><div><h1>${text(title)}</h1><p>${text(description)}</p></div>${control}</header>`;
 }
@@ -104,13 +105,15 @@ function submitButton(label) { return `<button class="button primary" type="subm
 function removeButton(path, label) { return `<button class="button danger" type="button" data-remove="${path}">${icon('remove')}${label}</button>`; }
 
 function requestTable(items, empty) {
-  return table(['요청번호', '품목', '구매 수량', '요청 납기', '상태', '조회'], items.map(item => [
-    requestLink(item.id), text(item.name), `${number.format(item.quantity)}개`, `<time datetime="${text(item.date)}">${text(item.date)}</time>`, status(item), detailLink(`${requestPage()}/${item.id}`, item.id),
+  const source = item => [item.department, item.requester].filter(Boolean).join(' · ') || '미기록';
+  return table(['요청번호', ...(isBuyer() ? ['요청 부서·담당자'] : []), '품목', '요청 수량', '희망 일정', '상태', '조회'], items.map(item => [
+    requestLink(item.id), ...(isBuyer() ? [text(source(item))] : []), text(item.name), `${number.format(item.quantity)}개`,
+    item.urgent ? badge('긴급', 'wait') : `<time datetime="${text(item.date)}">${text(item.date)}</time>`, status(item), detailLink(`${requestPage()}/${item.id}`, item.id),
   ]), empty);
 }
 
 function dashboard() {
-  return renderDashboard(state, state.dashboardReceiving, isBuyer());
+  return renderDashboard(state, state.dashboardReceiving, isBuyer(), currentUser.department);
 }
 
 function workOrderTable(jobs) {
@@ -139,7 +142,8 @@ function production(id, mode, job) {
       ['공정·라인', job.line], ['작업', job.process], ['품목', `${job.name} (${job.code})`], ['규격', job.spec], ['필요 수량', `${job.need}개`],
       ['현재고', `${job.stock}개`], ['부족 수량', `${shortage}개`], ['창고', job.warehouse],
     ])}<div class="manage">${link(`inventory/${job.code}`, '품목 재고 상세')}</div></div>`)}${panel('이 작업의 구매요청', requestTable(job.requests), '', true)}</div>
-    ${panel('구매요청 작성', `<div class="panel-body">${requestForm}</div>`)}</div>` + panel('작업지시 입고 이력', receiptTable(job.receipts), '', true);
+    ${job.archived ? '' : panel('구매요청 작성', `<div class="panel-body">${requestForm}</div>`)}</div>` +
+    (isIntakeOnly() ? '' : panel('작업지시 입고 이력', receiptTable(job.receipts), '', true));
 }
 
 function listPanel(title, content, hint) {
@@ -174,10 +178,10 @@ function inventory(id, mode, material) {
 function myRequests(id, mode, item) {
   if (id?.startsWith('PR-')) return requestDetail(item, mode);
   const open = id === 'open';
-  const requests = open ? state.requests.filter(request => request.status !== 'ordered') : state.requests;
+  const requests = open ? state.requests.filter(request => request.status !== 'ordered' && !request.transfer) : state.requests;
   const control = open ? action('#my-requests', '전체 구매요청', 'secondary') : action('#production', '작업지시에서 구매요청 등록', 'primary', 'add');
   return header('구매요청 현황', '공정에서 제출한 자재 요청의 진행 상태를 확인하세요.', control) +
-    listPanel(open ? '진행 중 구매요청' : '공정 구매요청', requestTable(requests), '요청번호 · 품목 · 상태 검색');
+    listPanel(open ? '진행 중 구매요청' : '내 구매요청', requestTable(requests), '요청번호 · 품목 · 상태 검색');
 }
 
 function procurement(tab, mode, item) {
@@ -212,7 +216,7 @@ function requestDetail(item, mode) {
   const rfq = item.rfq;
   const order = item.order;
   const approvalLabels = { register_suppliers: '신규 거래처 등록', send_rfq: '견적요청 발송', record_quote: '견적 저장',
-    demo_receive_replies: '더미 회신 수신', demo_record_quotes: '데모 견적 일괄 입력', create_order: '발주 생성', transfer_quotes: 'ERP 견적 전달' };
+    demo_receive_replies: '더미 회신 수신', demo_record_quotes: '데모 견적 일괄 입력', create_order: '발주 생성', send_negotiation: '협상 메일 발송', demo_receive_revision: '수정 견적 회신', transfer_quotes: 'ERP 견적 전달' };
   const history = isBuyer() ? panel('구매 처리 이력', table(['작업', '처리 방식', '담당자', '처리 시각'], item.approvals.map(entry => [
     text(approvalLabels[entry.action] || entry.action), text(entry.source === 'manual' ? '수동' : '벤핏'),
     text(recorded(entry.actor)), text(recorded(entry.created)),
@@ -226,14 +230,16 @@ function requestDetail(item, mode) {
     ? `<div class="manage">${action(`#${route}/${id}/edit`, '구매요청 수정', 'secondary', 'edit')}${removeButton(`requests/${id}`, '구매요청 삭제')}</div>`
     : '<p class="muted">견적요청 발송 이후에는 구매 이력을 보존하기 위해 수정하거나 삭제할 수 없습니다.</p>';
   const summary = panel('요청 상세', `<div class="panel-body">${details([
-      ['작업지시', item.job], ['요청 유형', item.kind === 'repair' ? '수리 가능 여부' : '구매'], ['품목코드', item.code], ['품목·규격', `${item.name} / ${item.spec}`], ['희망 일정', item.urgent ? 'ASAP' : item.date],
+      ['작업지시', item.job], ['요청 유형', item.kind === 'repair' ? '수리 가능 여부 문의' : '구매'],
+      ['요청 부서', recorded(item.department)], ['요청자', recorded(item.requester)],
+      ['품목코드', item.code], ['품목·규격', `${item.name} / ${item.spec}`], ['희망 일정', item.urgent ? '긴급 요청' : item.date],
       ['작업 필요 수량', `${item.need}개`], ['현재고', `${item.stock}개`], ['재고 부족', `${Math.max(0, item.need - item.stock)}개`],
       ['구매요청 수량', `${item.quantity}개`], ['요청 사유', item.reason],
-      ['접수 시각', recorded(item.created)], ['검토 담당자', recorded(item.reviewer)], ['검토 시각', recorded(item.reviewed_at)],
+      ['벤핏 진행 상태', item.workflow_stage], ['접수 시각', recorded(item.created)], ['검토 담당자', recorded(item.reviewer)], ['검토 시각', recorded(item.reviewed_at)],
     ])}${manage}</div>`, status(item));
   const heading = documentHead(`${item.id} ${item.kind === 'repair' ? '수리요청' : '구매요청'}`, item, item.transfer && !order ? 'ERP 전달 완료' : statuses[item.status][0], back);
   if (!isBuyer()) return heading + `<div class="grid">${summary}<div>${linkedDocuments([
-    ['작업지시', `production/${item.job}`, item.job], ['입고 예정 발주', order && `receipt/${order}`, order || '발주 대기']])}
+    ['작업지시', `production/${item.job}`, item.job], ...(isIntakeOnly() ? [] : [['입고 예정 발주', order && `receipt/${order}`, order || '발주 대기']])])}
     ${item.delivery ? deliverySummary(item.delivery, item.quantity, item.unit) : ''}</div></div>`;
   const guide = order
     ? '<p class="muted">발주가 완료됐습니다. 아래 연결 문서에서 발주 내역을 확인하세요.</p>'
@@ -291,6 +297,7 @@ const pages = { home: dashboard, production, inventory, 'my-requests': myRequest
 async function pageData(page, id, mode) {
   const key = encodeURIComponent(id || '');
   if (page === 'home') {
+    if (isIntakeOnly()) return { ...await erpApi('erp'), dashboardReceiving: { receipts: [] } };
     const [workspace, receiving] = await Promise.all([erpApi('erp'), erpApi('receiving')]);
     return { ...workspace, dashboardReceiving: receiving };
   }
@@ -307,8 +314,9 @@ async function pageData(page, id, mode) {
       const item = await erpApi(`requests/${key}`);
       if (page === 'procurement' && mode === 'manual' && !item.order) {
         if (item.status === 'reviewed') {
-          const data = await erpApi('erp');
-          item.suppliers = data.candidates;
+          const sourcing = await erpApi(`requests/${key}/sourcing`);
+          item.manualFallback = sourcing.existing_count === 0;
+          item.suppliers = item.manualFallback ? (await erpApi('erp')).candidates : sourcing.existing_suppliers;
         } else if (item.rfq) item.manualRfq = await loadRfq(item.rfq);
       }
       return item;
@@ -334,9 +342,10 @@ function editingPage() {
 async function render(quiet = false) {
   if (!currentUser) return;
   const [entry, detail, mode] = location.hash.slice(1).split('/');
-  const allowed = roleMenus[currentUser.role];
+  const allowed = new Set(roleMenus[currentUser.role]);
+  if (isIntakeOnly()) allowed.delete('receipt');
   const requestRoute = (entry === 'my-requests' || entry === 'procurement') && detail?.startsWith('PR-');
-  const fieldOrderRoute = !isBuyer() && entry === 'procurement' && detail?.startsWith('PO-');
+  const fieldOrderRoute = !isBuyer() && !isIntakeOnly() && entry === 'procurement' && detail?.startsWith('PO-');
   const page = fieldOrderRoute ? 'receipt' : requestRoute ? requestPage() : allowed.has(entry) ? entry : 'home';
   if (quiet && (liveRefresh || view.getAttribute('aria-busy') === 'true' || editingPage())) return;
   const version = ++renderVersion;
@@ -345,7 +354,7 @@ async function render(quiet = false) {
     const hash = fieldOrderRoute || requestRoute ? `#${page}/${detail}${requestRoute && mode === 'edit' ? '/edit' : ''}` : '#home';
     history.replaceState(null, '', hash);
   }
-  roleArea.textContent = isBuyer() ? '구매 운영' : '공정 운영';
+  roleArea.textContent = isBuyer() ? '구매 운영' : currentUser.department || '공정 운영';
   const receivingLabel = isBuyer() ? '납품 현황' : '현장 입고·검수';
   document.getElementById('receipt-menu').textContent = receivingLabel;
   document.getElementById('crumb').textContent = page === 'receipt' ? receivingLabel : labels[page];
@@ -502,6 +511,9 @@ function chatBubble(message) {
 }
 
 function chatWelcome() {
+  if (isIntakeOnly()) return { role: 'assistant',
+    text: `안녕하세요, ${currentUser.name}님. ${currentUser.department}의 구매·수리 요청을 도와드려요. 어떤 부품이 필요하세요?`,
+    sentAt: Date.now() };
   const question = legalModeEnabled ? '구매·계약 관련 법령을 물어보세요. 답변에 원문 근거를 붙여 드릴게요.'
     : isBuyer() ? '오늘 어떤 구매 업무부터 살펴볼까요?' : '구매하거나 수리할 부품이 있나요? 품목명부터 알려 주세요.';
   return { role: 'assistant', text: `안녕하세요, 벤핏입니다. ${question}`, sentAt: Date.now() };
@@ -512,7 +524,8 @@ function chatStarterQuestions() {
     ? ['하도급 계약의 서면에는 무엇을 적어야 하나요?', '견적 금액과 확정된 계약 금액은 어떻게 다른가요?']
     : isBuyer()
     ? ['검토할 구매요청이 있나요?', '이번 주 납품 일정을 보고 싶어요', '견적은 어디서 비교하나요?']
-    : ['버터플라이 밸브 구매 요청', '버터플라이 밸브 수리 가능 여부 문의'];
+    : [({ 생산팀: '산업용 카메라 수리 가능 여부 문의', 자재팀: '광전 센서 구매 요청' })[currentUser.department] ||
+      '버터플라이 밸브 구매 요청', '내 요청 상태 확인'];
   const starters = document.createElement('div');
   starters.className = 'venfit-starters';
   starters.setAttribute('role', 'group');
@@ -550,8 +563,8 @@ function showIntakeActions(record) {
   }
   if (record.intake?.request && /^PR-\d+$/.test(record.intake.request)) {
     const route = `#my-requests/${record.intake.request}`;
-    actions.innerHTML = action(route, 'ERP에서 접수 확인', 'secondary');
-    actions.firstElementChild.onclick = event => { event.preventDefault(); closeChat({ dock: true, destination: route }); };
+    actions.insertAdjacentHTML('beforeend', action(route, 'ERP에서 접수 확인', 'secondary'));
+    actions.lastElementChild.onclick = event => { event.preventDefault(); closeChat({ dock: true, destination: route }); };
   }
   chatLog.append(actions);
 }
@@ -698,6 +711,10 @@ function selectChatMode(mode, request = null) {
       chatLog.replaceChildren(chatBubble(chatOpeningMessage), chatStarterQuestions());
     }
     chatForm.reset();
+    if (!buyer) {
+      chatMessage.value = pendingIntakeMessage(conversation).saved?.message || '';
+      document.getElementById('intake-progress').textContent = '';
+    }
     chatLog.scrollTop = chatLog.scrollHeight;
   }
   renderChatHistory();
@@ -741,12 +758,17 @@ chatForm.addEventListener('submit', async event => {
   const past = previous?.messages.length ? previous.messages : [chatOpeningMessage].filter(Boolean);
   const legal = isBuyer() && legalModeEnabled;
   const send = chatForm.querySelector('button[type="submit"]');
+  const intakeProgress = document.getElementById('intake-progress');
   let result = { answer: '일반 대화는 아직 준비 중이에요. 구매요청을 처리하려면 Work 탭을 열어 주세요.' };
   chatForm.dataset.sending = 'true';
   send.disabled = true;
   legalModeToggle.disabled = true;
   try {
-    if (!isBuyer()) result = await intakeTurn(message, previous?.intake);
+    if (!isBuyer()) {
+      intakeProgress.textContent = '요청 내용을 확인하고 있어요.';
+      result = await intakeTurn(message, id);
+      if (id === activeConversations.chat) intakeProgress.textContent = '';
+    }
     else if (legal) {
       legalChatProgress.textContent = '관련 법령과 근거를 찾는 중이에요.';
       const history = past.filter(item => item.legal).slice(-6).map(({ role, text }) => ({ role, text: text.slice(0, 2000) }));
@@ -758,7 +780,8 @@ chatForm.addEventListener('submit', async event => {
       if (id === activeConversations.chat) legalChatProgress.textContent = error.message;
       return;
     }
-    result = { answer: error.message, options: previous?.options, draft: previous?.intake };
+    if (id === activeConversations.chat) intakeProgress.textContent = error.message;
+    return;
   } finally {
     delete chatForm.dataset.sending;
     send.disabled = false;
@@ -773,6 +796,13 @@ chatForm.addEventListener('submit', async event => {
     id, title: previous?.title || message.replace(/\s+/g, ' ').slice(0, 70),
     request: result.draft?.request || null, messages: [...past, ...turn], intake: result.draft, options: result.options, legalMode: legal,
   });
+  if (!isBuyer()) {
+    sessionStorage.removeItem(pendingIntakeMessage(id).key);
+    if (result.draft?.request && !/^PR-\d+$/i.test(message)) {
+      erpChanges.postMessage('changed');
+      render(true);
+    }
+  }
   if (id !== activeConversations.chat) { renderChatHistory(); return; }
   chatOpeningMessage = null;
   chatLog.querySelector('.venfit-starters')?.remove();
@@ -854,7 +884,10 @@ chatDialog.addEventListener('cancel', event => {
   closeChat();
 });
 logoutButton.addEventListener('click', () => changeAccount());
-switchAccountButton.addEventListener('click', () => changeAccount(switchAccountButton.dataset.account));
+switchAccounts.addEventListener('click', event => {
+  const control = event.target.closest('[data-account]');
+  if (control) changeAccount(control.dataset.account, control);
+});
 document.addEventListener('click', event => {
   if (accountMenu.open && !accountMenu.contains(event.target)) accountMenu.open = false;
 });
@@ -997,10 +1030,9 @@ view.addEventListener('click', async event => {
     control.disabled = false;
   }
 });
-async function changeAccount(account) {
-  const control = account ? switchAccountButton : logoutButton;
-  switchAccountButton.disabled = true;
-  logoutButton.disabled = true;
+async function changeAccount(account, control = logoutButton) {
+  const controls = [...switchAccounts.querySelectorAll('button'), logoutButton];
+  controls.forEach(button => { button.disabled = true; });
   try {
     if (account) {
       await erpApi('auth/login', { account });
@@ -1011,8 +1043,7 @@ async function changeAccount(account) {
     }
   } catch (error) {
     notify(error.message, true);
-    switchAccountButton.disabled = false;
-    logoutButton.disabled = false;
+    controls.forEach(button => { button.disabled = false; });
     control.focus();
   }
 }
@@ -1034,10 +1065,19 @@ async function loadSession() {
       chatPanel.setAttribute('role', 'tabpanel');
       chatPanel.setAttribute('aria-labelledby', 'venfit-chat-tab');
     }
-    document.getElementById('account-name').textContent = currentUser.name;
-    accountToggle.setAttribute('aria-label', `${currentUser.name} 계정 전환`);
-    switchAccountButton.dataset.account = isBuyer() ? 'operator-demo' : 'buyer-demo';
-    switchAccountButton.textContent = isBuyer() ? '공정 담당자로 전환' : '구매 담당자로 전환';
+    const label = demoAccountLabel(user);
+    document.getElementById('account-name').textContent = label;
+    accountToggle.setAttribute('aria-label', `${label} 계정 전환`);
+    const accounts = await erpApi('auth/accounts');
+    switchAccounts.replaceChildren(...accounts.filter(account => account.id !== user.id).map(account => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'account-option';
+      button.dataset.account = account.id;
+      button.textContent = demoAccountLabel(account) + '로 전환';
+      return button;
+    }));
+    document.getElementById('demo-mail-link').hidden = !isBuyer();
     accountActions.hidden = false;
     await render();
   } catch (error) {

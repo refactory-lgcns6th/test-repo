@@ -61,11 +61,12 @@ function materialPage(item) {
     ]))) +
     panel('관련 작업지시', workOrderTable(item.jobs), '', true) +
     panel('관련 구매요청', requestTable(item.requests), '', true) +
-    panel('입고 이력', receiptTable(item.receipts), '', true);
+    (isIntakeOnly() ? '' : panel('입고 이력', receiptTable(item.receipts), '', true));
 }
 
 function supplierPage(item) {
   const perf = item.performance;
+  const company = item.metadata;
   const manage = `<div class="manage">${action(`#vendors/${item.id}/edit`, '거래처 수정', 'secondary', 'edit')}
     ${item.rfqs.length ? '<span class="muted">견적요청 이력이 있는 거래처입니다.</span>' : removeButton(`suppliers/${item.id}`, '거래처 삭제')}</div>`;
   const results = perf.orders ? details([
@@ -75,10 +76,13 @@ function supplierPage(item) {
   ]) : '<p class="muted">거래 이력 없음</p>';
   return header(item.name, `거래처 ${item.id}`, action('#vendors', '거래처 목록', 'secondary')) +
     `<div class="grid"><div>${information('거래처 정보', [['거래처 코드', item.id], ['견적 수신 이메일', item.email],
-      ['영업 담당자', recorded(item.contact)], ['결제 조건', recorded(item.terms)]], manage)}</div>
+      ['영업 담당자', recorded(item.contact)], ['결제 조건', recorded(item.terms)], ['지역', company.region || '미확인'],
+      ['웹사이트', company.website || '미확인'], ['자료 출처', company.source_label || '미확인'],
+      ['자료 기준일', company.observed_at || '미확인'], ['업력', '미확인'], ['인증', '미확인'], ['공식 확인', '미확인']], manage)}</div>
       ${panel('거래 실적', `<div class="panel-body">${results}</div>`)}</div>` +
-    panel('공급 품목', table(['품목코드', '품목명', '규격', '최근 발주 단가', '최근 거래일'], item.materials.map(row => [
-      text(row.code), text(row.name), text(row.spec), row.price == null ? '거래 이력 없음' : currency(row.price), text(row.last_trade || '—'),
+    panel('공급 품목', table(['품목코드', '품목명', '규격', '참고 단가', '최근 발주 단가', '최근 거래일'], item.materials.map(row => [
+      text(row.code), text(row.name), text(row.spec), row.reference_price == null ? '미등록' : currency(row.reference_price),
+      row.price == null ? '거래 이력 없음' : currency(row.price), text(row.last_trade || '—'),
     ]), '등록한 공급 품목이 없습니다.'), '', true) +
     panel('관련 발주', orderTable(item.orders, 'procurement'), '', true) +
     panel('관련 견적요청', table(['견적요청 번호', '원 구매요청', '발송일', '조회'], item.rfqs.map(rfq => [
@@ -100,10 +104,11 @@ function manualProcurement(item) {
     const { quantity, date, reason } = item;
     const snapshot = text(JSON.stringify({ quantity, date, reason }));
     const list = choices ? `<form class="form" data-manual-action="send_rfq" data-id="${item.id}" data-request="${snapshot}">
+      ${item.manualFallback ? '<p class="muted">이 품목에 연결된 거래처가 없습니다. 공급 가능 여부를 문의할 ERP 등록 거래처를 직접 선택하세요.</p>' : ''}
       <fieldset class="supplier-choices"><legend>견적요청 수신 거래처</legend>${choices}</fieldset>
       <p class="muted">선택한 거래처의 발송 기록은 테스트 수신함에 남습니다.</p>
       <div class="form-actions">${submitButton('견적요청 발송')}</div>
-    </form>` : '<p class="muted">등록된 거래처가 없습니다.</p>';
+    </form>` : '<p class="muted">이 품목의 등록 거래처가 없습니다. 벤핏에서 신규 업체를 찾을 수 있습니다.</p>';
     return heading + request + panel('거래처 선택', `<div class="panel-body">${list}</div>`, '', true);
   }
   const rows = rfq.recipients.map(vendor => {
@@ -219,7 +224,8 @@ function quoteTransferPage(item) {
   return header(`${item.id} ERP 견적 전달`, 'ERP 테스트 수신 기록입니다. 전달 당시의 업체별 견적을 확인할 수 있습니다.',
     action(`#procurement/${item.request}`, '구매요청 상세', 'secondary')) +
     information('전달 정보', [['견적요청', item.rfq], ['요청 수량', item.quantity], ['전달 시각', recorded(item.created)]]) +
-    panel('전달된 전체 견적', table(['업체', '이메일', '단가', '합계', '예상 납기'], item.quotes.map(quote => [text(quote.name), text(quote.email),
+    (item.selection_reason ? information('선정 사유', [['구매 담당자 기록', item.selection_reason]]) : '') +
+    panel(item.selection_reason ? '최종 선정 견적' : '전달 당시 견적', table(['업체', '이메일', '단가', '합계', '예상 납기'], item.quotes.map(quote => [text(quote.name), text(quote.email),
       currency(quote.price), currency(quote.price * item.quantity), `${quote.days}일`])), '', true) +
     panel('ERP 후속 상태 수신', table(['종류', 'ERP 참조번호', '수신 시각'], item.erp_events.map(event => [text(labels[event.kind]), text(event.reference),
       text(recorded(event.created))]), 'ERP에서 수신한 후속 상태가 없습니다.') +

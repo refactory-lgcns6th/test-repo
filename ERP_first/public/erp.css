@@ -205,6 +205,8 @@ nav a[hidden], .chat-tabs[hidden], .chat-frame[hidden], .venfit-chat[hidden] { d
 .venfit-starters .button { white-space: normal; word-break: keep-all; text-align: left; color: var(--accent); }
 .venfit-chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
 .venfit-chat-form input { min-height: 44px; font-size: 16px; }
+#intake-progress { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--muted); }
+#intake-progress:empty { margin: -8px 0 0; }
 .button .icon { width: 17px; height: 17px; }
 a, button, select, input, textarea { transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease; }
 select:hover, input:hover, textarea:hover { border-color: var(--line-strong); }
@@ -218,7 +220,7 @@ nav a:active { background: #2a4873; }
   .chat-dialog[open]::backdrop, .venfit-turn { animation: none; }
 }
 
-.top-actions[hidden] { display: none; }
+.top-actions[hidden], #demo-mail-link[hidden] { display: none; }
 .account-label, .login-brand { display: inline-flex; align-items: center; gap: 8px; }
 .account-menu { position: relative; }
 .account-label { list-style: none; cursor: pointer; }
@@ -242,6 +244,7 @@ nav a:active { background: #2a4873; }
 }
 .account-option { display: flex; justify-content: space-between; align-items: center; min-height: 36px; gap: 8px; padding: 8px 10px; border: 0; border-radius: 3px; color: var(--ink); background: var(--surface); text-align: left; white-space: nowrap; font-size: 13px; font-weight: 650; }
 .account-option:hover, .account-option:focus-visible { text-decoration: none; color: var(--accent); background: var(--accent-wash); }
+#switch-accounts { display: grid; }
 .login-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -317,6 +320,7 @@ nav a:active { background: #2a4873; }
   .topbar-navigation, .top-actions { gap: 6px; }
   .topbar .button { padding-inline: 7px; }
   .topbar #logout .icon { display: none; }
+  #demo-mail-link span { display: none; }
   .crumb #role-area, .crumb-separator { display: none; }
   .account-label .account-avatar { display: none; }
   main { padding: 22px 12px 104px; }

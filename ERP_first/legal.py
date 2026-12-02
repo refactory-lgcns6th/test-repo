@@ -1,24 +1,18 @@
-import hashlib
 import json
-import math
-import os
 import re
-from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from threading import Lock
 from time import monotonic
-from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
+
+from claude import ProviderUnavailable, post_message, settings as _settings
 
 
 BASE_PATH = Path(__file__).resolve().parent
 CORPUS_PATH = BASE_PATH.parent / 'docs' / 'law_file'
 OFFICIAL_HOSTS = {'www.law.go.kr', 'law.go.kr', 'case.ftc.go.kr', 'www.ftc.go.kr', 'ftc.go.kr'}
 SOURCE_LIMIT = 7
-EMBEDDING_LOCK = Lock()
 SEOUL = timezone(timedelta(hours=9))
 TRADE_TYPES = {
     'goods': '기성품 매매',
@@ -57,51 +51,17 @@ RESPONSE_SCHEMA = {
         'suggested_draft': {'type': 'string'},
         'citations': {
             'type': 'array',
-            'maxItems': SOURCE_LIMIT,
             'items': {
                 'type': 'object',
-                'properties': {'id': {'type': 'string'}, 'paragraph': {'type': 'integer', 'minimum': 1}},
+                'properties': {'id': {'type': 'string'}, 'paragraph': {'type': 'integer'}},
                 'required': ['id', 'paragraph'],
+                'additionalProperties': False,
             },
         },
     },
     'required': ['status', 'answer', 'citations'],
+    'additionalProperties': False,
 }
-
-
-class ProviderUnavailable(Exception):
-    pass
-
-
-@dataclass(frozen=True)
-class Settings:
-    key: str = field(repr=False)
-    generation: str
-    embedding: str
-    dimensions: int
-    timeout: float
-    max_tokens: int
-    cache_path: Path
-
-
-def _integer_env(name, default, lower, upper):
-    try:
-        value = int(os.getenv(name, default))
-    except ValueError:
-        return default
-    return value if lower <= value <= upper else default
-
-
-def _settings():
-    return Settings(
-        key=os.getenv('GEMINI_API_KEY', '').strip(),
-        generation=os.getenv('GEMINI_GENERATION_MODEL', 'gemini-3.1-flash-lite'),
-        embedding=os.getenv('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001'),
-        dimensions=_integer_env('GEMINI_EMBEDDING_DIMENSIONS', 1024, 128, 3072),
-        timeout=_integer_env('GEMINI_REQUEST_TIMEOUT_MS', 30000, 1000, 60000) / 1000,
-        max_tokens=_integer_env('GEMINI_MAX_OUTPUT_TOKENS', 1200, 256, 8192),
-        cache_path=Path(os.getenv('GEMINI_LEGAL_CACHE_PATH') or BASE_PATH / '.cache' / 'law-embeddings.json'),
-    )
 
 
 def _sources():
@@ -136,94 +96,15 @@ def _sources():
     return list(sources.values())
 
 
-def _post(config, model, method, payload, deadline, *, cap=None):
-    timeout = deadline - monotonic()
-    if not config.key or timeout <= 0 or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*', model):
-        raise ProviderUnavailable()
-    url = f'https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}'
-    request = Request(
-        url, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-        headers={'Content-Type': 'application/json'},
-    )
-    request.add_unredirected_header('x-goog-api-key', config.key)
-    try:
-        with urlopen(request, timeout=min(timeout, cap) if cap else timeout) as response:
-            return json.loads(response.read(4 * 1024 * 1024))
-    except (URLError, OSError, ValueError) as error:
-        raise ProviderUnavailable() from error
+def _post(config, payload, deadline):
+    return post_message(config, payload, deadline, opener=urlopen)
 
 
-def _unit_vector(values, dimensions):
-    if len(values) != dimensions or any(not math.isfinite(value) for value in values):
-        raise ValueError('Invalid embedding')
-    length = math.hypot(*values)
-    if not length:
-        raise ValueError('Empty embedding')
-    return [value / length for value in values]
-
-
-def _embedding_request(config, text, task):
-    return {
-        'model': f'models/{config.embedding}',
-        'content': {'parts': [{'text': text}]},
-        'taskType': task,
-        'outputDimensionality': config.dimensions,
-    }
-
-
-def _read_index(config, signature, sources):
-    try:
-        cached = json.loads(config.cache_path.read_text(encoding='utf-8'))
-        rows = cached['vectors']
-        if cached['signature'] == signature and len(rows) == len(sources):
-            return [_unit_vector(row, config.dimensions) for row in rows]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return None
-
-
-def _write_index(path, signature, rows):
-    temporary = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as handle:
-            temporary = Path(handle.name)
-            json.dump({'signature': signature, 'vectors': rows}, handle, separators=(',', ':'))
-        temporary.replace(path)
-    except OSError:
-        if temporary:
-            temporary.unlink(missing_ok=True)
-
-
-def _vectors(config, sources, query, deadline):
-    if not config.key or not sources:
-        return {}
-    texts = [source['title'] + '\n' + source['body'][:1700] for source in sources]
-    signature = hashlib.sha256(json.dumps([
-        config.embedding, config.dimensions, [(source['id'], text) for source, text in zip(sources, texts)],
-    ], ensure_ascii=False).encode()).hexdigest()
-    try:
-        rows = _read_index(config, signature, sources)
-        if rows is None:
-            if not EMBEDDING_LOCK.acquire(blocking=False):
-                return {}
-            try:
-                rows = _read_index(config, signature, sources)
-                if rows is None:
-                    payload = {'requests': [_embedding_request(config, text, 'RETRIEVAL_DOCUMENT') for text in texts]}
-                    result = _post(config, config.embedding, 'batchEmbedContents', payload, deadline, cap=6)
-                    rows = [_unit_vector(row['values'], config.dimensions) for row in result['embeddings']]
-                    if len(rows) != len(sources):
-                        return {}
-                    _write_index(config.cache_path, signature, rows)
-            finally:
-                EMBEDDING_LOCK.release()
-        payload = _embedding_request(config, query[:1400], 'RETRIEVAL_QUERY')
-        result = _post(config, config.embedding, 'embedContent', payload, deadline, cap=4)
-        vector = _unit_vector(result['embedding']['values'], config.dimensions)
-        return {source['id']: sum(a * b for a, b in zip(row, vector)) for source, row in zip(sources, rows)}
-    except (ProviderUnavailable, ValueError, KeyError, TypeError):
-        return {}
+def check_corpus():
+    count = len(_sources())
+    if not count:
+        raise RuntimeError('docs/law_file/index.json과 법령 자료가 있는지 확인하세요.')
+    return count
 
 
 def _compact(value):
@@ -245,7 +126,7 @@ def _historical_basis_needed(text):
     return False
 
 
-def _rank(sources, query, vectors):
+def _rank(sources, query):
     compact = _compact(query)
     if re.search(r'적용\s*(?:여부|되|대상)|하도급인지', query):
         compact += '적용대상거래의범위'
@@ -258,9 +139,8 @@ def _rank(sources, query, vectors):
         exact_articles = set(re.findall(r'제\d+조(?:의\d+)?', _compact(source['title'])))
         if requested & exact_articles:
             keyword_score += 18
-        similarity = vectors.get(source['id'], 0)
-        if keyword_score or similarity >= 0.45:
-            scores.append((keyword_score + max(0, similarity) * 12, source))
+        if keyword_score:
+            scores.append((keyword_score, source))
     scores.sort(key=lambda item: -item[0])
     return [source for _, source in scores[:SOURCE_LIMIT]]
 
@@ -287,7 +167,7 @@ def _validated_reply(reply, sources, operation):
     if not isinstance(reply, dict) or not isinstance(reply.get('answer'), str) or not reply['answer'].strip():
         return None
     status = reply.get('status')
-    if status not in ('answered', 'review', 'needs_info', 'insufficient') or not isinstance(reply.get('citations'), list):
+    if status not in ('answered', 'review', 'needs_info', 'insufficient') or not isinstance(reply.get('citations'), list) or len(reply['citations']) > SOURCE_LIMIT:
         return None
     available = {source['id']: source for source in sources}
     citations = {}
@@ -320,35 +200,26 @@ def _answer(config, sources, prompt, deadline, fallback_issues=()):
         **{key: source[key] for key in ('id', 'title', 'kind', 'date')},
         'paragraphs': [{'paragraph': index, 'text': text} for index, text in enumerate(_paragraphs(source), 1)],
     } for source in sources]
-    generation = {
-        'temperature': 0.1,
-        'maxOutputTokens': config.max_tokens,
-        'responseMimeType': 'application/json',
-        'responseJsonSchema': RESPONSE_SCHEMA,
-    }
-    if config.generation.startswith('gemini-2.5-flash'):
-        generation['thinkingConfig'] = {'thinkingBudget': 0}
-    elif config.generation in ('gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash'):
-        generation['thinkingConfig'] = {'thinkingLevel': 'minimal'}
     payload = {
-        'systemInstruction': {'parts': [{'text': INSTRUCTION}]},
-        'contents': [{
-            'role': 'user',
-            'parts': [{'text': json.dumps({
-                **prompt, 'today': datetime.now(SEOUL).date().isoformat(), 'evidence': context,
-            }, ensure_ascii=False)}],
-        }],
-        'generationConfig': generation,
+        'model': config.generation,
+        'system': INSTRUCTION,
+        'max_tokens': config.max_tokens,
+        'messages': [{'role': 'user', 'content': json.dumps({
+            **prompt, 'today': datetime.now(SEOUL).date().isoformat(), 'evidence': context,
+        }, ensure_ascii=False)}],
+        'output_config': {'format': {'type': 'json_schema', 'schema': RESPONSE_SCHEMA}},
     }
+    if config.generation in ('claude-haiku-5-5', 'claude-sonnet-5-5'):
+        payload['output_config']['effort'] = 'low'
     try:
-        response = _post(config, config.generation, 'generateContent', payload, deadline)
-        candidate = response['candidates'][0]
-        parts = candidate['content']['parts']
-        generated = ''.join(part.get('text', '') for part in parts if not part.get('thought'))
-        reply = _validated_reply(json.loads(generated), sources, prompt['operation']) if candidate.get('finishReason') == 'STOP' else None
+        response = _post(config, payload, deadline)
+        reply = None
+        if response['stop_reason'] == 'end_turn':
+            generated = ''.join(block['text'] for block in response['content'] if block['type'] == 'text')
+            reply = _validated_reply(json.loads(generated), sources, prompt['operation'])
     except ProviderUnavailable:
         return _fallback(
-            'unavailable', '지금은 Gemini 답변을 받을 수 없어요. 검색한 공식 자료에서 관련 내용을 확인할 수 있어요.',
+            'unavailable', '지금은 Claude 답변을 받을 수 없어요. 검색한 공식 자료에서 관련 내용을 확인할 수 있어요.',
             sources, issues=list(fallback_issues),
         )
     except (IndexError, KeyError, TypeError, ValueError):
@@ -371,11 +242,10 @@ def ask(message, history=()):
         if turn.get('role') in ('user', 'assistant') and isinstance(turn.get('text'), str)
     ]
     query = message[:1400]
-    if not _rank(sources, query, {}):
+    if not _rank(sources, query):
         previous = next((turn['text'] for turn in reversed(history) if turn['role'] == 'user'), '')
         query = f'{query} {previous[:400]}'
-    vectors = _vectors(config, sources, query, deadline)
-    return _answer(config, _rank(sources, query, vectors), {
+    return _answer(config, _rank(sources, query), {
         'operation': 'chat', 'question': message[:2000], 'history': history,
     }, deadline)
 
@@ -398,7 +268,7 @@ def negotiate(quote, facts):
     if questions:
         return _fallback(
             'needs_info', '견적서만으로는 거래 유형과 계약 단계를 확정하기 어려워요.',
-            _rank(sources, '하도급법 제2조 적용 범위 거래의 범위 수리위탁', {})[:2], questions=questions,
+            _rank(sources, '하도급법 제2조 적용 범위 거래의 범위 수리위탁')[:2], questions=questions,
         )
 
     if trade == '기성품 매매':
@@ -411,8 +281,7 @@ def negotiate(quote, facts):
         topic = '하도급법 제4조 부당한 하도급대금 결정 단가 인하 협상 수량 납기 견적 원사업자 수급사업자 적용 대상'
         issue = '재견적이 필요한 실제 조건을 확인하세요. 하도급법 적용 거래라면 일방적 인하나 허위 비교 견적 여부도 살펴봐야 해요.'
     query = f'{topic} {reason[:320]} {draft[:420]}'
-    vectors = _vectors(config, sources, query, deadline)
-    return _answer(config, _rank(sources, query, vectors), {
+    return _answer(config, _rank(sources, query), {
         'operation': 'negotiation',
         'quote': {name: quote.get(name) for name in ('item', 'quantity', 'price', 'days')},
         'facts': {'trade_type': trade, 'price_status': price_status, 'reason': reason, 'draft': draft},
