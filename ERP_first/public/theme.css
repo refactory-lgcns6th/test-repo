@@ -63,3 +63,21 @@
 .theme-toggle .theme-sun, :root[data-theme="dark"] .theme-toggle .theme-moon { display: none; }
 :root[data-theme="dark"] .theme-toggle .theme-sun { display: block; }
 .chat-timestamp { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+
+[data-loading]:not(:empty)::before {
+  content: "";
+  display: inline-block;
+  box-sizing: border-box;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: .5em;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  vertical-align: -.12em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-loading]:not(:empty)::before { animation: loading-spin .8s linear infinite; }
+  @keyframes loading-spin { to { transform: rotate(1turn); } }
+}

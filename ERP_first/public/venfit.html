@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="theme.js"></script>
-<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="theme.css?v=loading">
 <link rel="icon" type="image/svg+xml" href="venfit-logo.svg">
 <link rel="stylesheet" href="legal-ui.css">
 <title>벤핏 | 구매 어시스턴트</title>
@@ -127,6 +127,7 @@
   .composer input { min-width: 0; width: 100%; border: 0; padding: 7px 9px; color: var(--ink); background: var(--surface); outline: none; }
   .composer input::placeholder { color: var(--muted); }
   .send { display: grid; place-items: center; width: 34px; padding: 0; flex: none; }
+  .work-status:not(:empty) { margin: 6px 1px 0; color: var(--muted); font-size: 12px; }
   .hint { color: var(--muted); font-size: 11px; margin: 6px 1px 0; }
   .guide { padding: 23px; background: var(--surface-raised); overflow-y: auto; }
   .guide-heading { display: flex; align-items: center; gap: 9px; }
@@ -226,6 +227,7 @@
         <input id="prompt" placeholder="예: 구매 요청 목록 보여줘" autocomplete="off" maxlength="160" required>
         <button class="primary send" type="submit" aria-label="메시지 보내기"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
       </div>
+      <p class="work-status" id="work-status" role="status" data-loading></p>
       <p class="hint">채팅 속 버튼을 누르거나 요청 번호를 입력해 시연을 시작할 수 있어요.</p>
     </form>
   </section>
@@ -265,6 +267,7 @@
   ];
   const log = document.getElementById('log');
   const prompt = document.getElementById('prompt');
+  const workStatus = document.getElementById('work-status');
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const money = new Intl.NumberFormat('ko-KR');
   let stage, requestIndex, selected, rfqId, finished;
@@ -546,6 +549,7 @@
   async function searchNewSuppliers() {
     const request = currentRequest();
     const checked = checkedVendors();
+    workStatus.textContent = '신규 업체를 찾고 있어요.';
     const result = await erpApi(`requests/${request.id}/sourcing`, {});
     advance('신규 업체 찾기');
     showCandidates(result, checked);
@@ -554,17 +558,10 @@
   async function confirmVendors(ids = checkedVendors(), previous, regenerate = false) {
     if (!ids.length) { say('견적요청을 보낼 업체를 선택해 주세요.'); return; }
     const request = currentRequest();
-    const progress = document.createElement('p');
-    progress.setAttribute('role', 'status');
-    progress.textContent = 'Claude가 이번 구매요청 조건으로 메일을 작성하고 있어요.';
-    log.querySelector('fieldset:not(:disabled)')?.append(progress);
-    try {
-      const draft = await erpApi(`requests/${request.id}/rfq-draft`, { suppliers: ids, draft: previous, regenerate });
-      advance('선택한 업체에 보낼 견적요청 메일을 작성해줘');
-      showDraft(draft);
-    } finally {
-      progress.remove();
-    }
+    workStatus.textContent = 'Claude가 이번 구매요청 조건으로 메일을 작성하고 있어요.';
+    const draft = await erpApi(`requests/${request.id}/rfq-draft`, { suppliers: ids, draft: previous, regenerate });
+    advance('선택한 업체에 보낼 견적요청 메일을 작성해줘');
+    showDraft(draft);
   }
 
   function showDraft(draft) {
@@ -742,9 +739,11 @@
     submit.disabled = true;
     controls.forEach(control => { control.disabled = true; });
     output.replaceChildren();
+    progress.setAttribute('data-loading', '');
     progress.textContent = '견적 조건과 법령 근거를 검토하는 중이에요.';
     try {
       const result = await requestLegal(`requests/${form.dataset.request}/legal/negotiation`, payload);
+      progress.textContent = '';
       if (!form.isConnected || form.closest('fieldset').disabled) return;
       if (initial !== JSON.stringify([...new FormData(form)])) {
         progress.textContent = '입력한 내용이 바뀌었어요. 다시 검토해 주세요.';
@@ -765,10 +764,10 @@
         });
         output.append(useDraft);
       }
-      progress.textContent = '';
     } catch (error) {
       progress.textContent = error.message;
     } finally {
+      progress.removeAttribute('data-loading');
       delete form.dataset.sending;
       submit.disabled = false;
       controls.forEach(control => { control.disabled = false; });
@@ -808,9 +807,10 @@
     if (confirm) confirm.disabled = count === 0;
   }
 
-  async function perform(action) {
+  async function perform(action, loadingMessage = '처리하고 있어요.') {
     if (busy) return;
     busy = true;
+    workStatus.textContent = loadingMessage;
     log.setAttribute('aria-busy', 'true');
     try {
       await action();
@@ -818,6 +818,7 @@
       say(safeText(error.message), '', false);
     } finally {
       busy = false;
+      workStatus.textContent = '';
       log.setAttribute('aria-busy', 'false');
     }
   }
@@ -952,10 +953,10 @@
       if (result.action === 'review_send') {
         log.querySelector('fieldset:not(:disabled) [data-action="send-rfq"]')?.focus();
       }
-    });
+    }, '질문을 확인하고 있어요.');
   });
 
-  perform(() => showRequests(false, linkedRequest || conversation.request)).finally(() => {
+  perform(() => showRequests(false, linkedRequest || conversation.request), '구매요청을 불러오고 있어요.').finally(() => {
     restoringConversation = false;
   });
 </script>

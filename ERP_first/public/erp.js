@@ -15,6 +15,7 @@ const chatMessage = document.getElementById('venfit-message');
 const legalComposerTools = document.getElementById('legal-composer-tools');
 const legalModeToggle = document.getElementById('legal-mode-toggle');
 const legalChatProgress = document.getElementById('legal-chat-progress');
+const intakeProgress = document.getElementById('intake-progress');
 const historyToggle = document.getElementById('chat-history-toggle');
 const historyPanel = document.getElementById('chat-history-panel');
 const historyList = document.getElementById('chat-history-list');
@@ -713,7 +714,7 @@ function selectChatMode(mode, request = null) {
     chatForm.reset();
     if (!buyer) {
       chatMessage.value = pendingIntakeMessage(conversation).saved?.message || '';
-      document.getElementById('intake-progress').textContent = '';
+      intakeProgress.textContent = '';
     }
     chatLog.scrollTop = chatLog.scrollHeight;
   }
@@ -756,33 +757,30 @@ chatForm.addEventListener('submit', async event => {
     return;
   }
   const past = previous?.messages.length ? previous.messages : [chatOpeningMessage].filter(Boolean);
-  const legal = isBuyer() && legalModeEnabled;
+  const buyer = isBuyer();
+  const legal = buyer && legalModeEnabled;
   const send = chatForm.querySelector('button[type="submit"]');
-  const intakeProgress = document.getElementById('intake-progress');
+  const progress = legal ? legalChatProgress : intakeProgress;
   let result = { answer: '일반 대화는 아직 준비 중이에요. 구매요청을 처리하려면 Work 탭을 열어 주세요.' };
   chatForm.dataset.sending = 'true';
   send.disabled = true;
   legalModeToggle.disabled = true;
+  progress.toggleAttribute('data-loading', !buyer || legal);
   try {
-    if (!isBuyer()) {
-      intakeProgress.textContent = '요청 내용을 확인하고 있어요.';
+    if (!buyer) {
+      progress.textContent = '요청 내용을 확인하고 있어요.';
       result = await intakeTurn(message, id);
-      if (id === activeConversations.chat) intakeProgress.textContent = '';
-    }
-    else if (legal) {
-      legalChatProgress.textContent = '관련 법령과 근거를 찾는 중이에요.';
+    } else if (legal) {
+      progress.textContent = '관련 법령과 근거를 찾는 중이에요.';
       const history = past.filter(item => item.legal).slice(-6).map(({ role, text }) => ({ role, text: text.slice(0, 2000) }));
       result = await requestLegal('legal/chat', { message, history });
-      if (id === activeConversations.chat) legalChatProgress.textContent = '';
     }
+    if (id === activeConversations.chat) progress.textContent = '';
   } catch (error) {
-    if (legal) {
-      if (id === activeConversations.chat) legalChatProgress.textContent = error.message;
-      return;
-    }
-    if (id === activeConversations.chat) intakeProgress.textContent = error.message;
+    if (id === activeConversations.chat) progress.textContent = error.message;
     return;
   } finally {
+    progress.removeAttribute('data-loading');
     delete chatForm.dataset.sending;
     send.disabled = false;
     legalModeToggle.disabled = false;

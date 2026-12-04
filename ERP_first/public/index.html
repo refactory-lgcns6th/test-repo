@@ -6,7 +6,7 @@
   <title>벤핏 연동 ERP</title>
   <script src="theme.js"></script>
   <link rel="icon" type="image/svg+xml" href="venfit-logo.svg">
-  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="theme.css?v=loading">
   <link rel="stylesheet" href="erp.css?v=demo-mail">
   <link rel="stylesheet" href="dashboard.css">
   <link rel="stylesheet" href="legal-ui.css">
@@ -17,7 +17,7 @@
   <script src="legal-ui.js" defer></script>
   <script src="intake.js" defer></script>
   <script src="sidebar.js" defer></script>
-  <script src="erp.js?v=demo-mail" defer></script>
+  <script src="erp.js?v=loading" defer></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -89,7 +89,7 @@
         <button class="button secondary" id="logout" type="button"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>로그아웃</button>
       </div>
     </header>
-    <main id="view" tabindex="-1" aria-busy="true"><p class="empty">ERP 데이터를 불러오는 중입니다.</p></main>
+    <main id="view" tabindex="-1" aria-busy="true"><p class="empty" data-loading>ERP 데이터를 불러오는 중입니다.</p></main>
     <p id="notice" role="status" hidden></p>
   </div>
   <button class="chat-launcher" id="chat-launcher" type="button" aria-label="벤핏 열기" title="벤핏 열기" aria-haspopup="dialog" aria-controls="chat-dialog" aria-expanded="false">
