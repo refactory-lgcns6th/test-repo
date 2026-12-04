@@ -73,6 +73,7 @@
   .card { border: 1px solid var(--line); border-radius: 13px; padding: 13px; background: var(--surface); }
   .card h3 { font-size: 15px; margin-bottom: 7px; letter-spacing: -.025em; }
   .card p { font-size: 13px; color: var(--muted); }
+  .card .rfq-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
   .card ol { margin: 8px 0; padding-inline-start: 20px; font-size: 13px; line-height: 1.65; }
   .card .status-line { color: var(--success); }
   .request-list { padding: 2px 13px; }
@@ -246,7 +247,7 @@
     guideToggle.setAttribute('aria-expanded', String(expanded));
   });
 
-  let requests = [], suppliers = [], erp, busy = false;
+  let requests = [], erp, busy = false;
   const params = new URLSearchParams(location.search);
   const linkedRequest = params.get('request');
   const conversationId = params.get('conversation');
@@ -273,7 +274,7 @@
   async function approveErp(action, details) {
     const path = `requests/${currentRequest().id}/approvals`;
     const operation = JSON.stringify([path, action, details]);
-    if (!approvalKeys.has(operation)) approvalKeys.set(operation, crypto.randomUUID());
+    if (!approvalKeys.has(operation)) approvalKeys.set(operation, details.draft || crypto.randomUUID());
     const result = await erpApi(path, { key: approvalKeys.get(operation), action, details });
     return result.data;
   }
@@ -379,6 +380,11 @@
     selected = [];
     rfqId = null;
     finished = false;
+    if (!openId) {
+      const url = new URL(location.href);
+      url.searchParams.delete('request');
+      history.replaceState(null, '', url);
+    }
     const archive = conversation.messages.map(({ role, text, sentAt }) =>
       turnMarkup(role, safeText(text), sentAt, '', true)).join('');
     log.innerHTML = (archive ? `<div class="chat-divider">이전 대화</div>${archive}` : '') +
@@ -415,6 +421,7 @@
       if (item.transfer) return 'ERP 전달 완료';
       if (item.next_action === 'compare') return '저장된 견적 비교';
       if (item.next_action === 'quote-entry') return item.workflow_stage === '견적 회신 대기' ? '견적 회신 대기' : '도착한 회신 입력';
+      if (['draft-rfq', 'approve-rfq'].includes(item.next_action)) return item.workflow_stage;
       if (item.sourcing?.existing_state === 'failed') return '기존 업체 실적 조회 실패';
       if (item.sourcing?.existing_state === 'pending') return '기존 업체 실적 조회 대기';
       if (!item.sourcing?.new_checked_at) return item.sourcing?.existing_state === 'complete'
@@ -448,6 +455,9 @@
   async function showRequest(index) {
     requestIndex = index;
     const request = currentRequest();
+    const url = new URL(location.href);
+    url.searchParams.set('request', request.id);
+    history.replaceState(null, '', url);
     attachRequest(request);
     setReturnLink(request.id);
     advance(`${request.id} 진행`);
@@ -461,7 +471,14 @@
       else await showQuoteEntry(rfqId);
       return;
     }
-    showCandidates(await erpApi(`requests/${request.id}/sourcing`));
+    const [result, draft] = await Promise.all([
+      erpApi(`requests/${request.id}/sourcing`), erpApi(`requests/${request.id}/rfq-draft`),
+    ]);
+    if (draft && ['ready', 'selected'].includes(draft.state)) showDraft(draft);
+    else {
+      if (draft?.state === 'stale') say('구매요청 또는 업체 정보가 바뀌었어요. 최신 조건으로 초안을 작성해 주세요.', '', false);
+      showCandidates(result);
+    }
   }
 
   function checkedVendors() {
@@ -472,29 +489,34 @@
     const request = currentRequest();
     const reviewed = request.status === 'reviewed';
     setStep(reviewed ? 2 : 1);
-    suppliers = [...result.existing_suppliers, ...result.candidates];
+    const suppliers = [...result.existing_suppliers, ...result.candidates];
     const discovery = !result.new_checked_at ? '신규 업체 조회 전' :
       result.candidates.length ? `신규 업체 ${result.candidates.length}곳 확인` : '일치하는 신규 업체 없음';
     const needsRetry = ['failed', 'pending'].includes(result.existing_state);
     const existingStatus = result.existing_state === 'failed' ? '기존 업체 실적 조회 실패'
       : needsRetry ? '기존 업체 실적 조회 대기'
       : result.existing_count ? `기존 업체 ${result.existing_count}곳${result.existing_state === 'complete' ? ' 실적 조회 완료' : ''}`
-      : '등록된 공급업체 없음';
+      : '같은 품목으로 거래 가능한 기존 업체 없음';
+    const recommended = result.existing_suppliers.find(vendor => vendor.performance.orders);
     const rows = suppliers.map(vendor => {
       const history = vendor.performance;
       const last = history?.last_price != null
         ? `최근 발주 ${safeText(history.last_trade?.slice(0, 10) || '날짜 미확인')} · 단가 ${money.format(history.last_price)}원`
         : '이 품목의 발주 이력 없음';
+      const trade = vendor.last_trade;
+      const terms = trade ? ` · 수량 ${trade.quantity}${safeText(request.unit)}${trade.promised ? ' · 당시 약속 납기 ' + safeText(trade.promised) : ''}` : '';
+      const spec = vendor.metadata.spec_evidence;
       const evidence = history
-        ? `${last} · 완료 납품 ${history.assessed}건 중 정시 ${history.on_time}건 · 검수 불합격 ${history.rejected}개`
+        ? `${last}${terms} · 완료 납품 ${history.assessed}건 중 정시 ${history.on_time}건 · 검수 불합격 ${history.rejected}개`
         : `${safeText(vendor.reason)} · ERP 거래 이력 없음`;
+      const specEvidence = spec ? [`규격 ${spec.status}`, spec.value, spec.source, spec.date, spec.reason].filter(Boolean).join(' · ') : '';
       const profile = [vendor.metadata.region, vendor.metadata.sales_status, vendor.metadata.source_label,
         vendor.metadata.observed_at].filter(Boolean).join(' · ');
       return `<div class="supplier-row"><input type="checkbox" name="candidate" id="vendor-${log.childElementCount}-${escapeHtml(vendor.id)}" value="${escapeHtml(vendor.id)}" ${checked.includes(vendor.id) ? 'checked' : ''}>
-        <label class="supplier-summary" for="vendor-${log.childElementCount}-${escapeHtml(vendor.id)}"><b>${safeText(vendor.name)}</b> · ${history ? '등록 거래처' : '신규 후보'}
+        <label class="supplier-summary" for="vendor-${log.childElementCount}-${escapeHtml(vendor.id)}"><b>${safeText(vendor.name)}</b> · ${history ? safeText(vendor.trade_status) : '신규 후보'}
         <span class="supplier-terms">${safeText(vendor.email)}${profile ? ' · ' + safeText(profile) : ''}</span>
         ${history ? `<span class="supplier-terms">ERP 참고 단가 ${money.format(vendor.price)}원 · 참고 납기 ${vendor.days}일</span>` : ''}
-        <span class="supplier-terms">${evidence}</span></label>
+        <span class="supplier-terms">${evidence}</span>${specEvidence ? `<span class="supplier-terms">${safeText(specEvidence)}</span>` : ''}</label>
         ${vendor.last_order ? `<span class="supplier-docs">${erpDetailLink(vendor.last_order, safeText(vendor.last_order) + ' 발주 ↗')}
         ${vendor.last_receipt ? `<a class="quiet erp-link" href="/#receipt/${escapeHtml(vendor.last_receipt)}">${safeText(vendor.last_receipt)} 검수 ↗</a>` : ''}</span>` : ''}</div>`;
     }).join('');
@@ -502,6 +524,7 @@
     say(`${request.id} · ${safeText(request.name)} ${safeText(request.spec)} ${request.quantity}개 · ${request.kind === 'repair' ? '수리 가능 여부 문의' : '구매'} · ${request.urgent ? '긴급 요청' : '희망 일정 ' + request.date}`, `<div class="card">
       <h3>견적요청 대상 <span data-vendor-count>0곳 선택</span></h3>
       <p>${existingStatus} · ${discovery}</p>
+      ${recommended ? `<p>${safeText(recommended.name)}와 ${safeText(request.spec)} ${safeText(request.name)}를 거래한 이력이 있어요. 이번 요청 조건으로 견적을 받을 업체를 선택해 주세요.</p>` : ''}
       ${request.kind === 'repair' ? '<p>업체별 수리 가능 여부는 견적 문의에서 확인해 주세요.</p>' : ''}
       <div class="supplier-list">${rows || '<p>이 품목으로 등록된 견적요청 대상이 없습니다.</p>'}</div>
       <div class="actions">${controls}${needsRetry ? button('기존 업체 실적 다시 조회', 'retry-existing', '', 'secondary') : ''}${button('신규 업체 찾기', 'search', '', 'secondary')}
@@ -528,26 +551,41 @@
     showCandidates(result, checked);
   }
 
-  function confirmVendors() {
-    const ids = checkedVendors();
+  async function confirmVendors(ids = checkedVendors(), previous, regenerate = false) {
     if (!ids.length) { say('견적요청을 보낼 업체를 선택해 주세요.'); return; }
-    selected = suppliers.filter(vendor => ids.includes(vendor.id));
-    const item = currentRequest();
-    const subject = `[${item.kind === 'repair' ? '수리 가능 여부·견적 요청' : '견적 요청'}] ${item.name}`;
-    advance(`${selected.map(vendor => vendor.name).join(', ')}에 견적요청 메일을 작성해줘`);
-    setStep(3);
-    say('견적요청 메일을 작성했어요. 승인하면 업체별 발송 기록이 시연 메일함에 생겨요.', `<div class="card"><h3>견적요청 메일 초안</h3>
-      ${selected.map(vendor => `<div class="contact"><b>${safeText(vendor.name)}</b><span>${safeText(vendor.email)}</span></div>`).join('')}
-      <p><b>${safeText(subject)}</b></p><p>${safeText(item.name)} (${safeText(item.spec)}) ${item.quantity}개의 ${item.kind === 'repair' ? '수리 가능 여부와 견적' : '구매 견적'}을 요청합니다. 희망 일정 ${item.urgent ? 'ASAP' : item.date} 기준 단가와 예상 소요 일정을 PDF로 회신해 주세요.</p>
-      <div class="actions">${button('더미 이메일 보내기', 'send-rfq')}</div></div>`);
+    const request = currentRequest();
+    const progress = document.createElement('p');
+    progress.setAttribute('role', 'status');
+    progress.textContent = 'Claude가 이번 구매요청 조건으로 메일을 작성하고 있어요.';
+    log.querySelector('fieldset:not(:disabled)')?.append(progress);
+    try {
+      const draft = await erpApi(`requests/${request.id}/rfq-draft`, { suppliers: ids, draft: previous, regenerate });
+      advance('선택한 업체에 보낼 견적요청 메일을 작성해줘');
+      showDraft(draft);
+    } finally {
+      progress.remove();
+    }
   }
 
-  async function sendRfq() {
-    const { quantity, date, reason } = currentRequest();
-    const rfq = await approveErp('send_rfq', {
-      suppliers: selected.map(item => item.id), request: { quantity, date, reason },
-      recipient_emails: Object.fromEntries(selected.map(item => [item.id, item.email])),
-    });
+  function showDraft(draft) {
+    setStep(3);
+    const ready = draft.state === 'ready';
+    const recipients = escapeHtml(JSON.stringify(draft.recipients.map(vendor => vendor.id)));
+    const message = ready ? '견적요청 메일을 작성했어요. 수신자와 본문을 확인하고 발송을 승인해 주세요.'
+      : '선택한 업체를 저장했어요. 견적요청 초안 작성을 이어갈 수 있어요.';
+    say(message, `<div class="card" data-draft="${escapeHtml(draft.id)}" data-suppliers="${recipients}">
+      <h3>${safeText(draft.request)} 견적요청 ${ready ? '메일 초안' : '발송 대상'}</h3>
+      ${(ready ? draft.messages : draft.recipients).map(mail => `<section>
+        <div class="contact"><b>${safeText(mail.name)}</b><span>${safeText(mail.email)}</span></div>
+        ${ready ? `<p><b>${safeText(mail.subject)}</b></p><p class="rfq-body">${safeText(mail.body)}</p>` : ''}
+      </section>`).join('')}
+      <div class="actions">${ready ? button('견적요청 발송 승인', 'send-rfq', draft.id) : ''}
+      ${button(ready ? '새 초안 작성' : '초안 작성 다시 시도', 'retry-draft', draft.id, ready ? 'secondary' : 'primary')}
+      ${button('업체 다시 선택', 'change-vendors', '', 'secondary')}</div></div>`);
+  }
+
+  async function sendRfq(draft) {
+    const rfq = await approveErp('send_rfq', { draft });
     advance('견적요청 이메일 발송을 승인할게');
     await showQuoteEntry(rfq.id);
   }
@@ -743,7 +781,7 @@
     const reason = form.elements.reason.value.trim();
     if (!quote || !reason) throw new Error('최종 업체와 선정 사유를 확인해 주세요.');
     const receipt = await approveErp('transfer_quotes', {
-      quotes: [{ supplier, price: quote.price, days: quote.days }], selection_reason: reason,
+      quotes: [{ supplier, price: quote.price, days: quote.days, version: quote.version }], selection_reason: reason,
     });
     advance(`${quote.name} 견적을 ERP로 전달할게`);
     showTransfer(receipt);
@@ -793,12 +831,19 @@
       case 'create-demo': perform(createDemoRequests); break;
       case 'review': perform(reviewRequest); break;
       case 'search': perform(searchNewSuppliers); break;
-      case 'confirm-vendors': confirmVendors(); break;
+      case 'confirm-vendors': perform(() => confirmVendors()); break;
       case 'clear-vendors':
         log.querySelectorAll('fieldset:not(:disabled) input[name="candidate"]').forEach(input => { input.checked = false; });
         updateCandidateCount();
         break;
-      case 'send-rfq': perform(sendRfq); break;
+      case 'send-rfq': perform(() => sendRfq(value)); break;
+      case 'retry-draft': perform(() => confirmVendors(JSON.parse(control.closest('[data-draft]').dataset.suppliers), value,
+        Boolean(control.closest('[data-draft]').querySelector('[data-action="send-rfq"]')))); break;
+      case 'change-vendors': perform(async () => {
+        const result = await erpApi(`requests/${currentRequest().id}/sourcing`);
+        advance('업체를 다시 선택할게');
+        showCandidates(result, JSON.parse(control.closest('[data-draft]').dataset.suppliers));
+      }); break;
       case 'receive': perform(receiveReplies); break;
       case 'demo-quotes': perform(async () => { await approveErp('demo_record_quotes', {}); await compareQuotes(); }); break;
       case 'compare': perform(compareQuotes); break;
@@ -890,31 +935,24 @@
     const text = prompt.value.trim();
     if (!text || busy) return;
     prompt.value = '';
-    const request = text.match(/^(PR-\d{4,10})\s*(?:진행|선택)?$/i);
-    if (stage === 0 && request) {
-      const index = requests.findIndex(item => item.id === request[1].toUpperCase());
-      if (index !== -1) return perform(() => showRequest(index));
-    }
-    if ((stage === 0 || finished) && /목록|다른\s*(?:업무|구매)/.test(text)) return perform(() => showRequests(true));
-    if ((stage === 1 || stage === 2) && /신규.*(?:업체|거래처)|업체.*(?:검색|찾)/.test(text)) {
-      userMessage(text);
-      say('같은 품목의 신규 후보를 조회하려면 신규 업체 찾기를 눌러 주세요.', '', false);
-      return log.querySelector('fieldset:not(:disabled) [data-action="search"]')?.focus();
-    }
-    if (stage === 2 && /메일|견적/.test(text)) return confirmVendors();
-    if (stage === 3 && /발송|보내/.test(text)) {
-      userMessage(text);
-      say('수신처와 메일 초안을 확인한 뒤 더미 이메일 보내기를 눌러 승인해 주세요.', '', false);
-      return log.querySelector('fieldset:not(:disabled) [data-action="send-rfq"]')?.focus();
-    }
-    if (stage === 4 && /견적.*(?:불러|비교)/.test(text)) return perform(compareQuotes);
-    if (stage === 5 && !finished && /전달|전송/.test(text)) {
-      userMessage(text);
-      say('최종 견적과 선정 사유를 확인하고 전송 승인 버튼을 눌러 주세요.', '', false);
-      return log.querySelector('fieldset:not(:disabled) .final-quote-form textarea')?.focus();
-    }
     userMessage(text);
-    say(`지금은 ${finished ? '시연을 마쳤어요. 다른 요청은 구매요청 목록에서 시작할 수 있어요.' : `‘${steps[stage][0]}’ 단계예요. 채팅에 표시된 버튼으로 진행할 수 있어요.`}`, '', false);
+    perform(async () => {
+      const result = await erpApi('work/chat', { message: text, request: currentRequest()?.id }, 'POST', { notifyChanges: false });
+      if (result.answer) {
+        say(safeText(result.answer), '', false);
+        return;
+      }
+      if (result.action === 'list') return showRequests(true);
+      if (result.request !== currentRequest()?.id || ['open', 'review_send'].includes(result.action)) {
+        await showRequests(true, result.request);
+      }
+      if (result.action === 'search') await searchNewSuppliers();
+      if (result.action === 'draft') await confirmVendors(result.suppliers);
+      if (result.action === 'compare' && stage !== 5) await compareQuotes();
+      if (result.action === 'review_send') {
+        log.querySelector('fieldset:not(:disabled) [data-action="send-rfq"]')?.focus();
+      }
+    });
   });
 
   perform(() => showRequests(false, linkedRequest || conversation.request)).finally(() => {

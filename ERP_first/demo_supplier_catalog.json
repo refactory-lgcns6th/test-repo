@@ -8,6 +8,14 @@
     "reason": "가온유체기술 시연 취급표에 등재된 버터플라이 밸브",
     "price": 95000,
     "days": 3,
+    "spec_documents": [
+      {
+        "title": "가온유체기술 버터플라이 밸브 규격표 · 시연 자료",
+        "material": "MAT-VALVE-DN30",
+        "spec": "DN30",
+        "date": "2026-12-02"
+      }
+    ],
     "metadata": {
       "region": "경기 시흥",
       "website": "https://gaon-flow.example",

@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+from pathlib import Path
 
 from site_data import DomainError, catalog_rows
 
@@ -68,6 +69,10 @@ def source_request(db, row):
     if row['status'] not in ('submitted', 'reviewed'):
         raise DomainError('견적요청 발송 전까지만 후보를 다시 확인할 수 있습니다.', 409)
     key = row['id']
+    material = db.execute('SELECT m.code,m.spec FROM work_orders w JOIN materials m USING(code) WHERE w.id=?',
+                          (row['job'],)).fetchone()
+    cached = {item['id']: json.loads(item['metadata']).get('spec_evidence')
+              for item in db.execute('SELECT id,metadata FROM sourcing_candidates WHERE request=?', (key,))}
     db.execute('''UPDATE sourcing_runs SET new_checked_at=CURRENT_TIMESTAMP, existing_count=(
         SELECT count(*) FROM supplier_items i JOIN work_orders w ON w.code=i.code WHERE w.id=?
     ) WHERE request=?''', (row['job'], key))
@@ -78,6 +83,32 @@ def source_request(db, row):
         WHERE w.id=? AND json_extract(c.metadata, '$.sales_status')='영업 중'
           AND NOT EXISTS (SELECT 1 FROM suppliers s WHERE s.id=c.id
                           OR s.id=json_extract(c.metadata, '$.erp_supplier_id'))''', (key, row['job']))
+    for candidate in db.execute('SELECT id,metadata FROM sourcing_candidates WHERE request=?', (key,)).fetchall():
+        metadata = json.loads(candidate['metadata'])
+        evidence = metadata.get('spec_evidence') or cached.get(candidate['id'])
+        if not evidence or evidence.get('scope') != material['code'] or evidence.get('checked_spec') != material['spec']:
+            evidence = find_spec_evidence(candidate['id'], material['code'], material['spec'])
+            evidence['checked_spec'] = material['spec']
+        metadata['spec_evidence'] = evidence
+        db.execute('UPDATE sourcing_candidates SET metadata=? WHERE request=? AND id=?',
+                   (json.dumps(metadata, ensure_ascii=False), key, candidate['id']))
+
+
+def find_spec_evidence(vendor, code, spec):
+    path = Path(__file__).with_name('demo_supplier_catalog.json')
+    try:
+        catalog = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'status': '미확인', 'scope': code, 'source': path.name, 'reason': '시연 자료를 읽지 못했어요.'}
+    for company in catalog:
+        if company['id'] != vendor:
+            continue
+        for source in company.get('spec_documents', []):
+            if code == source['material']:
+                return {'status': '충족' if source['spec'] == spec else '불충족',
+                        'scope': code, 'source': source['title'], 'date': source['date'],
+                        'value': source['spec']}
+    return {'status': '미확인', 'scope': code, 'source': '로컬 시연 카탈로그', 'reason': '품목 규격을 명시한 자료가 없어요.'}
 
 
 def transfer_id(key):
@@ -103,10 +134,13 @@ def save_transfer(db, row, actor, supplier_name, details):
     if not isinstance(expected.get('supplier'), str) or any(type(expected.get(f)) is not int for f in ('price', 'days')):
         raise DomainError('선택한 업체와 단가·납기를 확인하세요.')
     require_open_quotes(db, row)
-    saved = db.execute('''SELECT q.supplier, q.price, q.days, m.email, COALESCE(c.name,s.name) AS name
+    saved = db.execute('''SELECT q.supplier, q.price, q.days, m.email, COALESCE(c.name,s.name) AS name,
+        (SELECT MAX(v.id) FROM quote_versions v WHERE v.request=q.request AND v.supplier=q.supplier) AS version
         FROM quotes q JOIN mail m USING (request,supplier) LEFT JOIN sourcing_candidates c ON c.request=q.request AND c.id=q.supplier
         LEFT JOIN suppliers s ON s.id=q.supplier WHERE q.request=? AND q.supplier=?''', (key, expected['supplier'])).fetchone()
-    if not saved or expected != {field: saved[field] for field in ('supplier', 'price', 'days')}:
+    generated = db.execute('SELECT 1 FROM rfq_selections WHERE request=? AND sent=1', (key,)).fetchone()
+    fields = ('supplier', 'price', 'days', 'version') if generated or 'version' in expected else ('supplier', 'price', 'days')
+    if not saved or expected != {field: saved[field] for field in fields}:
         raise DomainError('선택한 견적이 변경됐습니다. 최신 단가와 납기를 다시 확인하세요.', 409)
     quote = dict(saved)
     quote['name'] = quote['name'] or supplier_name(quote['supplier'])

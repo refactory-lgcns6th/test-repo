@@ -18,6 +18,7 @@ SEOUL = timezone(timedelta(hours=9))
 FIELDS = {
     'kind': {'type': 'string', 'enum': ['purchase', 'repair', '']},
     'item': {'type': 'string'},
+    'spec': {'type': 'string'},
     'job': {'type': 'string'},
     'unmatched': {'type': 'string', 'enum': ['item', 'job']},
     'quantity': {'type': 'integer'},
@@ -33,11 +34,13 @@ SCHEMA = {
 GUIDANCE = (
     '사용자가 ERP 구매 또는 수리 가능 여부 문의를 요청할 때만 update를 반환한다. '
     '작성 중에는 이번 입력으로 새로 알거나 정정한 필드만 반환한다. 이전에 확정한 값은 생략하며 서버가 유지한다. '
-    '예를 들어 초안에서 구매가 정해진 뒤 “DN30”만 답하면 action과 job만 반환한다. '
+    '사용자가 규격을 말하면 spec에 목록의 정확한 규격을 넣는다. '
+    '예를 들어 “DN30이고 12월 18일까지”라고 하면 spec에 DN30, schedule에 날짜를 각각 넣는다. '
     '사용자가 말하지 않은 값, 사양, 수량, 종류, 일정을 추정하지 않는다. '
     '질문이나 일반 대화는 other, 명시적인 취소나 다시 시작은 cancel이다. '
     '품목의 오타와 띄어쓰기를 이해하되 item은 목록의 정확한 품목명을 쓴다. '
-    '규격과 현장이 하나로 특정될 때만 해당 작업지시의 job을 넣는다. 같은 품목에 규격이 여러 개이고 지정되지 않았다면 job을 생략한다. '
+    '현재 품목의 작업지시가 규격만으로 하나면 현장을 말하지 않아도 job을 반환할 수 있다. '
+    '작업지시가 여러 개라면 job을 생략한다. '
     '사용자가 이번 입력에서 새 품목·규격·현장을 명시했고 목록에 없는 경우에만 unmatched를 사용한다. '
     '품목명이 맞지 않으면 item, 규격·현장이 맞지 않으면 job을 넣는다. 해당 필드를 찾지 못했다는 뜻이며, 이번에 언급되지 않은 항목은 해당하지 않는다. '
     '희망 일정은 서울 날짜 기준 YYYY-MM-DD로 변환한다. ASAP, 최대한 빨리, 긴급은 urgent다. '
@@ -89,7 +92,7 @@ def understand(department, message, draft, jobs, today):
     payload = {
         'model': config.generation,
         'system': f'너는 벤핏의 {department or "공정"} 요청 접수 에이전트다. {AGENTS.get(department, "")} {GUIDANCE}',
-        'max_tokens': min(384, config.max_tokens),
+        'max_tokens': min(1024, config.max_tokens),
         'messages': [{'role': 'user', 'content': json.dumps({
             'message': message, 'draft': draft, 'today': today.isoformat(), 'work_orders': jobs,
         }, ensure_ascii=False)}],
@@ -130,7 +133,7 @@ def next_turn(department, message, draft, jobs):
             draft['item'] = item
     if selected:
         draft['job'] = selected['job']
-    elif fields.get('job') or fields.get('unmatched') == 'job':
+    elif fields.get('job') or fields.get('spec') or fields.get('unmatched') == 'job':
         draft['job'] = None
     if fields.get('kind') in ('purchase', 'repair'):
         draft['kind'] = fields['kind']
@@ -148,6 +151,12 @@ def next_turn(department, message, draft, jobs):
     options = [job for job in jobs if job['item'] == draft.get('item')]
     if not options:
         return draft, '어떤 ERP 품목을 요청하시나요? 품목명이나 모델명을 알려 주세요.', [], None
+    if not selected and fields.get('spec') and fields.get('unmatched') != 'job' and not fields.get('job'):
+        exact = [job for job in options if job['spec'] == fields['spec']]
+        if len(exact) == 1:
+            draft['job'] = exact[0]['job']
+        elif exact:
+            options = exact
     if len(options) == 1 and 'job' not in draft:
         draft['job'] = options[0]['job']
     job = matches.get(draft.get('job'))
@@ -155,7 +164,8 @@ def next_turn(department, message, draft, jobs):
         specs = list(dict.fromkeys(candidate['spec'] for candidate in options))
         if len(specs) != len(options):
             specs = [f"{candidate['spec']} · {candidate['site']} ({candidate['job']})" for candidate in options]
-        return draft, f"{draft['item']}는 {', '.join(specs)} 중 어떤 규격이 필요하세요?", specs, None
+        schedule_question = ' 희망 입고일도 알려 주세요.' if not draft.get('schedule') else ''
+        return draft, f"{draft['item']}는 {', '.join(specs)} 중 어떤 규격이 필요하세요?{schedule_question}", specs, None
     if not draft.get('kind'):
         return draft, '구매 요청인가요, 수리 가능 여부 문의인가요?', ['구매 요청', '수리 가능 여부 문의'], None
     if not draft.get('quantity'):

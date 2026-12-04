@@ -73,6 +73,11 @@ def request_data(db, row, jobs=None):
     elif row['status'] == 'reviewed' or (sourcing and sourcing['new_checked_at']):
         stage = '업체 확인'
         next_action = 'select' if row['status'] == 'reviewed' else 'review'
+        if row['status'] == 'reviewed':
+            selection = db.execute('''SELECT messages IS NOT NULL AS ready, invalidated FROM rfq_selections
+                WHERE request=? ORDER BY rowid DESC LIMIT 1''', (row['id'],)).fetchone()
+            if selection and not selection['invalidated']:
+                stage, next_action = ('발송 승인 대기', 'approve-rfq') if selection['ready'] else ('초안 작성 대기', 'draft-rfq')
     else:
         stage, next_action = '접수', 'review'
     requester = db.execute('SELECT name, department FROM erp_users WHERE id=?', (row['actor'],)).fetchone()
@@ -89,9 +94,12 @@ def existing_supplier_performance(db, code):
         vendor = supplier_detail(db, terms['supplier'], material=code)
         last_order = vendor['orders'][0] if vendor['orders'] else None
         receipts = last_order['receipts'] if last_order else []
+        last_trade = ({field: last_order[field] for field in ('created', 'quantity', 'price', 'promised')}
+                      if last_order else None)
         existing.append({'id': vendor['id'], 'name': vendor['name'], 'email': vendor['email'],
                          'metadata': vendor['metadata'], 'price': terms['price'], 'days': terms['days'],
                          'performance': vendor['performance'],
+                         'last_trade': last_trade,
                          'last_order': last_order['id'] if last_order else None,
                          'last_receipt': receipts[0]['id'] if receipts else None})
     return existing
@@ -104,21 +112,29 @@ def sourcing_result(db, key):
     snapshot = run.pop('existing_snapshot')
     if snapshot is not None:
         existing = json.loads(snapshot)
-        contacts = {row['id']: row for row in db.execute('SELECT id, name, email FROM suppliers')}
-        for supplier in existing:
-            contact = contacts.get(supplier['id'])
-            if contact:
-                supplier.update(name=contact['name'] or supplier['name'], email=contact['email'])
-        existing = [supplier for supplier in existing if supplier['id'] in contacts]
     elif run['existing_state'] is None:
         existing = existing_supplier_performance(db, run['code'])
     else:
         existing = []
+    contacts = {row['id']: row for row in db.execute('''SELECT s.id,s.name,s.email,s.metadata FROM suppliers s
+        JOIN supplier_items i ON i.supplier=s.id WHERE i.code=?''', (run['code'],))}
+    available = []
+    for vendor in existing:
+        contact = contacts.get(vendor['id'])
+        if contact is None:
+            continue
+        metadata = json.loads(contact['metadata'])
+        if metadata.get('sales_status', '영업 중') != '영업 중' or metadata.get('trade_status', '거래 가능') != '거래 가능':
+            continue
+        vendor.update(name=contact['name'] or vendor['name'], email=contact['email'], metadata=metadata,
+                      trade_status='거래 가능')
+        available.append(vendor)
+    available.sort(key=lambda vendor: vendor['performance']['last_trade'] or '', reverse=True)
     candidates = fetch_all(db, '''SELECT id, name, email, business, reason, metadata
         FROM sourcing_candidates WHERE request=? ORDER BY id''', (key,))
     for candidate in candidates:
         candidate['metadata'] = json.loads(candidate['metadata'])
-    return {**run, 'existing_count': len(existing), 'existing_suppliers': existing, 'candidates': candidates}
+    return {**run, 'existing_count': len(available), 'existing_suppliers': available, 'candidates': candidates}
 
 
 def inventory(db):
@@ -286,7 +302,8 @@ def compare_quotes(db, request):
     traded = [s for s in history.values() if s['performance']['last_price'] is not None]
     reference = max(traded, key=lambda s: s['performance']['last_trade'] or '', default=None)
     today = date.today()
-    offers = fetch_all(db, '''SELECT q.supplier, q.price, q.days, m.email, COALESCE(c.name,s.name) AS name
+    offers = fetch_all(db, '''SELECT q.supplier, q.price, q.days, m.email, COALESCE(c.name,s.name) AS name,
+        (SELECT MAX(v.id) FROM quote_versions v WHERE v.request=q.request AND v.supplier=q.supplier) AS version
         FROM quotes q JOIN mail m USING (request,supplier)
         LEFT JOIN suppliers s ON s.id=q.supplier LEFT JOIN sourcing_candidates c ON c.request=q.request AND c.id=q.supplier
         WHERE q.request=? ORDER BY q.supplier''', (key,))
@@ -321,15 +338,17 @@ def mail_detail(db, key, supplier):
     recipient = first([row for row in rfq['recipients'] if row['supplier'] == supplier], '견적 발송')
     reply = db.execute('SELECT price, days, received FROM mail_replies WHERE request = ? AND supplier = ?',
                        (key, supplier)).fetchone()
+    saved = db.execute('SELECT subject,body FROM mail WHERE request=? AND supplier=?', (key, supplier)).fetchone()
     return {**recipient, 'rfq': rfq['id'], 'request': rfq['request'], 'created': rfq['created'],
             'project': rfq['project'], 'owner': rfq['owner'], 'site': rfq['site'], 'order': rfq['order'], 'transfer': rfq['transfer'],
-            'reply': dict(reply) if reply else None, **rfq_mail_text(rfq['id'], rfq['name'], rfq)}
+            'reply': dict(reply) if reply else None,
+            **(dict(saved) if saved['subject'] is not None else rfq_mail_text(rfq['id'], rfq['name'], rfq))}
 
 
 def demo_mailbox(db):
     rows = fetch_all(db, '''
         SELECT q.request AS key, q.created, r.kind, r.urgent, r.quantity, r.date, r.reason,
-               mat.name AS item, mat.spec, mat.unit, m.supplier, m.email,
+               mat.name AS item, mat.spec, mat.unit, m.supplier, m.email, m.subject, m.body,
                COALESCE(c.name, s.name) AS name, reply.received, reply.price, reply.days,
                r.status = 'quoted' AND t.request IS NULL AS open_quotes,
                n.sent AS negotiation_sent, n.body AS negotiation_body, n.received AS revision_received,
@@ -354,7 +373,8 @@ def demo_mailbox(db):
                    name=row['name'] or supplier_candidate(row['supplier'])['name'],
                    message_kind='rfq', round=0, can_receive=bool(open_quotes and not row['received']),
                    urgent=bool(row['urgent']))
-        row.update(rfq_mail_text(row['rfq'], row['item'], row))
+        if row['subject'] is None:
+            row.update(rfq_mail_text(row['rfq'], row['item'], row))
         sent.append(row)
         if row['received']:
             received.append({**row, 'price': price, 'days': days})

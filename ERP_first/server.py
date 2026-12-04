@@ -20,6 +20,8 @@ import venfit_work
 import negotiation
 import legal
 import intake_agent
+import rfq_work
+import work_chat
 from site_data import DomainError
 
 import details
@@ -180,6 +182,8 @@ def initialize(path):
             venfit_work.migrate_sourcing(db)
         if version < 10:
             migrate_intake(db)
+        if db.execute('PRAGMA user_version').fetchone()[0] == 10:
+            rfq_work.migrate(db)
 
 
 def migrate_intake(db):
@@ -294,6 +298,7 @@ def change_request(db, row, data, method):
     urgent = row['urgent'] if due == row['date'] else 0
     db.execute("""UPDATE requests SET quantity=?, date=?, reason=?, urgent=?, status='submitted',
                   review_actor=NULL, reviewed_at=NULL WHERE id=?""", (quantity, due, reason, urgent, row['id']))
+    db.execute('UPDATE rfq_selections SET invalidated=1 WHERE request=? AND sent=0', (row['id'],))
     return request_data(db, get_request(db, row['id']))
 
 
@@ -313,6 +318,11 @@ def save_supplier(db, data, key=None):
         db.execute('INSERT INTO suppliers (id, name, email) VALUES (?, ?, ?)', (key, name.strip(), email))
     else:
         db.execute('UPDATE suppliers SET name = ?, email = ? WHERE id = ?', (name.strip(), email, key))
+        db.execute("""UPDATE rfq_selections SET invalidated=1 WHERE sent=0 AND EXISTS (
+            SELECT 1 FROM json_each(snapshot,'$.recipients') recipient
+            WHERE json_extract(recipient.value,'$.id')=? AND
+            (json_extract(recipient.value,'$.email')!=? OR json_extract(recipient.value,'$.name')!=?)
+        )""", (key, email, name.strip()))
     return supplier_candidate(key, db.execute('SELECT * FROM suppliers WHERE id = ?', (key,)).fetchone())
 
 
@@ -358,9 +368,31 @@ def send_rfq(db, row, data, *, source):
     if 'recipient_emails' in data and data['recipient_emails'] != {supplier: contacts[supplier] for supplier in intended}:
         raise DomainError('수신자 이메일이 변경됐습니다. 요청을 다시 열고 메일 초안을 확인해 주세요.', 409)
     db.execute('INSERT INTO rfqs (request) VALUES (?)', (key,))
-    db.executemany('INSERT INTO mail VALUES (?, ?, ?)', [(key, supplier, contacts[supplier]) for supplier in intended])
+    db.executemany('INSERT INTO mail (request,supplier,email) VALUES (?, ?, ?)',
+                   [(key, supplier, contacts[supplier]) for supplier in intended])
     db.execute("UPDATE requests SET status = 'quoted' WHERE id = ?", (key,))
     return {'id': doc_id('RFQ', key), 'suppliers': intended}
+
+
+def send_saved_rfq(db, row, draft_id):
+    selection = rfq_work.latest(db, row['id'])
+    if not selection or selection['id'] != draft_id:
+        raise DomainError('견적요청 초안이 변경됐어요. 최신 초안을 확인해 주세요.', 409)
+    draft = rfq_work.public_draft(db, row, selection)
+    recipients = {message['supplier']: message['email'] for message in draft['messages']}
+    if draft['state'] == 'sent':
+        return {'id': doc_id('RFQ', row['id']), 'suppliers': list(recipients)}
+    if draft['state'] != 'ready':
+        raise DomainError('최신 구매요청과 수신자로 초안을 작성한 뒤 승인해 주세요.', 409)
+    result = send_rfq(db, row, {
+        'suppliers': list(recipients), 'recipient_emails': recipients,
+        'request': {field: row[field] for field in ('quantity', 'date', 'reason')},
+    }, source='venfit')
+    db.executemany('UPDATE mail SET subject=?, body=? WHERE request=? AND supplier=?',
+                   [(message['subject'], message['body'], row['id'], message['supplier'])
+                    for message in draft['messages']])
+    db.execute('UPDATE rfq_selections SET sent=1 WHERE id=?', (draft_id,))
+    return result
 
 
 def receive_demo_replies(db, key):
@@ -451,7 +483,9 @@ def apply_approval(db, row, data, actor=None, *, source='venfit'):
         if (previous['request'], previous['action'], previous['details'], previous['source']) != (request, action, payload, source):
             raise DomainError('같은 승인 요청 키가 다른 내용에 사용됐습니다.', 409)
         return json.loads(previous['result'])
-    if action == 'send_rfq':
+    if action == 'send_rfq' and source == 'venfit' and 'draft' in details:
+        result = send_saved_rfq(db, row, details['draft'])
+    elif action == 'send_rfq':
         result = send_rfq(db, row, details, source=source)
     elif action == 'record_quote':
         result = record_quote(db, row, details)
@@ -594,7 +628,7 @@ class Handler(SimpleHTTPRequestHandler):
                         raise DomainError('현재 계정에서 사용할 수 없는 작업입니다.', 403)
                     self.send_json(venfit_work.transfer_receipt(db, int(transfer[1])))
                     return
-                resource = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})/(quotes|approvals|sourcing|negotiation|comparison)', path)
+                resource = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})/(quotes|approvals|sourcing|negotiation|comparison|rfq-draft)', path)
                 if not resource:
                     material = parse_qs(url.query).get('material', [None])[0]
                     self.send_json(details.read_document(db, path, user['role'], actor=user['id'], material=material,
@@ -613,6 +647,8 @@ class Handler(SimpleHTTPRequestHandler):
                     result = details.sourcing_result(db, request['id'])
                 elif resource[2] == 'negotiation':
                     result = negotiation.get_round(db, request['id'])
+                elif resource[2] == 'rfq-draft':
+                    result = rfq_work.public_draft(db, request, rfq_work.latest(db, request['id']))
                 else:
                     result = details.approvals(db, request['id'])
             self.send_json(result)
@@ -653,6 +689,13 @@ class Handler(SimpleHTTPRequestHandler):
             if method == 'POST' and path == '/api/intake/chat':
                 self.send_json(self.intake_turn(data))
                 return
+            if method == 'POST' and path == '/api/work/chat':
+                self.send_json(self.buyer_turn(data))
+                return
+            draft = re.fullmatch(r'/api/requests/PR-([0-9]{4,10})/rfq-draft', path)
+            if method == 'POST' and draft:
+                self.send_json(self.prepare_rfq(int(draft[1]), data))
+                return
             cookie = None
             with closing(db_connect(self.database)) as db, db:
                 db.execute('BEGIN IMMEDIATE')
@@ -681,6 +724,69 @@ class Handler(SimpleHTTPRequestHandler):
         with closing(db_connect(self.database)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             run_supplier_performance(db, key)
+
+    def prepare_rfq(self, key, data):
+        with closing(db_connect(self.database)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            user = self.require_user(db, 'buyer')
+            row = get_request(db, key)
+            chosen = rfq_work.select(db, row, data, user['id'])
+            if chosen['messages']:
+                return rfq_work.public_draft(db, row, chosen)
+            history = {vendor['id']: vendor.get('last_trade') for vendor in details.sourcing_result(db, key)['existing_suppliers']}
+
+        messages = rfq_work.generate(json.loads(chosen['snapshot']), history)
+        with closing(db_connect(self.database)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if self.require_user(db, 'buyer')['id'] != user['id']:
+                raise DomainError('계정이 바뀌었어요. 현재 계정에서 다시 시도해 주세요.', 403)
+            row = get_request(db, key)
+            current = rfq_work.latest(db, key)
+            draft = rfq_work.public_draft(db, row, current)
+            if current['id'] != chosen['id'] or draft['state'] == 'stale':
+                raise DomainError('초안 작성 중 요청이나 업체가 변경됐어요. 최신 조건을 다시 열어 주세요.', 409)
+            if current['messages']:
+                return draft
+            db.execute('UPDATE rfq_selections SET messages=? WHERE id=?',
+                       (json.dumps(messages, ensure_ascii=False), current['id']))
+            return rfq_work.public_draft(db, row, rfq_work.latest(db, key))
+
+    def buyer_turn(self, data):
+        message = legal_text(data, 'message', '채팅 메시지', 160, required=True)
+        active = data.get('request')
+        if active is not None and (not isinstance(active, str) or not re.fullmatch(r'PR-[0-9]{4,10}', active)):
+            raise DomainError('구매요청 번호를 확인해 주세요.')
+        with closing(db_connect(self.database)) as db:
+            db.execute('BEGIN')
+            actor = self.require_user(db, 'buyer')['id']
+            work = []
+            for row in db.execute("SELECT * FROM requests WHERE status NOT IN ('deleted','ordered') ORDER BY id DESC LIMIT 30"):
+                summary = request_data(db, row)
+                work.append({**{field: summary[field] for field in ('id', 'name', 'spec', 'workflow_stage')},
+                             'next_step': work_chat.NEXT_STEPS[summary['next_action']]})
+            vendors, draft = [], None
+            if active:
+                row = get_request(db, int(active[3:]))
+                sourcing = details.sourcing_result(db, row['id'])
+                vendors = [{field: item[field] for field in ('id', 'name')}
+                           for item in sourcing['existing_suppliers'] + sourcing['candidates']]
+                selected = rfq_work.latest(db, row['id'])
+                if selected:
+                    draft = {field: value for field, value in rfq_work.public_draft(db, row, selected).items()
+                             if field in ('id', 'state', 'recipients')}
+                if row['status'] == 'quoted':
+                    for item in work:
+                        if item['id'] == active:
+                            comparison = details.compare_quotes(db, row)
+                            item['awaiting_reply'] = comparison['awaiting_reply']
+                            item['quotes'] = [{field: quote[field] for field in ('name', 'total', 'expected_date')}
+                                              for quote in comparison['quotes']]
+        reading = work_chat.interpret(message, active, work, vendors, draft)
+        with closing(db_connect(self.database)) as db:
+            db.execute('BEGIN')
+            if self.require_user(db, 'buyer')['id'] != actor:
+                raise DomainError('계정이 바뀌었어요. 현재 계정에서 다시 시도해 주세요.', 403)
+            return work_chat.resolve(db, active, reading, confirmation=message.strip(' .!?') in ('네', '예', '응'))
 
     def intake_turn(self, data):
         conversation, message_id = intake_agent.identifiers(data)
@@ -846,7 +952,16 @@ class Handler(SimpleHTTPRequestHandler):
             db.execute("""UPDATE requests SET status = 'reviewed', review_actor = ?, reviewed_at = CURRENT_TIMESTAMP
                           WHERE id = ? AND status = 'submitted'""", (actor, row['id']))
             return request_data(db, get_request(db, row['id'])), 200
-        return apply_approval(db, row, data, actor, source='manual' if action[2] == 'manual' else 'venfit'), 200
+        source = 'manual' if action[2] == 'manual' else 'venfit'
+        approval_details = data.get('details')
+        if (source == 'venfit' and data.get('action') == 'send_rfq' and isinstance(approval_details, dict)
+                and 'draft' not in approval_details and row['status'] == 'reviewed'
+                and (rfq_work.latest(db, row['id']) or db.execute(
+                    "SELECT 1 FROM intake_turns WHERE actor=? AND json_extract(reply,'$.draft.request')=?",
+                    (row['actor'], doc_id('PR', row['id'])),
+                ).fetchone())):
+            raise DomainError('서버에 저장된 견적요청 초안을 확인한 뒤 승인해 주세요.', 409)
+        return apply_approval(db, row, data, actor, source=source), 200
 
 
 def main():

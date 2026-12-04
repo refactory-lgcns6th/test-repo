@@ -148,7 +148,7 @@ class ERPTests(ERPServerCase):
         initialize(original)
         initialize(original)
         with closing(sqlite3.connect(original)) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 10)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 11)
             self.assertEqual(db.execute('SELECT * FROM quotes WHERE request<=? ORDER BY request,supplier',
                                         (max(q[0] for q in quotes),)).fetchall(), quotes)
             self.assertEqual(db.execute('SELECT * FROM orders WHERE request<=? ORDER BY request',
