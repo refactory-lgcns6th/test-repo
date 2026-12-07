@@ -6,9 +6,9 @@
 from datetime import date, datetime
 from pathlib import Path
 
-from dodam.common import COMPANY, PUR_ORD, PUR_REQ, QT_IN, SEED_ENV, authorize, db_env, master
+from dodam.common import COMPANY, PUR_ORD, PUR_REQ, QT_IN, SEED_ENV, URLS, authorize, db_env, master
 from kit.events import consume
-from kit.web import App, HttpError, Store, need, one, qty, rows
+from kit.web import App, HttpError, Store, call, need, one, qty, rows
 
 store = Store(db_env("purchase"), Path(__file__).parent, "dodam-purchase.sqlite3", SEED_ENV)
 app = App("dodam-purchase")
@@ -308,6 +308,11 @@ def get_order(req):
 def cancel_order(req):
     site = req.params["site"]
     authorize(req, PUR_ORD, "close")
+    st, got = call(URLS["receiving"], "GET", f"/internal/orders/{site}/{req.params['no']}/received")
+    if st != 200:
+        raise HttpError(502, "입고 서비스 응답 오류")
+    if got["received_milli"]:  # 취소하면 그 수량을 다시 발주할 수 있게 되므로, 입고가 있으면 종결로만 끝낸다
+        raise HttpError(409, "입고된 발주는 취소할 수 없습니다. 남은 수량을 더 받지 않으려면 종결처리하세요.")
     with store.write() as c:
         o = order_view(c, site, req.params["no"])
         if o["closed"]:

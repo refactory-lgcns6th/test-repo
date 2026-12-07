@@ -130,6 +130,8 @@ def inspect(req):
     acc, rej = int(round(float(d.get("accepted", 0)) * 1000)), int(round(float(d.get("rejected", 0)) * 1000))
     with store.write() as c:
         r = load_receipt(c, p["site"], p["no"], p["line"], p["rno"])
+        if r["posted_at"]:
+            raise HttpError(409, "재고에 반영된 입고는 검사를 등록할 수 없습니다. 검사는 재고 반영 전에 합니다.")
         if acc + rej != r["received_qty_milli"]:
             raise HttpError(409, f"합격 + 불합격 수량이 입고 수량({qty(r['received_qty_milli'])})과 같아야 합니다.")
         if rej and not d.get("reject_reason"):
@@ -167,6 +169,16 @@ def post_stock(req):
              {"site": p["site"], "order_no": p["no"], "order_line": int(p["line"]), "receipt_no": p["rno"],
               "item_code": ol["item_code"], "qty_milli": m, "posted_at": at})
         return 201, {"receipt_no": p["rno"], "posted": qty(m), "replay": False}
+
+
+@app.route("GET", "/internal/orders/{site}/{no}/received")
+def internal_received(req):
+    """구매 서비스용. 발주에 입고된 수량 합(발주 취소 전에 확인한다)."""
+    p = req.params
+    with store.read() as c:
+        n = c.execute("SELECT COALESCE(SUM(received_qty_milli),0) FROM receipt WHERE company_code=? AND site_code=? AND order_no=?",
+                      (COMPANY, p["site"], p["no"])).fetchone()[0]
+    return {"received_milli": n}
 
 
 @app.route("GET", "/sites/{site}/orders/{no}/lines/{line}/status")

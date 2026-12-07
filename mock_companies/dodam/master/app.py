@@ -38,6 +38,7 @@ ADMIN = {
     "prices": ("item_price_version", ("price_id",), ("item_code", "vendor_code", "currency", "unit_price_minor", "valid_from", "valid_to")),
     "policies": ("purchase_stage_policy", ("site_code", "policy_version"), ("advice_required", "inspection_required")),
 }
+HEAD_OFFICE = "HQ"  # bootstrap.sql 의 본사 사업장. 본사에서 기준정보 관리 권한이 있으면 모든 사업장의 권한·설정을 관리한다
 INSERT_ONLY = {"policies"}  # 발주·입고가 설정 버전 번호로 규칙을 다시 읽으므로, 고치지 않고 새 버전을 만든다
 
 
@@ -53,6 +54,14 @@ def _admin(req) -> tuple:
     return entity
 
 
+def _site_scope(req, target):
+    """권한·구매단계설정·사업장처럼 사업장이 정해진 행은 그 사업장 관리자나 본사 관리자만 고친다(경로의 사업장과 다를 수 있음)."""
+    emp = emp_no(req)
+    with store.read() as c:
+        if target and not (_allowed(c, target, emp, MST, "manage") or _allowed(c, HEAD_OFFICE, emp, MST, "manage")):
+            raise HttpError(403, f"권한이 없습니다: {target} / {MST} / manage")
+
+
 @app.route("GET", "/sites/{site}/admin/{entity}")
 def admin_list(req):
     table, keys, _ = _admin(req)
@@ -65,6 +74,7 @@ def admin_save(req):
     """등록과 수정을 같이 한다. 키가 같으면 보낸 값 열만 고친다(구매 단계 설정은 새 버전만)."""
     table, keys, cols = _admin(req)
     d = req.json
+    _site_scope(req, d.get("site_code"))
     pk = {"company_code": COMPANY, **dict(zip(keys, need(d, *keys)))}
     with store.write() as c:
         save(c, table, pk, {k: d[k] for k in cols if k in d}, insert_only=req.params["entity"] in INSERT_ONLY)
@@ -78,6 +88,7 @@ def admin_delete(req):
     if req.params["entity"] != "permissions":
         raise HttpError(405, "권한만 회수할 수 있습니다. 다른 기준정보는 지우지 않습니다.")
     vals = need(req.query, *keys)
+    _site_scope(req, req.query.get("site_code"))
     with store.write() as c:
         c.execute(f"DELETE FROM {table} WHERE company_code=? AND {' AND '.join(f'{k}=?' for k in keys)}", (COMPANY, *vals))
     return dict(zip(keys, vals))

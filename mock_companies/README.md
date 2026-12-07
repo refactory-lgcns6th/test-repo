@@ -1,5 +1,7 @@
 # mock 회사 ERP (마이크로서비스)
 
+> 처음이라면 [팀원용 실행·사용 설명서 (PDF)](docs/mock-erp-manual.pdf)부터 보세요.
+
 벤핏이 연결될 **고객사 구매 ERP 두 곳**입니다. 시연 시나리오만 담은 mock이 아니라, 빈 상태에서 관리자가 기준정보를 등록하고 직원이 구매 업무를 하는 ERP 자체입니다. 두 ERP 모두 마이크로서비스로 구축됐다고 가정합니다. 두 회사는 서로 모르는 별개 회사이고, API 주소·인증 방식·문서 번호 체계·DB가 모두 다릅니다. 벤핏 서비스 자체는 이 폴더에 없습니다.
 
 회사마다 입구가 둘입니다.
@@ -50,7 +52,7 @@ kind delete cluster --name mock-erp
   3. Argo CD(v3.6.4)를 설치하고 회사마다 Application을 하나씩 만듭니다.
   4. Application이 Healthy가 될 때까지 기다렸다가 주소와 Argo CD admin 비밀번호를 출력합니다.
 - 주소는 compose·`run.py`와 같습니다(8100/8101/8200/8201). Ven:Fit 쪽 설정을 바꿀 필요가 없습니다.
-- Argo CD는 이 저장소의 `feature/mock-erp-companies` 브랜치에서 `mock_companies/deploy/k8s/{회사}`를 읽어 맞춥니다(자동 sync, prune, selfHeal). 다른 브랜치를 보게 하려면 `-Revision 브랜치이름`을 줍니다.
+- Argo CD는 이 저장소의 `develop` 브랜치에서 `mock_companies/deploy/k8s/{회사}`를 읽어 맞춥니다(자동 sync, prune, selfHeal). 다른 브랜치를 보게 하려면 `-Revision 브랜치이름`을 줍니다.
 - 코드를 고친 뒤에는 `-ImagesOnly`로 이미지만 다시 넣고 파드를 재시작합니다. 이미지는 저장소가 아니라 로컬에서 빌드하기 때문입니다.
 - 시연 데이터는 서비스 PVC가 비어 있을 때만 들어갑니다. 빈 ERP로 되돌리려면 클러스터를 지우고 다시 띄웁니다.
 
@@ -75,6 +77,7 @@ kind delete cluster --name mock-erp
 
 - `PUT`은 등록과 수정을 같이 합니다. 키가 같은 행이 있으면 보낸 열만 고칩니다.
 - 기준정보는 지우지 않습니다. 지난 거래가 참조하기 때문입니다.
+- 도담에서 사업장이 정해진 행(사업장, 권한, 구매단계설정)은 그 사업장의 관리자나 본사(`HQ`) 관리자만 고칩니다. 한 사업장 관리자가 다른 사업장의 권한을 줄 수는 없습니다.
   - 거래처는 `active`로 막습니다.
   - 도담 구매 단계 설정은 고치는 대신 새 버전을 만듭니다(같은 버전은 409).
   - 도담 권한만 회수할 수 있습니다: `DELETE .../admin/permissions?site_code=&employee_id=&menu_code=&action_code=`
@@ -109,7 +112,7 @@ kind delete cluster --name mock-erp
   - 납기는 오늘 + 납기 일수입니다. 세율은 10%로 고정입니다(`shortcut:`).
   - 쓸 수 있는 단가가 없는 줄이 있으면 409와 함께 회신 견적을 등록하라고 알려 줍니다.
 - **가람 발주서 이메일** (Odoo의 Send PO by Email): 메일 템플릿 `PO`를 씁니다. `POST /mail/documents {order_id, template: "PO"}`
-  - 발주 상태에서만 만들 수 있습니다. Ven:Fit 외부 API로는 403입니다.
+  - 발주 상태에서만 만들 수 있습니다. Ven:Fit 외부 API로는 만들기·승인·발송 모두 403입니다.
 - **도담 발주서 출력과 종결처리 창** (K-ERP 발주서, 종결관리): 결재란이 있는 발주서를 인쇄하고, 종결일자·종결사유 창으로 발주와 청구품의를 종결합니다. 서버 API는 그대로입니다.
 
 화면 규칙과 근거:
@@ -121,7 +124,7 @@ kind delete cluster --name mock-erp
   - 입고 수량은 미도착 수량으로 채웁니다.
 - 다른 서비스가 이벤트로 반영하는 결과(메일 발송 → RFQ 발송됨, 재고 반영 → 발주의 재고반영 수량)는 작업 직후 한 번 더 읽어 보여 줍니다.
 - 도담 입고처리는 검사 필수 사업장에서 검사 전인 입고를 "검사 대기"로 보여 주고, 검사 뒤에만 재고 반영 버튼을 냅니다(라인 상태 API의 `inspection_required`).
-- 팀원용 실행·사용 설명서(화면 캡처 포함)는 PDF로 따로 나눠 줍니다.
+- 팀원용 실행·사용 설명서(화면 캡처 포함): [docs/mock-erp-manual.pdf](docs/mock-erp-manual.pdf)
 
 ## 구조
 
@@ -161,7 +164,7 @@ mock_companies/
 | 토픽 | 이벤트 | 보내는 서비스 | 받는 서비스 → 하는 일 |
 | --- | --- | --- | --- |
 | `garam.mail.events` | `MailDispatched` | 메일 (RFQ 메일 첫 발송 성공) | 구매 → RFQ 문서 `draft → sent` |
-| `garam.purchase.events` | `PurchaseOrderAwarded`, `PurchaseOrderConfirmed`, `PurchaseOrderCancelled` | 구매 (회신 견적으로 발주, 단가표로 발주 확정, 취소) | 메일 → 그 문서의 견적요청 메일을 `closed`로 바꿈(승인·발송·수정 409) |
+| `garam.purchase.events` | `PurchaseOrderAwarded`, `PurchaseOrderConfirmed`, `PurchaseOrderCancelled` | 구매 (회신 견적으로 발주, 단가표로 발주 확정, 취소) | 메일 → 아직 안 보낸 견적요청 메일을 `closed`로 바꿈(승인·발송·수정 409). 취소면 발주서 메일도 닫음 |
 | `dodam.receiving.events` | `StockPosted` | 입고 (재고 반영) | 구매 → 발주 라인의 `posted`(재고 반영 수량) 갱신 |
 
 동작 방식(`kit/events.py`):
@@ -239,7 +242,7 @@ curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0
 curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://127.0.0.1:8201/erp/purchase/sites/IC/approval-requests/QP20261201001
 ```
 
-K-ERP 참고 DDL이 막지 못하던 규칙을 앱에서 강제합니다: 과입고 금지, 입고의뢰 필수 설정, 검사 필수 설정에서 검사 전 재고 반영 금지, 재고 중복 반영 금지, 단가 버전의 품목·거래처·유효기간 일치, 직전단가의 품목·거래처 일치, 종결된 문서의 후속 입력 금지. 공백 종결 사유도 거절합니다.
+K-ERP 참고 DDL이 막지 못하던 규칙을 앱에서 강제합니다: 과입고 금지, 입고의뢰 필수 설정, 검사 필수 설정에서 검사 전 재고 반영 금지, 재고 중복 반영 금지, 단가 버전의 품목·거래처·유효기간 일치, 직전단가의 품목·거래처 일치, 종결된 문서의 후속 입력 금지, 입고가 있는 발주의 취소 금지(종결로 끝냄), 재고 반영 뒤 검사 금지. 공백 종결 사유도 거절합니다.
 
 ## 원본 모델과 다른 점
 

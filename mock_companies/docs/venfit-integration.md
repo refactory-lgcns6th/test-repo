@@ -18,7 +18,7 @@
 
 **외부 API는 아래 대응표의 경로만 엽니다.** 그 밖의 경로(검토·승인, RFQ 생성, 회신 견적 등록, 발주 확정·취소, 발주 등록, 입고 등)는 Ven:Fit 외부 API에서 `404`입니다. 그런 업무는 회사 직원이 직원용 진입점(가람 8100, 도담 8200)으로 합니다. 허용 목록은 `garam/gateway/app.py`, `dodam/gateway/app.py`의 `VENFIT_ROUTES`에 있습니다.
 
-가람 메일은 견적요청(RFQ) 메일만 만들 수 있습니다. 발주서 메일(`POST /mail/documents`에 `template: "PO"`)은 ERP 구매 담당자가 보내는 것이라 외부 API에서 `403`입니다. 이 경로의 기존 호출(`template` 없이 `order_id`만)은 그대로 RFQ 메일입니다.
+가람 메일은 견적요청(RFQ) 메일만 만들 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보내는 것이라 외부 API에서 만들기(`POST /mail/documents`에 `template: "PO"`), 승인, 발송 모두 `403`입니다. 이 경로의 기존 호출(`template` 없이 `order_id`만)은 그대로 RFQ 메일입니다.
 
 ## 수행계획서 v0.9 사용 흐름과 대응
 

@@ -9,7 +9,9 @@ import hmac
 import re
 
 from garam.common import API_KEY, URLS
-from kit.web import HttpError, make_gateway
+from kit.web import HttpError, call, make_gateway
+
+PO_MAIL = "Ven:Fit은 견적요청(RFQ) 메일만 다룰 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보냅니다."
 
 VENFIT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET", r"/master/(items|me|suppliers|prices)"),
@@ -34,7 +36,11 @@ def authorize(req):
     if not any(m == req.method and p.fullmatch(path) for m, p in VENFIT_ROUTES):
         raise HttpError(404, "경로 없음")
     if path == "/mail/documents" and req.json.get("template", "RFQ") != "RFQ":
-        raise HttpError(403, "Ven:Fit은 견적요청(RFQ) 메일만 만들 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보냅니다.")
+        raise HttpError(403, PO_MAIL)
+    if m := re.fullmatch(r"/mail/documents/(\d+)/(approve|dispatch)", path):  # 직원이 만든 발주서 메일을 승인·발송하는 것도 막는다
+        st, doc = call(URLS["mail"], "GET", f"/documents/{m[1]}", {"X-Erp-User": req.header("X-Erp-User") or ""})
+        if st == 200 and doc["template"] != "RFQ":
+            raise HttpError(403, PO_MAIL)
 
 
 app = make_gateway("garam-gateway", URLS, authorize, ("X-Erp-User",))

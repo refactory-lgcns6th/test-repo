@@ -9,6 +9,7 @@ import re
 import sqlite3
 import sys
 import threading
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -83,6 +84,13 @@ class App:
                 return e.status, {"error": {"status": e.status, "message": e.message, **e.extra}}
             except sqlite3.IntegrityError as e:
                 return 409, {"error": {"status": 409, "message": constraint_message(e)}}
+            except (ValueError, KeyError, TypeError) as e:
+                # shortcut: 숫자가 아닌 값·빠진 키 같은 입력 오류를 400으로 받는다. 같은 예외인 서버 버그도 400이 되니 로그를 남긴다 → 운영이면 요청 스키마 검증으로 나눈다
+                traceback.print_exc()
+                return 400, {"error": {"status": 400, "message": f"요청 값이 올바르지 않습니다: {e}"}}
+            except Exception:
+                traceback.print_exc()
+                return 500, {"error": {"status": 500, "message": "서버 오류가 났습니다. 다시 시도하고, 계속되면 관리자에게 알려 주세요."}}
             if isinstance(out, tuple):
                 return out
             return 200, out
