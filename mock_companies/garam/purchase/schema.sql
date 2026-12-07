@@ -12,3 +12,7 @@ CREATE TABLE award (company_id TEXT NOT NULL, order_id INTEGER NOT NULL, offer_i
 CREATE TABLE quote_handoff (company_id TEXT NOT NULL, plant_code TEXT NOT NULL, approval_key TEXT NOT NULL, request_key TEXT NOT NULL, actor TEXT NOT NULL, selection_reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(company_id,approval_key)) STRICT;
 CREATE TABLE quote_handoff_offer (company_id TEXT NOT NULL, approval_key TEXT NOT NULL, native_offer_key TEXT NOT NULL, rank INTEGER NOT NULL CHECK(rank>0), PRIMARY KEY(company_id,approval_key,native_offer_key), UNIQUE(company_id,approval_key,rank), FOREIGN KEY(company_id,approval_key) REFERENCES quote_handoff(company_id,approval_key)) STRICT;
 CREATE VIEW order_usage AS SELECT l.company_id,l.request_id AS request_key,l.request_idx,SUM(l.qty_milli) AS ordered_milli FROM purchase_order_line l JOIN purchase_order h ON h.company_id=l.company_id AND h.id=l.order_id WHERE h.state='purchase' AND l.qty_milli>0 GROUP BY l.company_id,l.request_id,l.request_idx;
+-- 이벤트 아웃박스: 상태 변경과 같은 트랜잭션에 쓰고, 릴레이가 회사 Kafka 로 보낸다 (kit/events.py).
+CREATE TABLE outbox_event (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, topic TEXT NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, published_at TEXT) STRICT;
+-- 처리한 이벤트: 같은 이벤트가 다시 와도 한 번만 반영한다 (kit/events.py).
+CREATE TABLE processed_event (id TEXT PRIMARY KEY, processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;

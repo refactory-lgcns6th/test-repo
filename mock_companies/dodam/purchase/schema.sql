@@ -53,3 +53,12 @@ CREATE TABLE quote_inbox_line (
   PRIMARY KEY (company_code, handoff_key, rank, request_line),
   FOREIGN KEY (company_code, handoff_key) REFERENCES quote_inbox(company_code, handoff_key)
 ) STRICT;
+-- 처리한 이벤트: 같은 이벤트가 다시 와도 한 번만 반영한다 (kit/events.py).
+CREATE TABLE processed_event (id TEXT PRIMARY KEY, processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;
+-- 입고 서비스가 알려 온 재고 반영(StockPosted)의 사본. 입고 서비스 DB를 직접 보지 않고 이벤트로 채운다.
+CREATE TABLE order_line_receipt (
+  company_code TEXT NOT NULL, site_code TEXT NOT NULL, order_no TEXT NOT NULL, order_line INTEGER NOT NULL, receipt_no TEXT NOT NULL,
+  qty_milli INTEGER NOT NULL CHECK (qty_milli > 0), posted_at TEXT NOT NULL,
+  PRIMARY KEY (company_code, site_code, order_no, order_line, receipt_no),
+  FOREIGN KEY (company_code, site_code, order_no, order_line) REFERENCES purchase_order_line(company_code, site_code, order_no, line_no)
+) STRICT;

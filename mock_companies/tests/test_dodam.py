@@ -4,7 +4,7 @@ Ven:Fit 이 하는 일은 외부 API(gateway)로, ERP 담당자가 하는 일은
 """
 import unittest
 
-from tests.support import Client, start
+from tests.support import Client, eventually, start
 
 REQ = "QP20261201001"
 
@@ -95,6 +95,8 @@ class DodamFlowTest(unittest.TestCase):
         st, posted = self.as_("E3001", "POST", path + "/post", {})
         self.assertEqual((st, posted["posted"]), (201, 3))
         self.assertEqual(self.as_("E3001", "POST", path + "/post", {})[1]["replay"], True, "중복 반영 없음")
+        # 구매 서비스는 입고 DB를 보지 않고 StockPosted 이벤트로 반영 수량을 안다
+        eventually(lambda: self.buyer("GET", f"/purchase/sites/IC/purchase-orders/{no}")[1]["lines"][0]["posted"] == 3)
         st, err = self.as_("E3001", "POST", "/receiving/sites/IC/receipts", {"order_no": no, "order_line": 1, "qty": 3})
         self.assertEqual(st, 409, f"과입고: {err}")
 

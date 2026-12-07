@@ -1,18 +1,36 @@
 """가람디스플레이 메일 서비스: 견적요청 메일 초안, 발송 승인, 로컬 발송 큐(스텁).
 
 실제 SMTP 발송은 하지 않는다. dispatch 의 outcome 으로 성공·실패를 흉내 낸다.
-첫 발송이 성공하면 구매 서비스에 알려 RFQ 문서를 draft → sent 로 바꾼다.
+첫 발송이 성공하면 MailDispatched 이벤트로 구매 서비스에 알린다(RFQ 문서 draft → sent).
+구매 서비스가 발주 확정·취소를 알려 오면(PurchaseOrderAwarded/Cancelled) 그 문서의 메일을 closed 로 닫는다.
 """
 import base64
 import uuid
 from pathlib import Path
 
 from garam.common import SEED_ENV, URLS, db_env, master, require_role, resolve_user
+from kit.events import consume, emit, start_relay
 from kit.web import App, HttpError, Store, call, need, one, qty, rows
 
 store = Store(db_env("mail"), Path(__file__).parent, "garam-mail.sqlite3", SEED_ENV)
 app = App("garam-mail")
 app.on_startup(store.init)
+app.on_startup(lambda: start_relay(store))
+
+
+def on_order_closed(c, event):
+    """발주가 확정되거나 취소된 문서에는 더 이상 견적요청 메일을 보내지 않는다."""
+    c.execute("UPDATE mail_document SET state='closed' WHERE company_id=? AND res_id=? AND state IN ('draft','queued')",
+              (event["data"]["company"], event["data"]["order_id"]))
+
+
+app.on_startup(lambda: consume(store, "garam-mail", ["garam.purchase.events"],
+                               {"PurchaseOrderAwarded": on_order_closed, "PurchaseOrderCancelled": on_order_closed}))
+
+
+def require_open(d: dict):
+    if d["state"] == "closed":
+        raise HttpError(409, "발주가 확정되거나 취소된 문서라 견적요청 메일을 보낼 수 없습니다.")
 
 
 def load_doc(c, user, doc_id: str) -> dict:
@@ -98,6 +116,7 @@ def revise(req):
     data = req.json
     with store.write() as c:
         d = load_doc(c, user, req.params["doc_id"])
+        require_open(d)
         if d["state"] != "draft":
             raise HttpError(409, "발송 승인된 메일은 고칠 수 없습니다. 새 초안을 만드세요.")
         if data.get("revision") is not None and int(data["revision"]) != d["revision"]:
@@ -116,6 +135,7 @@ def approve(req):
     approval_key, revision = need(req.json, "approval_key", "revision")
     with store.write() as c:
         d = load_doc(c, user, req.params["doc_id"])
+        require_open(d)
         prev = one(c.execute("SELECT * FROM mail_delivery WHERE company_id=? AND approval_key=?", (user.company, approval_key)))
         if prev:
             if prev["message_id"] != d["id"] or prev["revision"] != int(revision):
@@ -141,6 +161,7 @@ def dispatch(req):
     first_success = False
     with store.write() as c:
         d = load_doc(c, user, req.params["doc_id"])
+        require_open(d)
         dels = rows(c.execute("SELECT * FROM mail_delivery WHERE company_id=? AND message_id=?", (user.company, d["id"])))
         if not dels:
             raise HttpError(409, "발송 승인 전입니다.")
@@ -152,7 +173,7 @@ def dispatch(req):
             c.execute("INSERT INTO mail_attempt(company_id,message_id,recipient,attempt,outcome) VALUES (?,?,?,?,?)", (user.company, d["id"], dl["recipient"], n, outcome))
             c.execute("UPDATE mail_delivery SET status=? WHERE company_id=? AND message_id=? AND recipient=?", (outcome, user.company, d["id"], dl["recipient"]))
             first_success = first_success or outcome == "accepted"
-        result = doc_view(c, load_doc(c, user, req.params["doc_id"]))
-    if first_success:
-        call(URLS["purchase"], "POST", f"/internal/purchase-orders/{d['res_id']}/sent", {"X-Erp-User": user.header}, {"reason": f"견적요청 메일 {d['id']} 발송"})
-    return result
+        if first_success:
+            emit(c, "garam.mail.events", "MailDispatched", d["res_id"],
+                 {"company": user.company, "plant": user.plant, "login": user.login, "order_id": d["res_id"], "message_id": d["id"]})
+        return doc_view(c, load_doc(c, user, req.params["doc_id"]))

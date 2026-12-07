@@ -11,11 +11,13 @@ from datetime import datetime
 from pathlib import Path
 
 from dodam.common import COMPANY, QC, RCV, SEED_ENV, URLS, authorize, db_env, master
+from kit.events import emit, start_relay
 from kit.web import App, HttpError, Store, call, need, one, qty, rows
 
 store = Store(db_env("receiving"), Path(__file__).parent, "dodam-receiving.sqlite3", SEED_ENV)
 app = App("dodam-receiving")
 app.on_startup(store.init)
+app.on_startup(lambda: start_relay(store))
 
 
 def now() -> str:
@@ -161,6 +163,9 @@ def post_stock(req):
         c.execute("INSERT INTO stock_in_event VALUES (?,?,?,?,?,?,?,?,?)", (COMPANY, p["site"], p["no"], int(p["line"]), p["rno"], ol["item_code"], m, at, emp))
         c.execute("UPDATE receipt SET posted_at=? WHERE company_code=? AND site_code=? AND order_no=? AND order_line=? AND receipt_no=?",
                   (at, COMPANY, p["site"], p["no"], int(p["line"]), p["rno"]))
+        emit(c, "dodam.receiving.events", "StockPosted", f"{p['site']}/{p['no']}",
+             {"site": p["site"], "order_no": p["no"], "order_line": int(p["line"]), "receipt_no": p["rno"],
+              "item_code": ol["item_code"], "qty_milli": m, "posted_at": at})
         return 201, {"receipt_no": p["rno"], "posted": qty(m), "replay": False}
 
 

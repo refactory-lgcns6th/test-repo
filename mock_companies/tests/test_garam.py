@@ -4,7 +4,7 @@ Ven:Fit 이 하는 일은 외부 API(gateway)로, ERP 담당자가 하는 일은
 """
 import unittest
 
-from tests.support import Client, start
+from tests.support import Client, eventually, start
 
 
 class GaramFlowTest(unittest.TestCase):
@@ -74,7 +74,7 @@ class GaramFlowTest(unittest.TestCase):
         st, d = self.park("POST", f"/mail/documents/{mail['id']}/dispatch", {"outcome": "accepted"})
         st, d = self.park("POST", f"/mail/documents/{mail['id']}/dispatch", {"outcome": "accepted"})
         self.assertEqual([a["outcome"] for a in d["attempts"]], ["failed", "accepted"], "성공한 수신자는 다시 보내지 않음")
-        self.assertEqual(self.park("GET", f"/purchase/purchase-orders/{v01}")[1]["state"], "sent")
+        eventually(lambda: self.park("GET", f"/purchase/purchase-orders/{v01}")[1]["state"] == "sent")  # MailDispatched 이벤트
 
         # 회신 견적 두 건
         def offer(order, price):
@@ -104,6 +104,10 @@ class GaramFlowTest(unittest.TestCase):
         self.assertEqual(po["lines"][0]["request_line"], "PR-1042/1")
         lines, _ = self.lines()
         self.assertEqual((lines["VALVE-DN30"]["remaining"], lines["GASKET-DN30"]["remaining"]), (4, 20))
+
+        # 발주 확정된 문서의 RFQ 메일은 닫힌다(PurchaseOrderAwarded 이벤트) → 더 보낼 수 없음
+        eventually(lambda: self.park("GET", f"/mail/documents/{mail['id']}")[1]["state"] == "closed")
+        self.assertEqual(self.park("POST", f"/mail/documents/{mail['id']}/dispatch", {"outcome": "accepted"})[0], 409)
 
         # 잔량 초과 발주는 거절, 취소하면 잔량이 돌아온다
         st, err = self.park("POST", f"/purchase/purchase-orders/{v02}/award", {"offer_id": o2, "lines": [{"order_line": 1, "qty": 5}]})

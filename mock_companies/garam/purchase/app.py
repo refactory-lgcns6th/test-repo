@@ -8,11 +8,13 @@ from datetime import date
 from pathlib import Path
 
 from garam.common import SEED_ENV, User, db_env, master, require_role, resolve_user
+from kit.events import consume, emit, start_relay
 from kit.web import App, HttpError, Store, need, one, qty, rows
 
 store = Store(db_env("purchase"), Path(__file__).parent, "garam-purchase.sqlite3", SEED_ENV)
 app = App("garam-purchase")
 app.on_startup(store.init)
+app.on_startup(lambda: start_relay(store))
 
 STATUS = {"10": "등록", "20": "검토 완료", "30": "구매 승인"}
 
@@ -243,23 +245,25 @@ def get_order(req):
 def mark_sent(req):
     user = resolve_user(req)
     require_role(user, "buyer")
-    return _sent(user, req.params["order_id"], "견적요청 발송 처리")
-
-
-@app.route("POST", "/internal/purchase-orders/{order_id}/sent")
-def internal_mark_sent(req):
-    """메일 서비스가 첫 발송 성공 뒤 부른다."""
-    user = resolve_user(req)
-    return _sent(user, req.params["order_id"], req.json.get("reason", "견적요청 메일 발송"))
-
-
-def _sent(user, order_id, reason):
     with store.write() as c:
-        o = load_order(c, user, order_id)
-        if o["state"] == "draft":
-            c.execute("UPDATE purchase_order SET state='sent' WHERE id=?", (o["id"],))
-            audit(c, user, "purchase_order", str(o["id"]), "draft", "sent", reason)
-        return order_view(c, load_order(c, user, order_id))
+        return _sent(c, user, req.params["order_id"], "견적요청 발송 처리")
+
+
+def _sent(c, user, order_id, reason):
+    o = load_order(c, user, order_id)
+    if o["state"] == "draft":
+        c.execute("UPDATE purchase_order SET state='sent' WHERE id=?", (o["id"],))
+        audit(c, user, "purchase_order", str(o["id"]), "draft", "sent", reason)
+    return order_view(c, load_order(c, user, order_id))
+
+
+def on_mail_dispatched(c, event):
+    """메일 서비스가 RFQ 메일 첫 발송에 성공했다 → 문서를 draft → sent 로."""
+    d = event["data"]
+    _sent(c, User(d["company"], d["plant"], d["login"], "", ""), str(d["order_id"]), f"견적요청 메일 {d['message_id']} 발송")
+
+
+app.on_startup(lambda: consume(store, "garam-purchase", ["garam.mail.events"], {"MailDispatched": on_mail_dispatched}))
 
 
 @app.route("GET", "/internal/purchase-orders/{order_id}")
@@ -419,6 +423,7 @@ def award(req):
         c.execute("UPDATE purchase_order SET state='purchase' WHERE id=?", (o["id"],))
         c.execute("INSERT INTO award(company_id,order_id,offer_id,actor) VALUES (?,?,?,?)", (user.company, o["id"], offer["id"], user.login))
         audit(c, user, "purchase_order", str(o["id"]), o["state"], "purchase", f"견적 {offer['id']}로 발주 확정")
+        emit(c, "garam.purchase.events", "PurchaseOrderAwarded", o["id"], {"company": user.company, "order_id": o["id"], "offer_id": offer["id"]})
         return order_view(c, load_order(c, user, str(o["id"])))
 
 
@@ -432,6 +437,7 @@ def cancel(req):
             return order_view(c, o)
         c.execute("UPDATE purchase_order SET state='cancel' WHERE id=?", (o["id"],))
         audit(c, user, "purchase_order", str(o["id"]), o["state"], "cancel", req.json.get("reason", "취소"))
+        emit(c, "garam.purchase.events", "PurchaseOrderCancelled", o["id"], {"company": user.company, "order_id": o["id"]})
         return order_view(c, load_order(c, user, str(o["id"])))
 
 
