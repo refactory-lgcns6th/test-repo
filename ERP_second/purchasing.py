@@ -17,6 +17,7 @@ else:
     )
 
 ROOT = Path(__file__).resolve().parent
+DEFAULT_DATABASE = ROOT / "erp-second.sqlite3"
 APPLICATION_ID = 0x42465232
 
 
@@ -25,6 +26,7 @@ def initialize(path):
         app_id = db.execute("PRAGMA application_id").fetchone()[0]
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if (app_id, version) == (APPLICATION_ID, 1):
+            initialize_mail_tables(db)
             return
         if app_id or version or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
             raise RuntimeError("ERP_second 초기화에는 새 SQLite 파일이 필요합니다.")
@@ -44,8 +46,14 @@ def initialize(path):
             login TEXT NOT NULL, expires_at INTEGER NOT NULL,
             FOREIGN KEY(company_id,plant_code,login) REFERENCES member(company_id,plant_code,login)
         ) STRICT""")
+        initialize_mail_tables(db)
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.execute("PRAGMA user_version=1")
+
+
+def initialize_mail_tables(db):
+    for ddl in (ROOT / "sql" / "mail.sql").read_text(encoding="utf-8").splitlines():
+        db.execute(ddl)
 
 
 def iso_date(data, field):

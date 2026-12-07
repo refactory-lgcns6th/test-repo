@@ -10,8 +10,8 @@ class DomainError(Exception):
         self.status = status
 
 
-def connect(path):
-    db = sqlite3.connect(path, isolation_level=None)
+def connect(path, *, uri=False):
+    db = sqlite3.connect(path, isolation_level=None, uri=uri)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     return db

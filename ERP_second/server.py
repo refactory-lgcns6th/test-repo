@@ -2,10 +2,10 @@
 import argparse
 import hashlib
 import json
-import os
 import re
 import secrets
 import sqlite3
+import socket
 from contextlib import closing
 from functools import partial
 from http.cookies import CookieError, SimpleCookie
@@ -16,12 +16,11 @@ from urllib.parse import unquote, urlsplit
 
 if __package__:
     from . import purchasing as erp
-    from . import procurement_mail
-    from .mail_protocol import MAIL_PORT, service_token
+    from . import rfq_mail, mail_reintegration
 else:
     import purchasing as erp
-    import procurement_mail
-    from mail_protocol import MAIL_PORT, service_token
+    import rfq_mail
+    import mail_reintegration
 
 COOKIE_NAME = "erp_second"
 SESSION_TTL = 8 * 60 * 60
@@ -39,10 +38,8 @@ def session_hash(token):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, database, mail_port=MAIL_PORT, mail_token=None, **kwargs):
+    def __init__(self, *args, database, **kwargs):
         self.database = database
-        self.mail_port = mail_port
-        self.mail_token = mail_token
         super().__init__(*args, **kwargs)
 
     def send_json(self, payload, status=200, cookie=None):
@@ -143,6 +140,8 @@ class Handler(BaseHTTPRequestHandler):
                 return erp.rfq_detail(db, user, rfq)
             case ["rfqs", rfq, "quotes"]:
                 return erp.quote_list(db, user, rfq)
+            case ["rfqs", rfq, "mail"]:
+                return rfq_mail.messages(db, user, rfq)
         raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
 
     def post(self, db, path, data):
@@ -164,37 +163,19 @@ class Handler(BaseHTTPRequestHandler):
                 if erp.text(data, "external_number").startswith("MOCK-"):
                     raise erp.DomainError("MOCK- 번호는 모의 회신에 예약되어 있습니다.")
                 return erp.register_quote(db, user, rfq, data), 201, None
+            case ["rfqs", rfq, "mail", vendor, "draft"]:
+                return rfq_mail.save_draft(db, user, rfq, vendor, data), 200, None
+            case ["rfqs", rfq, "mail", vendor, "approve"]:
+                return rfq_mail.approve_send(db, user, rfq, vendor, data), 200, None
+            case ["rfqs", rfq, "mail", vendor, "process"]:
+                return rfq_mail.process_delivery(db, user, rfq, vendor, data), 200, None
+            case ["rfqs", rfq, "mail", vendor, "reply"]:
+                return rfq_mail.mock_reply(db, user, rfq, vendor), 200, None
             case ["requests", key, "handoffs"]:
                 return erp.handoff(db, user, key, data), 200, None
             case ["requests", key, "orders"]:
                 return erp.issue_order(db, user, key, data), 201, None
         raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
-
-    def mail(self, path, write):
-        rfq = path[2]
-        if not write and len(path) == 4:
-            command, vendor, data = "list", None, {}
-        elif write and len(path) == 6 and path[5] in {"draft", "approve", "process", "reply"}:
-            vendor, command, data = path[4], path[5], self.body()
-        else:
-            raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
-        defaults = None
-        with closing(erp.connect(self.database)) as db:
-            db.execute("BEGIN")
-            user = self.current_user(db)
-            header = procurement_mail.rfq_for_buyer(db, user, rfq)
-            if command == "draft":
-                erp.require_approved(erp.get_request(db, user, header["request_name"]))
-                if not data:
-                    defaults = procurement_mail.draft_defaults(db, user, header, vendor)
-        result = procurement_mail.call(self.mail_port, self.mail_token, command, user, rfq, vendor, data, defaults)
-        with closing(erp.connect(self.database)) as db:
-            if command == "reply":
-                with erp.transaction(db):
-                    current_user = self.current_user(db)
-                    return procurement_mail.register_mock_reply(db, current_user, rfq, vendor, result)
-            db.execute("BEGIN")
-            return procurement_mail.decorate(db, user, rfq, result)
 
     def handle_api(self, *, write=False):
         try:
@@ -222,17 +203,14 @@ class Handler(BaseHTTPRequestHandler):
             path = [unquote(part) for part in target.split("/")[1:]]
             if path[0] != "api":
                 raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
-            if len(path) >= 4 and path[1] == "rfqs" and path[3] == "mail":
-                response = (self.mail(path, write), 200, None)
-            else:
-                data = self.body() if write else None
-                with closing(erp.connect(self.database)) as db:
-                    if write:
-                        with erp.transaction(db):
-                            response = self.post(db, path[1:], data)
-                    else:
-                        db.execute("BEGIN")
-                        response = (self.get(db, path[1:]), 200, None)
+            data = self.body() if write else None
+            with closing(erp.connect(self.database)) as db:
+                if write:
+                    with erp.transaction(db):
+                        response = self.post(db, path[1:], data)
+                else:
+                    db.execute("BEGIN")
+                    response = (self.get(db, path[1:]), 200, None)
         except erp.DomainError as error:
             response = ({"error": str(error)}, error.status, None)
         except sqlite3.OperationalError as error:
@@ -252,16 +230,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--setup", action="store_true", help="initialize the demo database and exit")
     parser.add_argument("--port", type=int, default=8768)
-    parser.add_argument("--db", type=Path, default=erp.ROOT / "erp-second.sqlite3")
-    parser.add_argument("--mail-port", type=int, default=MAIL_PORT)
+    parser.add_argument("--db", type=Path, default=erp.DEFAULT_DATABASE)
+    parser.add_argument("--mail-db", type=Path, help="import a previous standalone mail database")
     args = parser.parse_args()
+    if not args.setup:
+        with socket.socket() as probe:
+            probe.settimeout(0.3)
+            if probe.connect_ex(("127.0.0.1", args.port)) == 0:
+                parser.error(f"{args.port} 포트가 사용 중입니다. 기존 ERP를 종료하거나 다른 포트를 지정하세요.")
     erp.initialize(args.db)
+    source = args.mail_db
+    if source is None and args.db.resolve() == erp.DEFAULT_DATABASE:
+        previous = erp.ROOT / "erp-second-mail.sqlite3"
+        if previous.is_file():
+            source = previous
+    if source is not None:
+        mail_reintegration.merge(args.db, source)
     if args.setup:
         print(f"ERP_second DB: {args.db}")
         return
-    token = service_token() if "ERP_SECOND_SERVICE_TOKEN" in os.environ else None
-    handler = partial(Handler, database=args.db, mail_port=args.mail_port, mail_token=token)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, database=args.db)) as server:
         print(f"ERP_second: http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

@@ -1,5 +1,4 @@
 import json
-import secrets
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -15,15 +14,10 @@ from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from ERP_second import purchasing as erp
-from ERP_second import rfq_mail, run_local, server
+from ERP_second import mail_reintegration, server
 
 
 class QuietHandler(server.Handler):
-    def log_message(self, *args):
-        pass
-
-
-class QuietMailHandler(rfq_mail.Handler):
     def log_message(self, *args):
         pass
 
@@ -41,12 +35,7 @@ class PurchasingAPI(TestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.database = Path(folder) / "test.sqlite3"
         erp.initialize(self.database)
-        self.mail_db = Path(folder) / "mail.sqlite3"
-        self.mail_token = secrets.token_urlsafe(32)
-        rfq_mail.initialize(self.mail_db)
-        self.mail_http = self.start_http(QuietMailHandler, database=self.mail_db, token=self.mail_token)
-        http = self.start_http(QuietHandler, database=self.database, mail_port=self.mail_http.server_port,
-                               mail_token=self.mail_token)
+        http = self.start_http(QuietHandler, database=self.database)
         self.root = f"http://127.0.0.1:{http.server_port}/api"
         self.request = "/requests/MR-1042"
         self.kim = self.client("C01/IC/kim")
@@ -64,9 +53,9 @@ class PurchasingAPI(TestCase):
             self.call(opener, "/auth/login", {"account": account})
         return opener
 
-    def call(self, client, path, data=None, expected=200):
+    def call(self, client, path, data=None, expected=200, *, method=None):
         body = json.dumps(data).encode() if data is not None else None
-        request = Request(self.root + path, body, {"Content-Type": "application/json"})
+        request = Request(self.root + path, body, {"Content-Type": "application/json"}, method=method)
         try:
             response = client.open(request, timeout=10)
         except HTTPError as error:
@@ -274,61 +263,76 @@ class PurchasingAPI(TestCase):
         with closing(erp.connect(self.database)) as db:
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
-    def test_mail_restart_and_failure_do_not_block_purchasing(self):
+    def split_mail_snapshot(self, message):
+        source = self.database.with_name("split.sqlite3")
+        with closing(erp.connect(source)) as mail:
+            mail.execute("ATTACH DATABASE ? AS purchase", (str(self.database),))
+            mail.execute(f"PRAGMA application_id={mail_reintegration.MAIL_APPLICATION_ID}")
+            mail.execute("""CREATE TABLE attachment AS SELECT * FROM purchase.attachment
+                WHERE company_id=? AND id=?""", (message["company_id"], message["attachment_id"]))
+            mail.execute("CREATE TABLE mail_document AS SELECT * FROM purchase.mail_document WHERE id=?",
+                         (message["id"],))
+            for table in ("mail_delivery", "mail_attempt"):
+                mail.execute(f"CREATE TABLE {table} AS SELECT * FROM purchase.{table} WHERE message_id=?",
+                             (message["id"],))
+            mail.execute("""CREATE TABLE audit_event AS SELECT * FROM purchase.audit_event
+                WHERE entity='mail_document' AND record_id=?""", (str(message["id"]),))
+        return source
+
+    def test_reintegrate_split_mail_preserves_history_and_is_repeatable(self):
         rfq = self.open_rfq(self.request)
         mailbox = "/rfqs/" + rfq["name"] + "/mail"
         entry = mailbox + "/V01"
-        self.call(self.park, entry + "/draft", {})
-        self.call(self.park, entry + "/approve", {"revision": 1, "approval_key": "restart"})
-        self.call(self.park, entry + "/process", {"attempt": 1, "outcome": "failed"})
+        draft = self.call(self.park, entry + "/draft", {})
+        source = self.split_mail_snapshot(draft)
+        identity = (draft["company_id"], draft["id"], draft["recipient"])
+        with closing(erp.connect(source)) as split:
+            split.execute("UPDATE mail_document SET revision=2,body='Moved draft',state='queued'")
+            split.execute("INSERT INTO mail_delivery VALUES (?,?,?,'split-approval','failed')", identity)
+            split.execute("INSERT INTO mail_attempt VALUES (?,?,?,1,'failed','2026-12-07 00:00:00')", identity)
+            split.execute("""INSERT INTO audit_event SELECT id+1,company_id,plant_code,actor,
+                entity,record_id,'draft','queued','approved in mail service',happened_at
+                FROM audit_event WHERE entity='mail_document'""")
+        user = {"company_id": "C01", "plant_code": "IC", "login": "park"}
         with closing(erp.connect(self.database)) as db:
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='mail_document'").fetchone())
-        with closing(erp.connect(self.mail_db)) as db:
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='material_request'").fetchone())
-            self.assertEqual(db.execute("SELECT outcome FROM mail_attempt").fetchone()[0], "failed")
-        url = f"http://127.0.0.1:{self.mail_http.server_port}/internal/mail"
-        request = Request(url, b'{"command":"list"}', {"Content-Type": "application/json"})
-        with self.assertRaises(HTTPError) as failure:
-            self.park.open(request, timeout=5)
-        with failure.exception as response:
-            self.assertEqual(response.code, 403)
-        port = self.mail_http.server_port
-        self.mail_http.shutdown()
-        self.mail_http.server_close()
-        self.call(self.park, mailbox, expected=503)
-        self.assertEqual(self.call(self.park, self.request)["status"], "approved")
-        quote = self.call(self.park, "/rfqs/" + rfq["name"] + "/quotes",
-                          self.quote_data("V01", "V01-OFFER", 120000, 4000, 5), 201)
-        order = {"quote": quote["name"], "lines": [{"quote_idx": 1, "qty_milli": 6000}]}
-        self.call(self.park, self.request + "/orders", order, 201)
-        self.start_http(QuietMailHandler, port=port, database=self.mail_db, token=self.mail_token)
-        [reopened] = self.call(self.park, mailbox)
-        self.assertEqual(reopened["attempts"][0]["outcome"], "failed")
+            erp.audit(db, user, "material_request", "MR-1042", "approved", "approved", "purchase event")
+        mail_reintegration.merge(self.database, source)
+        [moved] = self.call(self.park, mailbox)
+        self.assertEqual((moved["id"], moved["revision"], moved["body"]), (draft["id"], 2, "Moved draft"))
+        self.assertEqual((moved["approval_key"], moved["delivery_status"]), ("split-approval", "failed"))
+        self.assertEqual(moved["attempts"][0]["happened_at"], "2026-12-07 00:00:00")
         self.call(self.park, entry + "/process", {"attempt": 2, "outcome": "accepted"})
         reply = self.call(self.park, entry + "/reply", {})
-        self.assertEqual(self.call(self.park, entry + "/reply", {}), reply)
-        self.assertEqual(self.call(self.park, mailbox)[0]["reply_quote"], reply["name"])
-
-    def test_legacy_mail_import_preserves_revision_and_is_repeatable(self):
+        mail_reintegration.merge(self.database, source)
+        [updated] = self.call(self.park, mailbox)
+        self.assertEqual(updated["reply_quote"], reply["name"])
+        self.assertEqual([row["outcome"] for row in updated["attempts"]], ["failed", "accepted"])
         with closing(erp.connect(self.database)) as db:
-            for statement in rfq_mail.SCHEMA[1:4]:
-                db.execute(statement)
-            db.execute("""INSERT INTO mail_document VALUES (
-                'C01',42,'RFQ-OLD','V01','SALES','park','IC','RFQ','제목','변경본',
-                'RFQ-SPEC','sales@v01.example',2,'queued')""")
-            db.execute("INSERT INTO mail_delivery VALUES ('C01',42,'sales@v01.example','old-key','failed')")
-            db.execute("""INSERT INTO mail_attempt VALUES (
-                'C01',42,'sales@v01.example',1,'failed','2026-12-07 00:00:00')""")
-            erp.audit(db, {"company_id": "C01", "plant_code": "IC", "login": "park"},
-                      "mail_document", "42", "draft", "queued", "legacy approval")
-        run_local.migrate_mail(self.database, self.mail_db)
-        run_local.migrate_mail(self.database, self.mail_db)
-        with closing(erp.connect(self.mail_db)) as db:
-            item = db.execute("SELECT id,revision,body FROM mail_document").fetchone()
-            self.assertEqual(tuple(item), (42, 2, "변경본"))
-            self.assertEqual(db.execute("SELECT approval_key FROM mail_delivery").fetchone()[0], "old-key")
-            self.assertEqual(db.execute("SELECT happened_at FROM mail_attempt").fetchone()[0], "2026-12-07 00:00:00")
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_event").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_event WHERE entity='mail_document'").fetchone()[0], 2)
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        with closing(erp.connect(source)) as split:
+            self.assertEqual(split.execute("SELECT COUNT(*) FROM mail_attempt").fetchone()[0], 1)
+
+    def test_conflicting_mail_import_rolls_back(self):
+        rfq = self.open_rfq(self.request)
+        mailbox = "/rfqs/" + rfq["name"] + "/mail"
+        draft = self.call(self.park, mailbox + "/V01/draft", {})
+        source = self.split_mail_snapshot(draft)
+        with closing(erp.connect(source)) as split:
+            split.execute("INSERT INTO attachment VALUES ('C01','extra','x.txt','text/plain',X'01')")
+            split.execute("UPDATE mail_document SET body='Conflicting edit'")
+        with self.assertRaises(RuntimeError):
+            mail_reintegration.merge(self.database, source)
+        self.assertEqual(self.call(self.park, mailbox), [draft])
         with closing(erp.connect(self.database)) as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM mail_document").fetchone()[0], 1)
+            self.assertIsNone(db.execute("SELECT 1 FROM attachment WHERE id='extra'").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='mail_reintegration'").fetchone())
+
+    def test_initialize_restores_mail_tables_for_purchasing_only_database(self):
+        with closing(erp.connect(self.database)) as db:
+            for table in ("mail_attempt", "mail_delivery", "mail_document"):
+                db.execute(f"DROP TABLE {table}")
+        erp.initialize(self.database)
+        rfq = self.open_rfq(self.request)
+        message = self.call(self.park, "/rfqs/" + rfq["name"] + "/mail/V01/draft", {})
+        self.assertEqual(message["state"], "draft")
