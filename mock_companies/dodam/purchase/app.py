@@ -11,7 +11,7 @@ from pathlib import Path
 from dodam.common import COMPANY, MST, PUR_ORD, PUR_REQ, QT_IN, RFQ, SEED_ENV, URLS, authorize, db_env, master
 from dodam.purchase import policy
 from kit.events import consume
-from kit.web import App, HttpError, Store, call, need, one, qty, rows
+from kit.web import App, HttpError, Store, call, fingerprint, need, one, qty, rows
 
 store = Store(db_env("purchase"), Path(__file__).parent, "dodam-purchase.sqlite3", SEED_ENV)
 app = App("dodam-purchase")
@@ -151,13 +151,15 @@ def request_view(c, r: dict, detail: bool) -> dict:
 # ---------- 청구품의 ----------
 @app.route("POST", "/sites/{site}/approval-requests")
 def create_request(req):
-    """벤핏 쓰기 지점 1. submit=true 면 바로 상신(submitted)한다.
+    """벤핏 쓰기 지점 1 (수행계획서 v1.0 시나리오 02, FR-02). submit=true 면 바로 상신(submitted)한다.
     필수는 예전 그대로(reason, lines[item_code, qty]). 제목·문서유형·비고·첨부와 라인별 납기·설비·비고는 선택이다.
-    등록되지 않은 품목은 item_code 대신 item_name, spec, uom_code 를 적는다(발주할 때 품목코드를 지정)."""
+    등록되지 않은 품목은 item_code 대신 item_name, spec, uom_code 를 적는다(발주할 때 품목코드를 지정).
+    interface_key(선택)는 연계 키다(국산 ERP 인터페이스 테이블의 연계 키). 같은 키가 또 오면 만들지 않고 409 와 처음 request_no 를 준다."""
     site = req.params["site"]
     emp = authorize(req, PUR_REQ, "create")
     data = req.json
     reason, lines = need(data, "reason", "lines")
+    ikey = str(data["interface_key"]) if data.get("interface_key") else None
     doc_type = data.get("doc_type") or "ZCON"
     if doc_type not in DOC_TYPES:
         raise HttpError(400, f"문서유형은 {', '.join(DOC_TYPES)} 중 하나입니다: {doc_type}")
@@ -177,11 +179,13 @@ def create_request(req):
     today = data.get("requested_on") or date.today().isoformat()
     state = "submitted" if data.get("submit") else "draft"
     with store.write() as c:
+        if ikey and (dup := one(c.execute("SELECT site_code, request_no FROM approval_request WHERE company_code=? AND interface_key=?", (COMPANY, ikey)))):
+            raise HttpError(409, "같은 interface_key 로 등록된 청구품의가 있습니다.", site=dup["site_code"], request_no=dup["request_no"])
         no = next_no(c, "approval_request", "request_no", "QP", site, today)
-        c.execute("INSERT INTO approval_request(company_code,site_code,request_no,requested_by,requested_on,need_by,reason,approval_state,title,doc_type,dept,remark) "
-                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO approval_request(company_code,site_code,request_no,requested_by,requested_on,need_by,reason,approval_state,title,doc_type,dept,remark,interface_key) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (COMPANY, site, no, emp, today, data.get("need_by"), reason, state, data.get("title") or reason, doc_type,
-                   me.get("dept", "") if st == 200 else "", data.get("remark", "")))
+                   me.get("dept", "") if st == 200 else "", data.get("remark", ""), ikey))
         c.executemany("INSERT INTO approval_request_line(company_code,site_code,request_no,line_no,item_code,requested_qty_milli,item_name,spec,uom_code,need_by,equipment,note) "
                       "VALUES (:c,:s,:no,:line_no,:item_code,:requested_qty_milli,:item_name,:spec,:uom_code,:need_by,:equipment,:note)",
                       [{"c": COMPANY, "s": site, "no": no, **x} for x in checked])
@@ -774,24 +778,26 @@ def internal_order_line(req):
 # ---------- 추천 견적 접수함 (벤핏 쓰기 지점 2) ----------
 @app.route("POST", "/sites/{site}/quote-inbox")
 def receive_quotes(req):
-    """수행계획서 v0.9 사용 흐름 15번. 추천 견적을 순위대로 접수만 한다. 같은 handoff_key 재전송은 처음 결과를 돌려준다."""
+    """수행계획서 v1.0 시나리오 07 / FR-15. 추천 견적을 순위대로 접수만 한다.
+    같은 handoff_key 로 같은 내용을 다시 보내면 처음 결과를, 품의·사업장·견적 내용 중 하나라도 다르면 409."""
     site = req.params["site"]
     emp = authorize(req, QT_IN, "create")
     data = req.json
     key, no, reason, offers = need(data, "handoff_key", "request_no", "selection_reason", "offers")
+    sent = fingerprint([site, no, offers])
     with store.write() as c:
         r = load_request(c, site, no)
         prev = one(c.execute("SELECT * FROM quote_inbox WHERE company_code=? AND handoff_key=?", (COMPANY, key)))
         if prev:
-            if prev["request_no"] != no or prev["site_code"] != site:
-                raise HttpError(409, "같은 handoff_key 로 다른 청구품의가 이미 접수되었습니다.")
+            if prev["content_hash"] != sent:
+                raise HttpError(409, "같은 handoff_key 로 다른 내용이 이미 접수되었습니다.")
             return 200, inbox_view(c, key, replay=True)
         if r["approval_state"] != "approved" or r["closed_at"]:
             raise HttpError(409, "승인되고 종결되지 않은 청구품의만 견적을 접수할 수 있습니다.")
         req_lines = {x["line_no"]: x for x in rows(c.execute(
             "SELECT * FROM approval_request_line WHERE company_code=? AND site_code=? AND request_no=?", (COMPANY, site, no)))}
-        c.execute("INSERT INTO quote_inbox(company_code,site_code,handoff_key,request_no,sender_emp,selection_reason) VALUES (?,?,?,?,?,?)",
-                  (COMPANY, site, key, no, emp, reason))
+        c.execute("INSERT INTO quote_inbox(company_code,site_code,handoff_key,request_no,sender_emp,selection_reason,content_hash) VALUES (?,?,?,?,?,?,?)",
+                  (COMPANY, site, key, no, emp, reason, sent))
         for i, off in enumerate(offers, 1):
             rank = int(off.get("rank") or i)
             for ln in off.get("lines", []):

@@ -58,6 +58,9 @@ class DodamFlowTest(unittest.TestCase):
         st, inbox = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)
         self.assertEqual((st, len(inbox["offers"])), (201, 2), inbox)
         self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)[1]["replay"], True)
+        first = body["offers"][0]
+        changed = {**body, "offers": [{**first, "lines": [{**first["lines"][0], "unit_price_minor": 90000}]}, body["offers"][1]]}
+        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", changed)[0], 409, "같은 키·같은 품의라도 단가가 다르면 거절")
         self.assertEqual(self.vf_buyer("GET", f"/purchase/sites/IC/purchase-orders?request_no={REQ}")[1], [])
 
         # 단가 출처 규칙
@@ -113,6 +116,18 @@ class DodamFlowTest(unittest.TestCase):
         self.assertEqual(self.as_("E3001", "POST", "/receiving/sites/IC/receipts", {"order_no": no, "order_line": 1, "qty": 1})[0], 409)
         st, hist = self.buyer("GET", "/purchase/sites/IC/purchase-history?item=SV-50")
         self.assertEqual((hist[0]["unit_price_minor"], hist[0]["price_basis"]), (95000, "vendor"))
+
+    def test_4_pr_interface_key(self):
+        """응답을 못 받은 Ven:Fit 이 같은 interface_key 로 다시 보내도 청구품의는 하나만 생긴다."""
+        path = "/purchase/sites/IC/approval-requests"
+        body = {"reason": "연계 키", "interface_key": "vf-pr-1", "lines": [{"item_code": "CL-50", "qty": 1}]}
+        st, r = self.vf("E1001", "POST", path, body)
+        self.assertEqual(st, 201, r)
+        st, err = self.vf("E1001", "POST", path, body)
+        self.assertEqual((st, err["error"]["request_no"]), (409, r["request_no"]), "재전송은 새 품의 없이 처음 번호")
+        body.pop("interface_key")
+        a, b = (self.vf("E1001", "POST", path, body)[1]["request_no"] for _ in range(2))
+        self.assertNotEqual(a, b, "키 없이 보내면 예전처럼 따로 등록")
 
 
 if __name__ == "__main__":

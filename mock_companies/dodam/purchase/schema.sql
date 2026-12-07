@@ -12,7 +12,9 @@ CREATE TABLE approval_request (
   dept TEXT NOT NULL DEFAULT '',                        -- 요청 부서 (등록할 때 요청자 부서)
   purchasing_org TEXT NOT NULL DEFAULT '구매팀',        -- 구매 담당 조직
   remark TEXT NOT NULL DEFAULT '',
+  interface_key TEXT,                                   -- 외부 시스템 연계 키(벤핏 재전송 중복 방지). 없으면 NULL
   PRIMARY KEY (company_code, site_code, request_no),
+  UNIQUE (company_code, interface_key),
   CHECK ((closed_at IS NULL AND closed_by IS NULL AND closure_reason IS NULL)
       OR (closed_at IS NOT NULL AND closed_by IS NOT NULL AND length(trim(closure_reason)) > 0 AND closure_reason IS NOT NULL))
 ) STRICT;
@@ -151,7 +153,7 @@ CREATE TABLE purchase_order_line (
 -- 발주는 만들지 않는다. 구매 담당자가 이 접수 내용을 보고 ERP에서 직접 발주한다.
 CREATE TABLE quote_inbox (
   company_code TEXT NOT NULL, site_code TEXT NOT NULL, handoff_key TEXT NOT NULL, request_no TEXT NOT NULL,
-  sender_emp TEXT NOT NULL, selection_reason TEXT NOT NULL, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sender_emp TEXT NOT NULL, selection_reason TEXT NOT NULL, content_hash TEXT, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (company_code, handoff_key),
   FOREIGN KEY (company_code, site_code, request_no) REFERENCES approval_request(company_code, site_code, request_no)
 ) STRICT;
