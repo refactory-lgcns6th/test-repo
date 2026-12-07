@@ -4,12 +4,14 @@
 벤핏이 쓰는 곳은 두 군데다: PR 등록(POST /purchase-requests), 추천 견적 수신(POST /quote-handoffs).
 발주 확정(award)은 ERP 구매 담당자의 일이며 벤핏 범위 밖이다.
 """
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
-from garam.common import SEED_ENV, User, db_env, master, require_role, resolve_user
+from urllib.parse import urlencode
+
+from garam.common import SEED_ENV, URLS, User, db_env, master, require_role, resolve_user
 from kit.events import consume, emit, start_relay
-from kit.web import App, HttpError, Store, need, one, qty, rows
+from kit.web import App, HttpError, Store, call, need, one, qty, rows
 
 store = Store(db_env("purchase"), Path(__file__).parent, "garam-purchase.sqlite3", SEED_ENV)
 app = App("garam-purchase")
@@ -231,14 +233,29 @@ def order_view(c, o: dict) -> dict:
     total_tax = sum(ln["tax_minor"] or 0 for ln in lines)
     return {"order_id": o["id"], "name": o["name"], "request_key": pr_key(o["request_id"]), "supplier": o["partner_id"],
             "contact": o["contact_code"], "alternative_group": o["alternative_group"], "state": o["state"], "currency": o["currency"],
-            "lines": lines, "award": award, "total": {"net_minor": total_net, "tax_minor": total_tax, "gross_minor": total_net + total_tax}}
+            "confirmed_at": o["confirmed_at"], "lines": lines, "award": award, "total": {"net_minor": total_net, "tax_minor": total_tax, "gross_minor": total_net + total_tax}}
+
+
+@app.route("GET", "/purchase-orders")
+def list_orders(req):
+    """RFQ·발주 목록(직원용 화면). state=draft,sent 처럼 쉼표로 여러 상태를 고른다."""
+    user = resolve_user(req)
+    sql, args = "SELECT * FROM purchase_order WHERE company_id=? AND plant_code=?", [user.company, user.plant]
+    if req.query.get("state"):
+        states = req.query["state"].split(",")
+        sql += f" AND state IN ({','.join('?' * len(states))})"; args += states
+    with store.read() as c:
+        return [order_view(c, o) for o in rows(c.execute(sql + " ORDER BY id DESC", args))]
 
 
 @app.route("GET", "/purchase-orders/{order_id}")
 def get_order(req):
     user = resolve_user(req)
     with store.read() as c:
-        return order_view(c, load_order(c, user, req.params["order_id"]))
+        o = load_order(c, user, req.params["order_id"])
+        return {**order_view(c, o), "history": rows(c.execute(
+            "SELECT actor, before_state, after_state, reason, happened_at FROM audit_event WHERE company_id=? AND entity='purchase_order' AND record_id=? ORDER BY id",
+            (user.company, str(o["id"]))))}
 
 
 @app.route("POST", "/purchase-orders/{order_id}/sent")
@@ -403,27 +420,63 @@ def award(req):
         olines = {r["order_line"]: r for r in rows(c.execute("SELECT * FROM vendor_offer_line WHERE company_id=? AND offer_id=?", (user.company, offer["id"])))}
         wanted = {ln["order_line"]: (ln.get("qty_milli") if ln.get("qty_milli") is not None else int(round(float(ln.get("qty", 0)) * 1000)))
                   for ln in data.get("lines", [])} if data.get("lines") else {k: v["offered_milli"] for k, v in olines.items()}
-        req_lines = {ln["line_no"]: ln for ln in pr_lines(c, user.company, o["request_id"], exclude_order=o["id"])}
-        plines = rows(c.execute("SELECT * FROM purchase_order_line WHERE company_id=? AND order_id=?", (user.company, o["id"])))
         if not any(v > 0 for v in wanted.values()):
             raise HttpError(400, "발주 수량이 모두 0입니다.")
-        for pl in plines:
-            m = wanted.get(pl["line_no"], 0)
-            if m and pl["line_no"] not in olines:
-                raise HttpError(400, f"{pl['line_no']}번 라인에 견적이 없습니다.")
-            if m > (olines.get(pl["line_no"]) or {}).get("offered_milli", 0):
-                raise HttpError(409, f"{pl['line_no']}번 라인: 견적 수량보다 많이 발주할 수 없습니다.")
-            rl = req_lines[pl["request_idx"]]
-            if m > rl["remaining_milli"]:
-                raise HttpError(409, f"요청 {pr_key(o['request_id'])}/{pl['request_idx']} 잔량({qty(rl['remaining_milli'])})보다 많이 발주할 수 없습니다.",
-                                remaining=qty(rl["remaining_milli"]), requested=qty(m))
-            ol = olines.get(pl["line_no"])
-            c.execute("UPDATE purchase_order_line SET qty_milli=?, unit_minor=?, tax_bp=?, delivery_on=? WHERE company_id=? AND order_id=? AND line_no=?",
-                      (m, ol["unit_minor"] if ol else None, ol["tax_bp"] if ol else None, ol["delivery_on"] if ol else None, user.company, o["id"], pl["line_no"]))
-        c.execute("UPDATE purchase_order SET state='purchase' WHERE id=?", (o["id"],))
+        for n, m in wanted.items():
+            if m and n not in olines:
+                raise HttpError(400, f"{n}번 라인에 견적이 없습니다.")
+            if m > (olines.get(n) or {}).get("offered_milli", 0):
+                raise HttpError(409, f"{n}번 라인: 견적 수량보다 많이 발주할 수 없습니다.")
+        place(c, user, o, {n: (m, olines[n]["unit_minor"], olines[n]["tax_bp"], olines[n]["delivery_on"]) for n, m in wanted.items() if m})
         c.execute("INSERT INTO award(company_id,order_id,offer_id,actor) VALUES (?,?,?,?)", (user.company, o["id"], offer["id"], user.login))
         audit(c, user, "purchase_order", str(o["id"]), o["state"], "purchase", f"견적 {offer['id']}로 발주 확정")
         emit(c, "garam.purchase.events", "PurchaseOrderAwarded", o["id"], {"company": user.company, "order_id": o["id"], "offer_id": offer["id"]})
+        return order_view(c, load_order(c, user, str(o["id"])))
+
+
+def place(c, user: User, o: dict, prices: dict):
+    """발주 확정 공통. prices = {라인: (수량 milli, 단가, 세율 bp, 납기)}, 빠진 라인은 0으로 둔다. 요청 잔량을 넘으면 409."""
+    req_lines = {ln["line_no"]: ln for ln in pr_lines(c, user.company, o["request_id"], exclude_order=o["id"])}
+    for pl in rows(c.execute("SELECT * FROM purchase_order_line WHERE company_id=? AND order_id=?", (user.company, o["id"]))):
+        m, unit, tax, due = prices.get(pl["line_no"], (0, None, None, None))
+        rl = req_lines[pl["request_idx"]]
+        if m > rl["remaining_milli"]:
+            raise HttpError(409, f"요청 {pr_key(o['request_id'])}/{pl['request_idx']} 잔량({qty(rl['remaining_milli'])})보다 많이 발주할 수 없습니다.",
+                            remaining=qty(rl["remaining_milli"]), requested=qty(m))
+        c.execute("UPDATE purchase_order_line SET qty_milli=?, unit_minor=?, tax_bp=?, delivery_on=? WHERE company_id=? AND order_id=? AND line_no=?",
+                  (m, unit, tax, due, user.company, o["id"], pl["line_no"]))
+    c.execute("UPDATE purchase_order SET state='purchase', confirmed_at=CURRENT_TIMESTAMP WHERE id=?", (o["id"],))
+
+
+@app.route("POST", "/purchase-orders/{order_id}/confirm")
+def confirm(req):
+    """회신 견적 없이 바로 발주 확정 (Odoo 18 RFQ의 Confirm Order). 단가는 거래처 단가표에서 오늘 유효하고
+    최소 수량을 채우는 것 중 최소 수량이 가장 큰 것, 같으면 싼 것(Odoo 공급사 단가 선택과 같은 순서)."""
+    user = resolve_user(req)
+    require_role(user, "buyer")
+    today = date.today()
+    with store.read() as c:
+        o = load_order(c, user, req.params["order_id"])
+        plines = rows(c.execute("SELECT * FROM purchase_order_line WHERE company_id=? AND order_id=? AND qty_milli>0", (user.company, o["id"])))
+    if not plines:
+        raise HttpError(400, "발주할 수량이 있는 라인이 없습니다.")
+    prices = {}
+    for pl in plines:
+        st, found = call(URLS["master"], "GET", "/prices?" + urlencode({"supplier": o["partner_id"], "item": pl["product_code"], "on": today.isoformat()}),
+                         {"X-Erp-User": user.header})
+        ok = [p for p in (found if st == 200 else []) if p["currency"] == o["currency"] and p["minimum_qty_milli"] <= pl["qty_milli"]]
+        if not ok:
+            raise HttpError(409, f"{pl['line_no']}번 라인 {pl['product_code']}: {o['partner_id']} 단가표에 오늘 쓸 수 있는 단가가 없습니다. 회신 견적을 등록해 확정하세요.")
+        p = min(ok, key=lambda p: (-p["minimum_qty_milli"], p["unit_minor"]))
+        # shortcut: 세율은 부가세 10% 고정 → 품목별 세금 설정이 생기면 거기서 읽는다
+        prices[pl["line_no"]] = (pl["qty_milli"], p["unit_minor"], 1000, (today + timedelta(days=p["lead_days"])).isoformat())
+    with store.write() as c:
+        o = load_order(c, user, req.params["order_id"])
+        if o["state"] not in ("draft", "sent"):
+            raise HttpError(409, f"{o['state']} 상태 문서는 발주할 수 없습니다.")
+        place(c, user, o, prices)
+        audit(c, user, "purchase_order", str(o["id"]), o["state"], "purchase", "단가표 단가로 바로 발주 확정")
+        emit(c, "garam.purchase.events", "PurchaseOrderConfirmed", o["id"], {"company": user.company, "order_id": o["id"]})
         return order_view(c, load_order(c, user, str(o["id"])))
 
 
@@ -446,7 +499,7 @@ def history(req):
     """발주 확정 이력. 벤핏이 기존 거래처 실적과 직전 단가를 볼 때 쓴다."""
     user = resolve_user(req)
     sql = ("SELECT h.id AS order_id, h.name, h.partner_id AS supplier, h.request_id, l.product_code AS item_code, l.qty_milli, l.unit_minor, "
-           "l.tax_bp, l.delivery_on, a.awarded_at FROM purchase_order_line l JOIN purchase_order h ON h.company_id=l.company_id AND h.id=l.order_id "
+           "l.tax_bp, l.delivery_on, COALESCE(a.awarded_at, h.confirmed_at) AS awarded_at FROM purchase_order_line l JOIN purchase_order h ON h.company_id=l.company_id AND h.id=l.order_id "
            "LEFT JOIN award a ON a.company_id=h.company_id AND a.order_id=h.id WHERE h.company_id=? AND h.state='purchase' AND l.qty_milli>0")
     args: list = [user.company]
     if req.query.get("item"):
@@ -454,7 +507,7 @@ def history(req):
     if req.query.get("supplier"):
         sql += " AND h.partner_id=?"; args.append(req.query["supplier"])
     with store.read() as c:
-        out = rows(c.execute(sql + " ORDER BY a.awarded_at DESC", args))
+        out = rows(c.execute(sql + " ORDER BY COALESCE(a.awarded_at, h.confirmed_at) DESC", args))
     for r in out:
         r["qty"] = qty(r["qty_milli"]); r["request_key"] = pr_key(r.pop("request_id"))
     return out

@@ -33,6 +33,8 @@ def authorize(req):
     path = f"/{req.params['svc']}/{req.params.get('rest', '')}".rstrip("/")
     if not any(m == req.method and p.fullmatch(path) for m, p in VENFIT_ROUTES):
         raise HttpError(404, "경로 없음")
+    if path == "/mail/documents" and req.json.get("template", "RFQ") != "RFQ":
+        raise HttpError(403, "Ven:Fit은 견적요청(RFQ) 메일만 만들 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보냅니다.")
 
 
 app = make_gateway("garam-gateway", URLS, authorize, ("X-Erp-User",))

@@ -2,7 +2,8 @@
 
 실제 SMTP 발송은 하지 않는다. dispatch 의 outcome 으로 성공·실패를 흉내 낸다.
 첫 발송이 성공하면 MailDispatched 이벤트로 구매 서비스에 알린다(RFQ 문서 draft → sent).
-구매 서비스가 발주 확정·취소를 알려 오면(PurchaseOrderAwarded/Cancelled) 그 문서의 메일을 closed 로 닫는다.
+구매 서비스가 발주 확정·취소를 알려 오면(PurchaseOrderAwarded/Confirmed/Cancelled) 그 문서의 견적요청(RFQ) 메일을 closed 로 닫는다.
+발주서(PO) 메일은 발주가 확정된 문서에만 쓴다(Odoo 18 'Send PO by Email').
 """
 import base64
 import uuid
@@ -19,18 +20,18 @@ app.on_startup(lambda: start_relay(store))
 
 
 def on_order_closed(c, event):
-    """발주가 확정되거나 취소된 문서에는 더 이상 견적요청 메일을 보내지 않는다."""
-    c.execute("UPDATE mail_document SET state='closed' WHERE company_id=? AND res_id=? AND state IN ('draft','queued')",
+    """발주가 확정되거나 취소된 문서에는 더 이상 견적요청 메일을 보내지 않는다. 발주서 메일은 그대로 둔다."""
+    c.execute("UPDATE mail_document SET state='closed' WHERE company_id=? AND res_id=? AND template='RFQ' AND state IN ('draft','queued')",
               (event["data"]["company"], event["data"]["order_id"]))
 
 
 app.on_startup(lambda: consume(store, "garam-mail", ["garam.purchase.events"],
-                               {"PurchaseOrderAwarded": on_order_closed, "PurchaseOrderCancelled": on_order_closed}))
+                               {"PurchaseOrderAwarded": on_order_closed, "PurchaseOrderConfirmed": on_order_closed, "PurchaseOrderCancelled": on_order_closed}))
 
 
 def require_open(d: dict):
     if d["state"] == "closed":
-        raise HttpError(409, "발주가 확정되거나 취소된 문서라 견적요청 메일을 보낼 수 없습니다.")
+        raise HttpError(409, "발주가 확정되거나 취소되어 닫힌 견적요청 메일입니다. 보낼 수 없습니다.")
 
 
 def load_doc(c, user, doc_id: str) -> dict:
@@ -75,7 +76,8 @@ def templates(req):
 
 @app.route("POST", "/documents")
 def create_draft(req):
-    """RFQ 문서(order_id)에 대한 메일 초안. 수신자는 거래처 담당자 이메일로 채운다."""
+    """RFQ 문서(order_id)에 대한 메일 초안. 수신자는 거래처 담당자 이메일로 채운다.
+    template=RFQ(기본)는 견적요청 중인 문서에, template=PO 는 발주 확정된 문서에만 쓴다."""
     user = resolve_user(req)
     require_role(user, "buyer")
     data = req.json
@@ -83,16 +85,18 @@ def create_draft(req):
     st, order = call(URLS["purchase"], "GET", f"/internal/purchase-orders/{order_id}", {"X-Erp-User": user.header})
     if st != 200:
         raise HttpError(404 if st == 404 else 502, "구매 문서를 찾을 수 없습니다.")
-    if order["state"] not in ("draft", "sent"):
-        raise HttpError(409, f"{order['state']} 상태 문서에는 견적요청 메일을 쓸 수 없습니다.")
+    template_id = data.get("template", "RFQ")
+    if order["state"] not in (("purchase",) if template_id == "PO" else ("draft", "sent")):
+        raise HttpError(409, f"{order['state']} 상태 문서에는 {'발주서' if template_id == 'PO' else '견적요청'} 메일을 쓸 수 없습니다.")
     st, contact = master(f"/internal/contacts/{user.company}/{order['supplier']}/{order['contact']}")
     st2, plant = master(f"/internal/plants/{user.company}/{user.plant}")
-    template_id = data.get("template", "RFQ")
     with store.write() as c:
         tpl = one(c.execute("SELECT * FROM mail_template WHERE company_id=? AND id=?", (user.company, template_id)))
         if not tpl:
             raise HttpError(400, f"메일 템플릿 없음: {template_id}")
-        lines = "\n".join(f"- {ln['item_code']} {qty(ln['qty_milli'])}{ln['uom_code']}" for ln in order["lines"])
+        lines = "\n".join(f"- {ln['item_code']} {qty(ln['qty_milli'])}{ln['uom_code']}"
+                          + (f" × {ln['unit_minor']:,}원, 납기 {ln['delivery_on']}" if ln["unit_minor"] is not None else "")
+                          for ln in order["lines"] if ln["qty_milli"] > 0)
         fill = {"name": order["name"], "vendor_name": contact.get("vendor_name", order["supplier"]), "lines": lines, "ship_to": plant.get("ship_to", "")}
         subject = data.get("subject") or tpl["subject"].format(**fill)
         body = data.get("body") or tpl["body"].format(**fill)

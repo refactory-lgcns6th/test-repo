@@ -116,6 +116,46 @@ class GaramFlowTest(unittest.TestCase):
         lines, _ = self.lines()
         self.assertEqual(lines["VALVE-DN30"]["remaining"], 10)
 
+    def test_5_confirm_without_quote_and_po_mail(self):
+        """Odoo 18 RFQ의 Confirm Order: 회신 견적 없이 거래처 단가표로 바로 발주하고, 발주서를 메일로 보낸다."""
+        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "단가 계약품 보충",
+                                                                  "lines": [{"item_code": "VALVE-DN30", "qty": 2}, {"item_code": "GASKET-DN30", "qty": 10}]})
+        key = pr["request_key"]
+        self.assertEqual(self.park("POST", f"/purchase/purchase-requests/{key}/review", {})[0], 200)
+        self.assertEqual(self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})[0], 200)
+        st, made = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})
+        oid = made["documents"][0]["order_id"]
+        st, rfq_mail = self.park("POST", "/mail/documents", {"order_id": oid})
+        self.assertEqual(self.vf_park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})[0], 404, "Ven:Fit은 발주를 확정하지 못한다")
+
+        st, po = self.park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})
+        self.assertEqual((st, po["state"], po["award"]), (200, "purchase", None), po)
+        self.assertEqual([ln["unit_minor"] for ln in po["lines"]], [120000, 3000], "V01 단가표")
+        self.assertEqual(po["total"]["gross_minor"], 297000)
+        self.assertTrue(po["confirmed_at"])
+        self.assertEqual(sum(ln["remaining"] for ln in self.vf_park("GET", f"/purchase/purchase-requests/{key}")[1]["lines"]), 0)
+        self.assertIn(oid, [h["order_id"] for h in self.vf_park("GET", "/purchase/purchase-history?supplier=V01")[1]])
+
+        # 견적요청 메일은 닫히고, 발주서 메일은 확정된 문서에만 쓸 수 있다 (Ven:Fit은 못 쓴다)
+        eventually(lambda: self.park("GET", f"/mail/documents/{rfq_mail['id']}")[1]["state"] == "closed")
+        self.assertEqual(self.park("POST", "/mail/documents", {"order_id": oid})[0], 409)
+        self.assertEqual(self.vf_park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})[0], 403)
+        st, po_mail = self.park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})
+        self.assertEqual(st, 201, po_mail)
+        self.assertIn("VALVE-DN30 2EA × 120,000원", po_mail["body"])
+        st, sent = self.park("POST", f"/mail/documents/{po_mail['id']}/approve", {"approval_key": f"po-{oid}", "revision": 1})
+        self.assertEqual(self.park("POST", f"/mail/documents/{po_mail['id']}/dispatch", {"outcome": "accepted"})[1]["state"], "queued")
+        self.assertEqual(self.park("GET", f"/purchase/purchase-orders/{oid}")[1]["state"], "purchase", "발주서 메일은 상태를 되돌리지 않는다")
+
+        # 최소 수량을 못 채우면 쓸 단가가 없다 → 회신 견적으로 확정하라는 안내
+        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "소량", "lines": [{"item_code": "GASKET-DN30", "qty": 5}]})
+        key = pr["request_key"]
+        self.park("POST", f"/purchase/purchase-requests/{key}/review", {}); self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})
+        oid = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})[1]["documents"][0]["order_id"]
+        st, err = self.park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})
+        self.assertEqual(st, 409, err)
+        self.assertIn("회신 견적", err["error"]["message"])
+
     def test_4_create_request_and_history(self):
         st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "예비품", "lines": [{"item_code": "GASKET-DN30", "qty": 5}]})
         self.assertEqual((st, pr["lines"][0]["requested"]), (201, 5))
