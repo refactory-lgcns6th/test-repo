@@ -271,8 +271,20 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
   <p>뉴젠 K-ERP 공개 제안서의 실제 화면 배치를 따랐습니다: 왼쪽 트리 메뉴, 위의 열린 화면 탭과 오른쪽 툴바(조회·신규·저장·인쇄·닫기), 회사·사업장·사원 줄과 그 화면의 기능 버튼, 조회조건, 왼쪽 목록 + 오른쪽 상세, 아래 <b>안내 ▸</b> 줄. 흐름은 <b>청구품의등록 → 청구품의승인 → 견적요청등록 → 견적접수비교 → 발주등록 → 입고처리</b>입니다. 단가표가 있는 품목은 견적요청 없이 바로 발주해도 됩니다.</p>
   <figure><div class="crop" style="aspect-ratio:1440/300"><img src="../../images/dodam/d01-home.png" alt="도담 HOME 업무흐름"></div><figcaption><b>그림 5-1</b> HOME. 상자를 누르면 그 화면이 탭으로 열립니다. 아래 줄은 Ven:Fit이 들어오는 자리(추천견적접수)입니다.</figcaption></figure>
   <h3>5.1 관리자: 기준정보</h3>
-  <p><code>E0001</code>, 사업장 <b>HQ 본사</b>로 고르면 기준정보관리 메뉴가 열립니다: 사업장 → 구매단계설정 → 사원 → 권한 → 품목 → 거래처 → 단가. 권한은 고치지 않고 부여하거나 회수하고, 구매단계설정(입고의뢰 필수·입고검사 필수)은 고치는 대신 새 버전을 만듭니다. 어느 사업장의 권한·설정은 그 사업장 관리자나 본사 관리자만 고칩니다.</p>
+  <p><code>E0001</code>, 사업장 <b>HQ 본사</b>로 고르면 기준정보관리 메뉴가 열립니다: 사업장 → 구매단계설정 → 사원 → 권한 → 품목 → 거래처 → 단가 → 견적요청정책. 권한은 고치지 않고 부여하거나 회수하고, 구매단계설정(입고의뢰 필수·입고검사 필수)은 고치는 대신 새 버전을 만듭니다. 어느 사업장의 권한·설정은 그 사업장 관리자나 본사 관리자만 고칩니다.</p>
   <figure><div class="crop" style="aspect-ratio:1440/860"><img src="../../images/dodam/d09-admin-permissions.png" alt="권한설정 화면"></div><figcaption><b>그림 5-2</b> 권한설정. 사업장 × 사번 × 메뉴 × 행위 한 줄이 권한 하나입니다.</figcaption></figure>
+</section>
+
+<section>
+  <h3 style="margin-top:0">관리자: 견적요청정책 (유형별 필수 항목)</h3>
+  <p>견적요청서의 RFQ 유형마다 어떤 항목을 받을지 관리자가 정합니다. 실제 ERP의 구매 문서 필드 선택(필수·선택·숨김)과 같은 일입니다. 회사 전체에 하나이고, 처음에는 Ven:Fit 가상 고객사 RFQ 작성 정책 문서의 기본값(버전 1)입니다.</p>
+  <ol class="steps">
+    <li><code>E0001</code>(HQ)로 <b>기준정보관리 › 견적요청정책</b>을 엽니다. 위 표는 견적요청서에 적는 항목, 아래 표는 공급사에게 받을 응답 항목입니다.</li>
+    <li>칸마다 <b>필수 · 선택 · 해당 시 필수 · 쓰지 않음</b>을 고릅니다. 입력 항목의 "해당 시 필수"는 작성자가 "해당 있음"을 켰을 때, 응답 항목의 "해당 시 필수"는 견적요청서에 기준 항목(예: 설치 및 시운전 요구사항)이 적혀 있을 때 필수입니다.</li>
+    <li>변경 사유를 적고 <b>새 버전으로 저장</b>합니다. 고치지 않고 새 버전이 쌓이며, 아래 버전 이력에 남습니다.</li>
+    <li>새 견적요청서부터 새 버전을 씁니다(작성 화면에 "견적요청정책 vN 기준", 상세에 "작성 정책 vN"). 이미 만든 견적요청서는 만든 때의 버전으로 응답을 받으므로, 공급사에게 보낸 회신 항목이 나중에 바뀌지 않습니다.</li>
+  </ol>
+  <figure><div class="crop" style="aspect-ratio:1440/720"><img src="../../images/dodam/d15-rfq-policy.png" alt="견적요청정책 화면"></div><figcaption><b>그림 5-3</b> 견적요청정책 v2. 일반 물품 견적의 품질보증 요구사항을 필수로 바꾼 버전입니다. 아래로 공급사 응답 항목 표(조건부의 기준 항목 표시)와 버전 이력이 이어집니다.</figcaption></figure>
 </section>
 
 <section>
@@ -282,8 +294,8 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li>승인자(<code>E2002</code>)가 <b>청구품의승인</b>에서 상신된 품의를 골라 결재 의견을 적고 <b>승인</b> 또는 <b>반려</b>합니다. 작성·상신·승인·반려·종결·자재지정은 <b>결재이력</b> 탭에 쌓입니다.</li>
     <li>승인된 품의를 구매팀(<code>E2001</code>)이 열면 위에 <b>견적요청 작성</b>과 <b>발주 작성</b> 버튼이 나옵니다. 더 발주하지 않을 품의는 승인자가 <b>종결처리</b>합니다.</li>
   </ol>
-  <figure><div class="crop" style="aspect-ratio:1440/720"><img src="../../images/dodam/d02-req.png" alt="청구품의등록"></div><figcaption><b>그림 5-3</b> 청구품의등록 (<code>E2001</code>). 문서유형·제목 열, 오른쪽 상세의 구매 목적·요청 부서·구매 조직과 결재이력 탭.</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/420"><img src="../../images/dodam/d03-approve.png" alt="청구품의승인"></div><figcaption><b>그림 5-4</b> 청구품의승인 (<code>E2002</code>). 상신된 품의만 보이고, 위에 결재 의견 칸과 승인·반려 버튼.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/720"><img src="../../images/dodam/d02-req.png" alt="청구품의등록"></div><figcaption><b>그림 5-4</b> 청구품의등록 (<code>E2001</code>). 문서유형·제목 열, 오른쪽 상세의 구매 목적·요청 부서·구매 조직과 결재이력 탭.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/420"><img src="../../images/dodam/d03-approve.png" alt="청구품의승인"></div><figcaption><b>그림 5-5</b> 청구품의승인 (<code>E2002</code>). 상신된 품의만 보이고, 위에 결재 의견 칸과 승인·반려 버튼.</figcaption></figure>
 </section>
 
 <section>
@@ -294,34 +306,34 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li>거래처가 회신하면 <b>견적접수비교</b> › <b>응답 등록</b> 탭에 견적번호, 유효기한, 배송비, 세금 포함 여부, 요구조건 충족 여부와 품목별 수량·단가·납기·대체품을 넣습니다. 같은 거래처가 다시 보내면 다음 회차가 됩니다.</li>
     <li><b>견적 비교</b> 탭에서 품목별로 나란히 보고 <b>이 견적으로 발주</b>를 누르면 청구품의 잔량까지 발주합니다. 단가출처는 <b>견적</b>으로 남고, 미등록 품목은 품목코드를 지정하는 창이 먼저 뜹니다.</li>
   </ol>
-  <figure><div class="crop" style="aspect-ratio:1440/1000"><img src="../../images/dodam/d11-rfq-new.png" alt="견적요청서 신규"></div><figcaption><b>그림 5-5</b> 견적요청서 신규. 유형별 추가 항목과 품목별 칸, 체크한 품목만 담깁니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/1000"><img src="../../images/dodam/d11-rfq-new.png" alt="견적요청서 신규"></div><figcaption><b>그림 5-6</b> 견적요청서 신규. 유형별 추가 항목과 품목별 칸, 체크한 품목만 담깁니다.</figcaption></figure>
 </section>
 
 <section>
-  <figure><div class="crop" style="aspect-ratio:1440/470"><img src="../../images/dodam/d12-rfq-vendors.png" alt="견적요청등록의 발송 대상 탭"></div><figcaption><b>그림 5-6</b> 견적요청등록 › 발송 대상. 발송 일시·처리자와 응답 회차·공급가액.</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/650"><img src="../../images/dodam/d13-rfq-compare.png" alt="견적접수비교"></div><figcaption><b>그림 5-7</b> 견적접수비교. V100은 20번에 대체품과 배송비, V200은 10번 공급 불가에 세금 포함 단가(66,000원 → 60,000원).</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/660"><img src="../../images/dodam/d14-quote-code.png" alt="미등록 품목 코드 지정 창"></div><figcaption><b>그림 5-8</b> 이 견적으로 발주 · 미등록 품목 지정. 발주와 입고에는 품목코드가 필요해 여기서 정하고, 청구품의 결재이력에 자재지정으로 남습니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/470"><img src="../../images/dodam/d12-rfq-vendors.png" alt="견적요청등록의 발송 대상 탭"></div><figcaption><b>그림 5-7</b> 견적요청등록 › 발송 대상. 발송 일시·처리자와 응답 회차·공급가액.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/650"><img src="../../images/dodam/d13-rfq-compare.png" alt="견적접수비교"></div><figcaption><b>그림 5-8</b> 견적접수비교. V100은 20번에 대체품과 배송비, V200은 10번 공급 불가에 세금 포함 단가(66,000원 → 60,000원).</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/660"><img src="../../images/dodam/d14-quote-code.png" alt="미등록 품목 코드 지정 창"></div><figcaption><b>그림 5-9</b> 이 견적으로 발주 · 미등록 품목 지정. 발주와 입고에는 품목코드가 필요해 여기서 정하고, 청구품의 결재이력에 자재지정으로 남습니다.</figcaption></figure>
 </section>
 
 <section>
   <h3 style="margin-top:0">5.4 추천견적접수 → 발주 작성</h3>
   <p>Ven:Fit이 보낸 추천 견적은 <b>추천견적접수</b>에 쌓입니다. 견적 내용(거래처·수량·단가·납기)과 순위가 그대로 보입니다. <b>받기만 하고 발주는 만들지 않습니다.</b></p>
-  <figure><div class="crop" style="aspect-ratio:1440/470"><img src="../../images/dodam/d04-inbox.png" alt="추천견적접수"></div><figcaption><b>그림 5-9</b> 추천견적접수. 순위마다 <b>이 거래처로 발주 작성</b> 버튼.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/470"><img src="../../images/dodam/d04-inbox.png" alt="추천견적접수"></div><figcaption><b>그림 5-10</b> 추천견적접수. 순위마다 <b>이 거래처로 발주 작성</b> 버튼.</figcaption></figure>
   <ol class="steps">
     <li><b>이 거래처로 발주 작성</b>을 누르면 발주등록 신규 폼이 열리고 청구품의, 거래처, 수량이 채워집니다.</li>
     <li>단가는 ERP 단가(공통 품목 단가 / 거래처 단가 / 직전 단가)에서 고릅니다. 추천 견적의 단가를 그대로 쓰지 않습니다.</li>
     <li>툴바 <b>저장</b>(또는 폼의 발주 저장)을 누르면 발주가 생깁니다. 이미 다 발주한 품의의 추천으로 발주 작성을 누르면 안내 줄에 빨간 글씨로 이유를 알려 줍니다.</li>
   </ol>
-  <figure><div class="crop" style="aspect-ratio:1440/580"><img src="../../images/dodam/d05-order-new.png" alt="발주 신규 폼"></div><figcaption><b>그림 5-10</b> 발주 신규. 1순위 V100의 거래처와 수량이 채워졌고, 단가는 V100 거래처 단가가 골라져 있습니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/580"><img src="../../images/dodam/d05-order-new.png" alt="발주 신규 폼"></div><figcaption><b>그림 5-11</b> 발주 신규. 1순위 V100의 거래처와 수량이 채워졌고, 단가는 V100 거래처 단가가 골라져 있습니다.</figcaption></figure>
 </section>
 
 <section>
   <h3 style="margin-top:0">5.5 발주등록: 발주서 인쇄와 종결처리</h3>
-  <figure><div class="crop" style="aspect-ratio:1440/520"><img src="../../images/dodam/d06-order.png" alt="발주등록 상세"></div><figcaption><b>그림 5-11</b> 발주등록. 위 기능 버튼 <b>발주서 인쇄</b>와 <b>종결처리</b>, 아래 품목의 단가출처(공통 단가·거래처 단가·직전·견적)와 재고반영 수량(입고 서비스의 이벤트로 갱신).</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/520"><img src="../../images/dodam/d06-order.png" alt="발주등록 상세"></div><figcaption><b>그림 5-12</b> 발주등록. 위 기능 버튼 <b>발주서 인쇄</b>와 <b>종결처리</b>, 아래 품목의 단가출처(공통 단가·거래처 단가·직전·견적)와 재고반영 수량(입고 서비스의 이벤트로 갱신).</figcaption></figure>
   <div class="two">
-    <figure><div class="crop" style="aspect-ratio:900/410"><img src="../../images/dodam/d08-po-print.png" alt="발주서 인쇄 화면"></div><figcaption><b>그림 5-12</b> 발주서. 결재란, 거래처·사업자번호, 품목·규격·단가, 공급가액 합계(부가세 별도). 툴바 인쇄나 <b>발주서 인쇄</b>로 이 모양만 인쇄됩니다.</figcaption></figure>
+    <figure><div class="crop" style="aspect-ratio:900/410"><img src="../../images/dodam/d08-po-print.png" alt="발주서 인쇄 화면"></div><figcaption><b>그림 5-13</b> 발주서. 결재란, 거래처·사업자번호, 품목·규격·단가, 공급가액 합계(부가세 별도). 툴바 인쇄나 <b>발주서 인쇄</b>로 이 모양만 인쇄됩니다.</figcaption></figure>
     <div>
-      <figure><div class="crop" style="aspect-ratio:1440/540"><img src="../../images/dodam/d07-order-close.png" alt="종결 창"></div><figcaption><b>그림 5-13</b> 종결 창 (K-ERP 종결관리). 종결일자는 오늘, 종결사유는 필수입니다.</figcaption></figure>
+      <figure><div class="crop" style="aspect-ratio:1440/540"><img src="../../images/dodam/d07-order-close.png" alt="종결 창"></div><figcaption><b>그림 5-14</b> 종결 창 (K-ERP 종결관리). 종결일자는 오늘, 종결사유는 필수입니다.</figcaption></figure>
       <p>거래처가 남은 수량을 못 보낼 때 <b>종결처리</b>합니다. 종결하면 미입고 잔량은 조회로만 남고 이후 입고가 막힙니다. 청구품의도 같은 창으로 종결합니다.</p>
     </div>
   </div>
@@ -335,7 +347,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li>검사가 필수인 사업장에서 검사 전인 입고는 작업 칸에 <b>검사 대기</b>로 보입니다. 품질팀(<code>E3002</code>)이 합격·불합격 수량을 등록하면 <b>재고 반영</b> 버튼이 나옵니다.</li>
     <li>과입고, 같은 입고의 중복 반영, 종결된 발주의 입고, 재고 반영 뒤의 검사는 서버가 막고 이유를 알려 줍니다. 입고가 있는 발주는 취소할 수 없고 종결처리로 끝냅니다.</li>
   </ul>
-  <figure><div class="crop" style="aspect-ratio:1440/610"><img src="../../images/dodam/d10-receiving.png" alt="입고처리"></div><figcaption><b>그림 5-14</b> 입고처리. SV-50 10개 중 6개는 검사 합격 후 재고 반영, 나머지 4개는 검사 대기.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/610"><img src="../../images/dodam/d10-receiving.png" alt="입고처리"></div><figcaption><b>그림 5-15</b> 입고처리. SV-50 10개 중 6개는 검사 합격 후 재고 반영, 나머지 4개는 검사 대기.</figcaption></figure>
 </section>
 
 <section>
@@ -400,7 +412,7 @@ curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://
     <tr><td>메일을 보냈는데 상태가 그대로</td><td>상태는 이벤트로 바뀝니다. 화면이 잠시 뒤 다시 읽어 오며, 그래도 그대로면 목록을 다시 엽니다.</td></tr>
     <tr><td>도담 메뉴가 안 보인다 / 버튼이 없다</td><td>고른 사번이 그 사업장에서 권한이 없습니다. 사업장을 확인하거나 관리자(<code>E0001</code>)가 권한설정에서 부여합니다.</td></tr>
     <tr><td>"발주 확정"이 409</td><td>그 공급사 단가표에 오늘 쓸 수 있는 단가가 없거나 최소 주문 수량보다 적습니다. 회신 견적을 등록해 "이 견적으로 발주"를 씁니다.</td></tr>
-    <tr><td>견적요청서가 저장되지 않는다</td><td>그 유형의 <b>필수</b> 칸이 비었습니다. 해당 시 필수 칸은 그 요구가 있을 때만 필수입니다. 도담은 체크한 품목의 칸만 검사합니다.</td></tr>
+    <tr><td>견적요청서가 저장되지 않는다</td><td>그 유형의 <b>필수</b> 칸이 비었습니다(도담은 견적요청정책의 최신 버전 기준). 해당 시 필수 칸은 그 요구가 있을 때만 필수입니다. 도담은 체크한 품목의 칸만 검사합니다.</td></tr>
     <tr><td>"이 견적으로 발주"가 409</td><td>미등록 자재에 자재코드를 지정하지 않았거나, 지난 회차 견적·유효기한이 지난 견적이거나, 잔량보다 많습니다. 메시지대로 고칩니다.</td></tr>
     <tr><td>도담 재고 반영이 409</td><td>검사 필수 사업장인데 아직 검사 전입니다 (작업 칸 "검사 대기"). 품질팀이 검사를 등록한 뒤 반영합니다.</td></tr>
     <tr><td>kind에서 새 화면이 안 보인다</td><td>이미지는 로컬에서 빌드합니다. <code>.\deploy\local-up.ps1 -ImagesOnly</code>로 다시 넣습니다.</td></tr>
