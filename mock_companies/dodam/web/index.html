@@ -144,7 +144,7 @@ const MASTER = {
     ["currency", "통화", { def: "KRW" }], ["unit_price_minor", "단가(원)", { type: "number" }], ["valid_from", "시작일", { type: "date", def: () => today() }],
     ["valid_to", "종료일", { type: "date", opt: 1 }]]],
 };
-const MNAME = { sites: "사업장등록", policies: "구매단계설정", employees: "사원등록", permissions: "권한설정", items: "품목등록", vendors: "거래처등록", prices: "단가등록" };
+const MNAME = { sites: "사업장등록", policies: "구매단계설정", employees: "사원등록", permissions: "권한설정", items: "품목등록", vendors: "거래처등록", prices: "단가등록", rfqpol: "견적요청정책" };
 const REFKEY = { sites: "site_code", employees: "employee_id", items: "item_code", vendors: "vendor_code" };
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -229,11 +229,11 @@ async function draw() {
   document.querySelectorAll("#tree button[data-open]").forEach(b => b.setAttribute("aria-current", b.dataset.open === cur));
   $("#fn").innerHTML = "";
   try {
-    await (cur === "home" ? scrHome() : cur.startsWith("m-") ? scrMaster(cur.slice(2)) : { reqReg: scrReq, reqApv: scrReq, rfqReg: scrRfq, rfqCmp: scrRfq, ordReg: scrOrd, inbox: scrInbox, rcv: scrRcv }[cur](cur));
+    await (cur === "home" ? scrHome() : cur === "m-rfqpol" ? scrRfqPolicy() : cur.startsWith("m-") ? scrMaster(cur.slice(2)) : { reqReg: scrReq, reqApv: scrReq, rfqReg: scrRfq, rfqCmp: scrRfq, ordReg: scrOrd, inbox: scrInbox, rcv: scrRcv }[cur](cur));
   } catch (e) { $("#screen").innerHTML = ""; fail(e); }
   const t = n => $(`.tools [data-tool=${n}]`);
   t("search").disabled = t("close").disabled = cur === "home";
-  t("new").disabled = !(cur.startsWith("m-") || NEW[cur]?.());
+  t("new").disabled = !((cur.startsWith("m-") && cur !== "m-rfqpol") || NEW[cur]?.());
   t("save").disabled = !$("#screen form.save");
   t("print").disabled = !(cur === "ordReg" && cache.order);
 }
@@ -393,7 +393,8 @@ async function scrInbox(id) {
 }
 
 // ---------- 견적요청등록 · 견적접수비교 (Ven:Fit 가상 고객사 RFQ 작성 정책, 정책 표는 서버의 /rfq-policy) ----------
-const pol = async () => cache.pol ||= await api("GET", `/purchase${S()}/rfq-policy`);
+// 버전별로 캐시한다: 비우면 최신(새 견적요청서용), 견적요청서를 보거나 응답을 받을 때는 그 견적요청서를 만든 때의 버전
+const pol = async (v = "") => (cache.pol ||= {})[v] ||= await api("GET", `/purchase${S()}/rfq-policy${v ? `?version=${v}` : ""}`);
 // 유형별 항목 칸(정책 §7·§8.2). R 필수, O 선택, - 안 보임. C 는 입력이면 '해당 시 필수', 응답이면 RFQ 의 기준 항목이 있을 때 필수
 function typeFields(p, type, table, scope, prefix = "", basis = {}) {
   return p[table].filter(f => f.scope === scope && f.levels[type] !== "-").map(f => {
@@ -431,7 +432,7 @@ async function rfqForm(s, p) {
   cache.cand = cand;
   return `<h2>견적요청서 신규</h2><form class="card save" id="rfq-form">
     <label>RFQ 유형 <select name="rfq_type" data-rtype>${Object.entries(p.types).map(([k, l]) => `<option value="${k}" ${k === t ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-    <p class="muted">유형을 바꾸면 칸을 그 유형에 맞게 다시 그립니다. 유형부터 고르세요.</p>
+    <p class="muted">유형을 바꾸면 칸을 그 유형에 맞게 다시 그립니다. 유형부터 고르세요. 필수 항목은 견적요청정책 v${p.version} 기준입니다.</p>
     <label class="wide">RFQ 제목 <input name="title" required maxlength="200" value="${esc(cand.find(c => c.r.request_no === first)?.r.title || "")}"></label>
     <label>견적 제출기한 <input name="due_at" type="datetime-local" required value="${due}T18:00"></label><label><span><input type="checkbox" name="urgent"> 긴급 구매</span></label>
     <label>통화 <input name="currency" value="KRW" maxlength="3" required></label><label>지급 조건 <input name="payment_terms" value="납품 및 검수 완료 후 30일"></label>
@@ -458,13 +459,13 @@ async function rfqForm(s, p) {
 }
 async function rfqDetail(s, p, cmp) {
   const r = await api("GET", `/purchase${S()}/rfqs/${s.sel}`), mine = has("RFQ", "create");
-  cache.rfq = r;
+  cache.rfq = r; p = await pol(r.policy_version);
   const got = r.vendors.filter(v => v.response), at = a => attrText(p, a);
   if (!cmp && mine) $("#fn").innerHTML = btn("rfq-vendors", "거래처 추가");
   const head = `<h2>${esc(r.rfq_no)} · ${esc(r.type_label)}${r.urgent ? ' <span class="badge rejected">긴급</span>' : ""}</h2>` + fields([["RFQ 제목", esc(r.title)], ["구매 담당자", esc(r.contact)],
     ["요청일", esc(r.requested_on)], ["제출기한", esc(r.due_at)], ["통화", esc(r.currency)], ["지급 조건", esc(r.payment_terms)],
     ["유효기간", r.valid_days ? `제출일로부터 ${r.valid_days}일 이상` : ""], ["납품 조건", esc(r.delivery_terms)], ["부분 견적", r.partial_ok ? "허용" : "불가"],
-    ["청구품의", esc(r.request_nos.join(", "))]]) + (Object.keys(r.attrs).length ? `<p class="next">${at(r.attrs)}</p>` : "");
+    ["청구품의", esc(r.request_nos.join(", "))], ["작성 정책", `v${r.policy_version}`]]) + (Object.keys(r.attrs).length ? `<p class="next">${at(r.attrs)}</p>` : "");
   const lineGrid = grid([["순번", l => l.line_no, "num"], ["품목코드", l => l.item_code ? esc(l.item_code) : '<span class="badge">미등록</span>'], ["품목명", l => esc(l.item_name)],
     ["규격", l => esc(l.spec)], ["제조사·모델", l => esc([l.maker, l.model_no].filter(Boolean).join(" "))], ["수량", l => l.qty, "num"], ["단위", l => esc(l.uom_code)],
     ["요구납기", l => esc(l.need_by)], ["납품장소", l => esc(l.ship_to)], ["대체품", l => l.substitute_ok ? "허용" : "불가"],
@@ -602,6 +603,24 @@ async function scrMaster(ent) {
     <form class="card save" id="m-form">${flds.map(input).join("")}<div class="wide"><button class="btn" type="submit">저장</button></div></form>`);
 }
 
+// ---------- 견적요청정책: RFQ 유형별 항목 수준(회사 전체 하나). 구매단계설정처럼 고치지 않고 새 버전을 만든다 ----------
+const LEVEL = { R: "필수", O: "선택", C: "해당 시 필수", "-": "쓰지 않음" };
+async function scrRfqPolicy() {
+  const p = cache.polAdmin = await api("GET", `/purchase${S()}/admin/rfq-policy`), cur = p.history[0], types = Object.keys(p.types);
+  const label = k => p.require.find(f => f.key === k)?.label || k;
+  // 응답 항목의 '해당 시 필수'는 기준 항목(견적요청서 쪽 요구)이 적혀 있을 때 필수라, 기준 항목이 있는 응답 항목에만 둔다
+  const table = (side, title) => `<h3>${title}</h3><div class="grid-wrap"><table><thead><tr><th scope="col">항목</th><th scope="col">범위</th>${types.map(t => `<th scope="col">${esc(p.types[t])}</th>`).join("")}</tr></thead><tbody>
+    ${p[side].map(f => `<tr><th scope="row">${esc(f.label)}${f.when ? `<br><small class="muted">기준: ${esc(label(f.when))}</small>` : ""}</th><td>${f.scope === "line" ? "품목" : "헤더"}</td>
+      ${types.map(t => `<td><select name="${side}.${f.key}.${t}" aria-label="${esc(f.label)} · ${esc(p.types[t])}">${Object.entries(LEVEL).filter(([k]) => k !== "C" || side === "require" || f.when)
+        .map(([k, l]) => `<option value="${k}" ${f.levels[t] === k ? "selected" : ""}>${l}</option>`).join("")}</select></td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  layout("", `<h2>견적요청정책 v${cur.version}</h2>` + fields([["만든 사람", esc(empName(cur.created_by))], ["일시", esc(cur.created_at)], ["사유", esc(cur.note)]])
+    + `<p class="next">RFQ 유형마다 항목을 필수·선택·해당 시 필수·쓰지 않음으로 정합니다. 회사 전체에 하나입니다. 저장하면 새 버전이 되어 새 견적요청서부터 쓰고, 이미 만든 견적요청서는 만든 때의 버전으로 응답을 받습니다.</p>
+    <form class="card save" id="pol-form"><div class="wide">${table("require", "견적요청서 입력 항목")}${table("respond", "공급사 응답 항목")}</div>
+      <label class="wide">변경 사유 <input name="note" required maxlength="200"></label><div class="wide"><button class="btn" type="submit">새 버전으로 저장</button></div></form>`,
+    `<h2>버전 이력 (${p.history.length})</h2>` + grid([["버전", h => `v${h.version}`, "num"], ["만든 사람", h => esc(empName(h.created_by))], ["일시", h => esc(h.created_at)], ["사유", h => esc(h.note)]],
+      p.history, h => h.version), true);
+}
+
 // ---------- 종결 창 (K-ERP 제안서 p.51 종결관리: 종결일자·종결사유) ----------
 function closeDialog(kind, no) {
   $("#dlg").innerHTML = `<form id="dlg-form" data-kind="${kind}" data-no="${esc(no)}"><header><span id="dlg-title">종결 · ${esc(no)}</span><button type="button" data-x aria-label="닫기">✕</button></header>
@@ -705,7 +724,7 @@ document.addEventListener("submit", e => {
   }
   if (f.id === "resp-form") {
     run(async () => {
-      const p = await pol(), r = cache.rfq, val = n => f.elements[n]?.value ?? "", lines = [];
+      const r = cache.rfq, p = await pol(r.policy_version), val = n => f.elements[n]?.value ?? "", lines = [];
       for (const fs of f.querySelectorAll("fieldset[data-line]")) {
         const n = +fs.dataset.line, g = k => val(`${k}_${n}`);
         if (!(+g("qty") > 0)) continue;
@@ -745,6 +764,12 @@ document.addEventListener("submit", e => {
     const path = f.dataset.kind === "req" ? "approval-requests" : "purchase-orders";
     $("#dlg").close();
     run(() => api("POST", `/purchase${S()}/${path}/${f.dataset.no}/close`, { reason: f.reason.value }), `${f.dataset.no}을(를) 종결했습니다.`);
+  }
+  if (f.id === "pol-form") {
+    const p = cache.polAdmin, types = Object.keys(p.types), body = { note: f.note.value };
+    for (const side of ["require", "respond"]) body[side] = Object.fromEntries(p[side].map(x => [x.key, types.map(t => f.elements[`${side}.${x.key}.${t}`].value).join("")]));
+    run(async () => { const r = await api("PUT", `/purchase${S()}/admin/rfq-policy`, body); cache.pol = {}; return r; },
+      r => `견적요청정책 v${r.version}을(를) 저장했습니다. 새 견적요청서부터 씁니다.`);
   }
   if (f.id === "m-form") {
     const ent = cur.slice(2), [label, flds, mode] = MASTER[ent], body = {}, sel = !mode && s.sel ? cache[ent].find(r => rowKey(ent, r) === s.sel) : null;

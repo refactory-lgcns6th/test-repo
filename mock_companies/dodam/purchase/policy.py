@@ -5,6 +5,8 @@
 입력의 C 는 그 요구가 '해당 있음'(applies)일 때, 응답의 C 는 RFQ 쪽 기준 항목(when)이 적혀 있을 때 필수다.
 응답 항목의 수준은 정책에 "유형과 구매 조건에 따라 지정"으로만 있어 정한 가정이다(2026-12-07 사용자 확인).
 가람 ERP 의 garam/purchase/policy.py 와 같은 표다(회사끼리 코드를 나누지 않는다). tests/test_rfq_policy.py 가 둘이 같은지 본다.
+도담은 이 표의 수준을 관리자가 바꾼다(기준정보관리 › 견적요청정책, 2026-12-07). 여기 수준은 버전 1(정책 문서 기본값)이고,
+항목 목록(키·이름·범위·값 종류·기준 항목)과 유형 4종은 코드로 고정이다. 바뀐 수준은 rfq_policy_level 에 버전으로 쌓인다.
 """
 from kit.web import HttpError
 
@@ -99,10 +101,33 @@ def excl_tax(unit_minor: int, tax_bp: int) -> int:
     return (unit_minor * 10000 + (10000 + tax_bp) // 2) // (10000 + tax_bp)
 
 
-def as_json() -> dict:
+def with_levels(fields: list, levels: dict) -> list:
+    """항목 목록에 저장된 버전의 수준을 끼운다. 그 버전에 없는 항목은 쓰지 않음(-)으로 본다."""
+    return [(k, label, s, kind, levels.get(k, "----"), w) for k, label, s, kind, _, w in fields]
+
+
+def validate_levels(fields: list, given, side: str) -> dict:
+    """관리자가 보낸 수준표를 검사한다. 모든 항목이 4글자(R/O/C/-)로 있어야 하고, 응답 항목의 C 는 기준 항목이 있을 때만 된다."""
+    if not isinstance(given, dict):
+        raise HttpError(400, f"{side}: 항목별 수준표가 필요합니다.")
+    keys = {f[0] for f in fields}
+    if bad := sorted(set(given) - keys):
+        raise HttpError(400, f"정책에 없는 항목입니다: {', '.join(bad)}")
+    if lack := [f[1] for f in fields if f[0] not in given]:
+        raise HttpError(400, f"수준이 빠진 항목이 있습니다: {', '.join(lack)}")
+    for k, label, _, _, _, when in fields:
+        v = given[k]
+        if not (isinstance(v, str) and len(v) == len(TYPES) and set(v) <= set("ROC-")):
+            raise HttpError(400, f"'{label}'의 수준은 유형 {len(TYPES)}개마다 R·O·C·- 중 하나입니다.")
+        if side == "respond" and when is None and "C" in v:
+            raise HttpError(400, f"'{label}'은(는) 기준 항목이 없어 조건부로 둘 수 없습니다.")
+    return {k: given[k] for k in keys}
+
+
+def as_json(version=None, require=REQUIRE, respond=RESPOND) -> dict:
     """화면이 유형별 입력 칸을 그릴 때 쓰는 모양."""
     def rows(fields):
         return [{"key": k, "label": label, "scope": s, "kind": kind, "levels": dict(zip(TYPES, lv)), "when": w}
                 for k, label, s, kind, lv, w in fields]
-    return {"types": TYPES, "unit_label": UNIT_LABEL, "common_response": COMMON_RESPONSE,
-            "require": rows(REQUIRE), "respond": rows(RESPOND)}
+    return {"version": version, "types": TYPES, "unit_label": UNIT_LABEL, "common_response": COMMON_RESPONSE,
+            "require": rows(require), "respond": rows(respond)}

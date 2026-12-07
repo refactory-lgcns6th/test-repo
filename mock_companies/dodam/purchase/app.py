@@ -8,7 +8,7 @@ import base64
 from datetime import date, datetime
 from pathlib import Path
 
-from dodam.common import COMPANY, PUR_ORD, PUR_REQ, QT_IN, RFQ, SEED_ENV, URLS, authorize, db_env, master
+from dodam.common import COMPANY, MST, PUR_ORD, PUR_REQ, QT_IN, RFQ, SEED_ENV, URLS, authorize, db_env, master
 from dodam.purchase import policy
 from kit.events import consume
 from kit.web import App, HttpError, Store, call, need, one, qty, rows
@@ -16,6 +16,16 @@ from kit.web import App, HttpError, Store, call, need, one, qty, rows
 store = Store(db_env("purchase"), Path(__file__).parent, "dodam-purchase.sqlite3", SEED_ENV)
 app = App("dodam-purchase")
 app.on_startup(store.init)
+
+
+@app.on_startup
+def ensure_rfq_policy():
+    """작성 정책 버전이 하나도 없으면 policy.py 의 기본값(정책 문서)으로 버전 1을 만든다.
+    기본값을 policy.py 한 곳에만 두려고(가람과 같은 표인지 테스트가 본다) bootstrap.sql 대신 여기서 넣는다."""
+    with store.write() as c:
+        if not c.execute("SELECT 1 FROM rfq_policy WHERE company_code=?", (COMPANY,)).fetchone():
+            save_policy(c, "SYSTEM", "정책 문서 기본값", {f[0]: f[4] for f in policy.REQUIRE}, {f[0]: f[4] for f in policy.RESPOND})
+
 
 DOC_TYPES = {"ZMNT": "설비 유지보수 자재", "ZCON": "일반 소모품", "ZCAP": "설비·자산", "ZDEV": "신규 개발 부품"}
 ACTIONS = {"create": "작성", "submit": "상신", "approve": "승인", "reject": "반려", "close": "종결", "assign": "자재지정"}
@@ -263,6 +273,56 @@ def get_attachment(req):
 
 
 # ---------- 견적요청서(RFQ) ----------
+def save_policy(c, emp: str, note: str, require: dict, respond: dict) -> int:
+    v = c.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM rfq_policy WHERE company_code=?", (COMPANY,)).fetchone()[0]
+    c.execute("INSERT INTO rfq_policy(company_code,version,created_by,note) VALUES (?,?,?,?)", (COMPANY, v, emp, note))
+    c.executemany("INSERT INTO rfq_policy_level(company_code,version,side,field_key,levels) VALUES (?,?,?,?,?)",
+                  [(COMPANY, v, side, k, lv) for side, d in (("require", require), ("respond", respond)) for k, lv in d.items()])
+    return v
+
+
+def load_policy(c, version=None) -> tuple:
+    """작성 정책 한 버전(비우면 최신)의 (버전, 입력 항목, 응답 항목). 항목 모양은 policy.REQUIRE 와 같고 수준만 그 버전 것이다."""
+    try:
+        v = int(version) if version not in (None, "") else c.execute("SELECT MAX(version) FROM rfq_policy WHERE company_code=?", (COMPANY,)).fetchone()[0]
+    except (TypeError, ValueError):
+        raise HttpError(400, "정책 버전은 숫자입니다.")
+    if not one(c.execute("SELECT 1 FROM rfq_policy WHERE company_code=? AND version=?", (COMPANY, v))):
+        raise HttpError(404, f"작성 정책 버전 {v}이(가) 없습니다.")
+    lv: dict = {"require": {}, "respond": {}}
+    for side, k, levels in c.execute("SELECT side, field_key, levels FROM rfq_policy_level WHERE company_code=? AND version=?", (COMPANY, v)):
+        lv[side][k] = levels
+    return v, policy.with_levels(policy.REQUIRE, lv["require"]), policy.with_levels(policy.RESPOND, lv["respond"])
+
+
+def policy_admin_view(c) -> dict:
+    return {**policy.as_json(*load_policy(c)),
+            "history": rows(c.execute("SELECT version, created_by, created_at, note FROM rfq_policy WHERE company_code=? ORDER BY version DESC", (COMPANY,)))}
+
+
+@app.route("GET", "/sites/{site}/admin/rfq-policy")
+def admin_rfq_policy(req):
+    """기준정보관리 › 견적요청정책: 최신 수준표와 버전 이력. 회사 전체에 하나이고, 품목·거래처처럼 기준정보 관리 권한으로 다룬다."""
+    authorize(req, MST, "manage")
+    with store.read() as c:
+        return policy_admin_view(c)
+
+
+@app.route("PUT", "/sites/{site}/admin/rfq-policy")
+def admin_save_rfq_policy(req):
+    """수준을 바꾼 새 버전을 만든다(고치지 않음). 새 견적요청서부터 쓰고, 이미 만든 견적요청서는 만든 때의 버전으로 응답을 받는다."""
+    emp = authorize(req, MST, "manage")
+    d = req.json
+    require = policy.validate_levels(policy.REQUIRE, d.get("require"), "require")
+    respond = policy.validate_levels(policy.RESPOND, d.get("respond"), "respond")
+    with store.write() as c:
+        _, cur_req, cur_resp = load_policy(c)
+        if require == {f[0]: f[4] for f in cur_req} and respond == {f[0]: f[4] for f in cur_resp}:
+            raise HttpError(400, "바뀐 항목이 없습니다.")
+        save_policy(c, emp, str(d.get("note", "")).strip(), require, respond)
+        return policy_admin_view(c)
+
+
 def load_rfq(c, site: str, no: str) -> dict:
     r = one(c.execute("SELECT * FROM rfq WHERE company_code=? AND site_code=? AND rfq_no=?", (COMPANY, site, no)))
     if not r:
@@ -299,7 +359,7 @@ def rfq_view(c, r: dict) -> dict:
     site, no = r["site_code"], r["rfq_no"]
     attrs = attrs_of(c, "rfq_attr", "company_code=? AND site_code=? AND rfq_no=?", (COMPANY, site, no))
     out = {k: r[k] for k in ("rfq_no", "rfq_type", "title", "requested_on", "buyer_emp", "contact", "due_at", "currency",
-                             "payment_terms", "valid_days", "delivery_terms", "remark")}
+                             "payment_terms", "valid_days", "delivery_terms", "remark", "policy_version")}
     out.update(site=site, type_label=policy.TYPES[r["rfq_type"]], unit_label=policy.UNIT_LABEL.get(r["rfq_type"], "견적 단가"),
                urgent=bool(r["urgent"]), partial_ok=bool(r["partial_ok"]), attrs=attrs.get(0, {}))
     out["lines"] = [{**{k: ln[k] for k in ("line_no", "source_request", "source_line", "item_code", "item_name", "category", "spec", "maker", "model_no",
@@ -326,9 +386,10 @@ def add_vendors(c, site: str, no: str, vendors):
 
 @app.route("GET", "/sites/{site}/rfq-policy")
 def rfq_policy(req):
-    """화면용: RFQ 유형·유형별 항목 표와 청구품의 문서유형."""
+    """화면용: RFQ 유형·유형별 항목 표(?version= 이면 그 버전, 없으면 최신)와 청구품의 문서유형."""
     authorize(req, RFQ, "read")
-    return {**policy.as_json(), "doc_types": DOC_TYPES}
+    with store.read() as c:
+        return {**policy.as_json(*load_policy(c, req.query.get("version"))), "doc_types": DOC_TYPES}
 
 
 @app.route("POST", "/sites/{site}/rfqs")
@@ -339,18 +400,19 @@ def create_rfq(req):
     data = req.json
     rtype, title, due_at, lines = need(data, "rfq_type", "title", "due_at", "lines")
     datetime.fromisoformat(due_at)  # 틀리면 400
-    head = policy.check(rtype, policy.REQUIRE, "header", data.get("attrs"), data.get("applies", ()))
     st, me = call(URLS["master"], "GET", f"/sites/{site}/me", {"X-Emp-No": emp})
     site_name = next((s["name"] for s in master("/accounts")[1].get("sites", []) if s["site_code"] == site), site)
     today = date.today().isoformat()
     with store.write() as c:
+        ver, require, _ = load_policy(c)  # 지금 정책으로 검사하고 그 버전을 남긴다(같은 트랜잭션이라 어긋나지 않음)
+        head = policy.check(rtype, require, "header", data.get("attrs"), data.get("applies", ()))
         no = next_no(c, "rfq", "rfq_no", "RFQ", site, today, sep="-")
-        c.execute("INSERT INTO rfq(company_code,site_code,rfq_no,rfq_type,title,urgent,requested_on,buyer_emp,contact,due_at,currency,payment_terms,valid_days,delivery_terms,partial_ok,remark) "
-                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO rfq(company_code,site_code,rfq_no,rfq_type,title,urgent,requested_on,buyer_emp,contact,due_at,currency,payment_terms,valid_days,delivery_terms,partial_ok,remark,policy_version) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (COMPANY, site, no, rtype, title, int(bool(data.get("urgent"))), today, emp,
                    data.get("contact") or (f"{me.get('dept', '')} {me.get('name', '')}".strip() if st == 200 else emp), due_at,
                    data.get("currency") or "KRW", data.get("payment_terms", ""), int(data["valid_days"]) if data.get("valid_days") else None,
-                   data.get("delivery_terms", ""), int(data.get("partial_ok", True)), data.get("remark", "")))
+                   data.get("delivery_terms", ""), int(data.get("partial_ok", True)), data.get("remark", ""), ver))
         put_attrs(c, "rfq_attr", {"company_code": COMPANY, "site_code": site, "rfq_no": no}, 0, head)
         for i, ln in enumerate(lines, 1):
             src, sline = ln.get("source_request", ""), int(ln.get("source_line") or 0)
@@ -373,7 +435,7 @@ def create_rfq(req):
                        ln.get("need_by") or rl["need_by"] or r["need_by"] or due_at[:10], ln.get("ship_to") or site_name,
                        int(ln.get("substitute_ok", True)), ln.get("quality", ""), ln.get("note", "")))
             put_attrs(c, "rfq_attr", {"company_code": COMPANY, "site_code": site, "rfq_no": no}, line_no,
-                      policy.check(rtype, policy.REQUIRE, "line", ln.get("attrs"), ln.get("applies", ())))
+                      policy.check(rtype, require, "line", ln.get("attrs"), ln.get("applies", ())))
             add_files(c, site, emp, "rfq", no, ln.get("attachments"), line_no)
         add_files(c, site, emp, "rfq", no, data.get("attachments"))
         add_vendors(c, site, no, data.get("vendors"))
@@ -445,7 +507,8 @@ def add_response(req):
             raise HttpError(404, f"이 견적요청서의 발송 대상이 아닙니다: {vendor}")
         asked = {ln["line_no"]: ln for ln in rfq_lines(c, site, r["rfq_no"])}
         rattrs = attrs_of(c, "rfq_attr", "company_code=? AND site_code=? AND rfq_no=?", (COMPANY, site, r["rfq_no"]))
-        head = policy.check(r["rfq_type"], policy.RESPOND, "header", data.get("attrs"), basis=rattrs.get(0, {}))
+        _, _, respond = load_policy(c, r["policy_version"])  # 견적요청서를 만든 때의 정책으로 받는다
+        head = policy.check(r["rfq_type"], respond, "header", data.get("attrs"), basis=rattrs.get(0, {}))
         got = {}
         for ln in lines:
             n = int(ln["line_no"])
@@ -460,7 +523,7 @@ def add_response(req):
             got[n] = {"offered_qty_milli": m, "unit_price_minor": policy.excl_tax(unit, 1000) if data.get("tax_included") else unit,
                       "delivery_on": ln["delivery_on"], "is_substitute": int(bool(ln.get("is_substitute"))), "offered_product": ln.get("offered_product", ""),
                       "maker": ln.get("maker", ""), "model_no": ln.get("model_no", ""), "moq_milli": to_milli(ln, "moq", "moq_milli", None), "note": ln.get("note", ""),
-                      "attrs": policy.check(r["rfq_type"], policy.RESPOND, "line", ln.get("attrs"), basis=rattrs.get(n, {}))}
+                      "attrs": policy.check(r["rfq_type"], respond, "line", ln.get("attrs"), basis=rattrs.get(n, {}))}
         if not got:
             raise HttpError(400, "공급 가능한 품목이 하나 이상 있어야 합니다.")
         if not r["partial_ok"] and any(n not in got or got[n]["offered_qty_milli"] < a["qty_milli"] for n, a in asked.items()):

@@ -41,14 +41,31 @@ CREATE TABLE attachment (
   filename TEXT NOT NULL CHECK (filename <> ''), mime_type TEXT NOT NULL, content BLOB NOT NULL, bytes INTEGER GENERATED ALWAYS AS (length(content)) VIRTUAL,
   uploaded_by TEXT NOT NULL, uploaded_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 ) STRICT;
+-- RFQ 작성 정책(회사 전체 하나): 유형별 항목 수준. 관리자가 바꿀 때마다 새 버전을 만들고 고치지 않는다.
+-- 항목 목록과 버전 1(정책 문서 기본값)은 policy.py 에 있고, 기동할 때 버전이 없으면 넣는다.
+CREATE TABLE rfq_policy (
+  company_code TEXT NOT NULL, version INTEGER NOT NULL CHECK (version > 0), created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')), note TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (company_code, version)
+) STRICT;
+-- levels: 일반 물품/단가계약/설비·자산/주문제작 순서의 한 글자. R 필수, O 선택, C 해당 시 필수, - 쓰지 않음
+CREATE TABLE rfq_policy_level (
+  company_code TEXT NOT NULL, version INTEGER NOT NULL, side TEXT NOT NULL CHECK (side IN ('require', 'respond')), field_key TEXT NOT NULL,
+  levels TEXT NOT NULL CHECK (length(levels) = 4 AND levels NOT GLOB '*[^ROC-]*'),
+  PRIMARY KEY (company_code, version, side, field_key),
+  FOREIGN KEY (company_code, version) REFERENCES rfq_policy(company_code, version)
+) STRICT;
 -- 견적요청서(RFQ): 요구사항 본문. 공급사별 발송 처리(rfq_vendor)와 응답(rfq_response)은 따로 둔다.
+-- policy_version: 만들 때의 작성 정책. 공급사 응답도 이 버전으로 검사한다(나중에 정책이 바뀌어도 이미 보낸 회신 항목은 그대로).
 CREATE TABLE rfq (
   company_code TEXT NOT NULL, site_code TEXT NOT NULL, rfq_no TEXT NOT NULL,
   rfq_type TEXT NOT NULL CHECK (rfq_type IN ('STANDARD', 'RATE', 'CAPEX', 'CUSTOM')), title TEXT NOT NULL CHECK (title <> ''),
   urgent INTEGER NOT NULL DEFAULT 0 CHECK (urgent IN (0, 1)), requested_on TEXT NOT NULL, buyer_emp TEXT NOT NULL, contact TEXT NOT NULL,
   due_at TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'KRW', payment_terms TEXT NOT NULL DEFAULT '', valid_days INTEGER CHECK (valid_days > 0),
   delivery_terms TEXT NOT NULL DEFAULT '', partial_ok INTEGER NOT NULL DEFAULT 1 CHECK (partial_ok IN (0, 1)), remark TEXT NOT NULL DEFAULT '',
+  policy_version INTEGER NOT NULL,
   PRIMARY KEY (company_code, site_code, rfq_no),
+  FOREIGN KEY (company_code, policy_version) REFERENCES rfq_policy(company_code, version),
   CHECK (due_at > requested_on)
 ) STRICT;
 -- RFQ 품목 하나는 청구품의 라인 하나를 가리킨다. 문서로는 다대다(품의 하나 → RFQ 여럿, 품의 여럿 → RFQ 하나).
