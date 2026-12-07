@@ -15,13 +15,20 @@ from urllib.parse import unquote, urlsplit
 
 if __package__:
     from . import purchasing as erp
+    from . import rfq_mail
 else:
     import purchasing as erp
+    import rfq_mail
 
 COOKIE_NAME = "erp_second"
 SESSION_TTL = 8 * 60 * 60
 BODY_LIMIT = 1024 * 1024
-
+STATIC = {
+    "/": ("index.html", "text/html"),
+    "/app.css": ("app.css", "text/css"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/venfit-logo.svg": ("venfit-logo.svg", "image/svg+xml"),
+}
 
 
 def session_hash(token):
@@ -131,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
                 return erp.rfq_detail(db, user, rfq)
             case ["rfqs", rfq, "quotes"]:
                 return erp.quote_list(db, user, rfq)
+            case ["rfqs", rfq, "mail"]:
+                return rfq_mail.messages(db, user, rfq)
         raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
 
     def post(self, db, path, data):
@@ -150,6 +159,14 @@ class Handler(BaseHTTPRequestHandler):
                 return erp.create_rfq(db, user, key, data), 201, None
             case ["rfqs", rfq, "quotes"]:
                 return erp.register_quote(db, user, rfq, data), 201, None
+            case ["rfqs", rfq, "mail", vendor, "draft"]:
+                return rfq_mail.save_draft(db, user, rfq, vendor, data), 200, None
+            case ["rfqs", rfq, "mail", vendor, "approve"]:
+                return rfq_mail.approve_send(db, user, rfq, vendor, data), 200, None
+            case ["rfqs", rfq, "mail", vendor, "process"]:
+                return rfq_mail.process_delivery(db, user, rfq, vendor, data), 200, None
+            case ["rfqs", rfq, "mail", vendor, "reply"]:
+                return rfq_mail.mock_reply(db, user, rfq, vendor), 200, None
             case ["requests", key, "handoffs"]:
                 return erp.handoff(db, user, key, data), 200, None
             case ["requests", key, "orders"]:
@@ -166,7 +183,20 @@ class Handler(BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if write and origin is not None and origin != f"http://{host}":
                 raise erp.DomainError("같은 주소에서 API를 호출해 주세요.", 403)
-            path = [unquote(part) for part in urlsplit(self.path).path.split("/")[1:]]
+            target = urlsplit(self.path).path
+            if not write and target in STATIC:
+                filename, mime = STATIC[target]
+                content = (erp.ROOT / "public" / filename).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", f"{mime}; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+                self.end_headers()
+                self.wfile.write(content)
+                return
+            path = [unquote(part) for part in target.split("/")[1:]]
             if path[0] != "api":
                 raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
             data = self.body() if write else None
@@ -195,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--setup", action="store_true", help="initialize the demo database and exit")
-    parser.add_argument("--port", type=int, default=8767)
+    parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--db", type=Path, default=erp.ROOT / "erp-second.sqlite3")
     args = parser.parse_args()
     erp.initialize(args.db)
@@ -203,7 +233,7 @@ def main():
         print(f"ERP_second DB: {args.db}")
         return
     with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, database=args.db)) as server:
-        print(f"ERP_second API: http://127.0.0.1:{server.server_port}/api/health", flush=True)
+        print(f"ERP_second: http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

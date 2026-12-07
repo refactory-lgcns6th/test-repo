@@ -220,3 +220,43 @@ class PurchasingAPI(TestCase):
             erp.initialize(existing)
         with closing(sqlite3.connect(existing)) as db:
             self.assertEqual(db.execute("SELECT name FROM sqlite_schema").fetchall(), [("existing",)])
+
+
+    def test_rfq_mail_revision_queue_retry_and_mock_reply(self):
+        rfq = self.open_rfq(self.request)
+        mailbox = "/rfqs/" + rfq["name"] + "/mail"
+        first, second = mailbox + "/V01", mailbox + "/V02"
+        self.call(self.choi, mailbox, expected=403)
+        self.call(self.client("C01/CJ/han"), mailbox, expected=404)
+        draft = self.call(self.park, first + "/draft", {})
+        self.assertEqual(self.call(self.park, first + "/draft", {}), draft)
+        self.assertIn("10 EA", draft["body"])
+        self.assertEqual(draft["recipient"], "sales@v01.example")
+        edited = {"revision": 1, "subject": "견적 요청", "body": "변경한 본문"}
+        saved = self.call(self.park, first + "/draft", edited)
+        self.assertEqual(saved["revision"], 2)
+        self.call(self.park, first + "/draft", edited, 409)
+        approval = {"revision": 2, "approval_key": "mail-v01"}
+        self.call(self.park, first + "/approve", {**approval, "revision": 1}, 409)
+        queued = self.call(self.park, first + "/approve", approval)
+        self.assertEqual(queued["delivery_status"], "queued")
+        self.assertEqual(self.call(self.park, first + "/approve", approval), queued)
+        self.call(self.park, second + "/draft", {})
+        self.call(self.park, second + "/approve", {**approval, "revision": 1}, 409)
+        self.call(self.park, first + "/reply", {}, 409)
+        self.call(self.park, first + "/draft", {**edited, "revision": 2}, 409)
+        failed = {"attempt": 1, "outcome": "failed"}
+        result = self.call(self.park, first + "/process", failed)
+        self.assertEqual(self.call(self.park, first + "/process", failed), result)
+        self.call(self.park, first + "/process", {"attempt": 2, "outcome": "accepted"})
+        registered = self.call(self.park, first + "/reply", {})
+        self.assertEqual(self.call(self.park, first + "/reply", {}), registered)
+        self.assertEqual([line["unit_minor"] for line in registered["lines"]], [120000, 4000])
+        erp.initialize(self.database)
+        result, waiting = self.call(self.park, mailbox)
+        self.assertEqual((result["subject"], result["body"], result["revision"]), ("견적 요청", "변경한 본문", 2))
+        self.assertEqual([attempt["outcome"] for attempt in result["attempts"]], ["failed", "accepted"])
+        self.assertEqual(result["reply_quote"], registered["name"])
+        self.assertEqual(waiting["state"], "draft")
+        with closing(erp.connect(self.database)) as db:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
