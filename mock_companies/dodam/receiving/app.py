@@ -171,10 +171,11 @@ def post_stock(req):
 
 @app.route("GET", "/sites/{site}/orders/{no}/lines/{line}/status")
 def line_status(req):
-    """발주 라인 단계별 수량. 미도착 = 발주 − 입고, 재고 반영 = 합격(또는 입고) 반영분."""
+    """발주 라인 단계별 수량. 미도착 = 발주 − 입고, 재고 반영 = 합격(또는 입고) 반영분. 화면이 검사 대기를 알도록 발주 때 설정도 준다."""
     p = req.params
     authorize(req, RCV, "read")
     ol = order_line(p["site"], p["no"], int(p["line"]))
+    pol = policy(p["site"], ol["policy_version"])
     with store.read() as c:
         s = sums(c, p["site"], p["no"], int(p["line"]))
         receipts = rows(c.execute(
@@ -187,4 +188,4 @@ def line_status(req):
     return {"order_no": p["no"], "order_line": int(p["line"]), "item_code": ol["item_code"], "order_state": ol["order_state"],
             "ordered": qty(ol["ordered_qty_milli"]), "advised": qty(s["advised"]), "received": qty(s["received"]),
             "accepted": qty(s["accepted"]), "rejected": qty(s["rejected"]), "posted": qty(s["posted"]),
-            "not_arrived": qty(ol["ordered_qty_milli"] - s["received"]), "receipts": receipts}
+            "not_arrived": qty(ol["ordered_qty_milli"] - s["received"]), "inspection_required": bool(pol["inspection_required"]), "receipts": receipts}

@@ -23,6 +23,14 @@ class EmptyStartTest(unittest.TestCase):
                 got = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in counts}
             self.assertEqual(got, counts, company)
 
+    def test_new_erp_has_mail_templates(self):
+        """Odoo처럼 견적요청·발주서 메일 템플릿은 빈 ERP에도 있다."""
+        os.environ["MOCK_ERP_EMPTY_DB"] = str(Path(tempfile.mkdtemp()) / "mail.sqlite3")
+        store = Store("MOCK_ERP_EMPTY_DB", ROOT / "garam" / "mail", "unused.sqlite3", "MOCK_ERP_NO_DEMO")
+        store.init()
+        with store.read() as c:
+            self.assertEqual([r[0] for r in c.execute("SELECT id FROM mail_template ORDER BY id")], ["PO", "RFQ"])
+
 
 class StaffScreenAndDemoTest(unittest.TestCase):
     def test_web_serves_screen_and_demo_has_about_20_rows(self):
