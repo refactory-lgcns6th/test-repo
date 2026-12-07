@@ -28,14 +28,14 @@
   .crumbs .sep { color: var(--muted); }
   .search { margin-left: auto; display: flex; gap: 6px; }
   .search input { width: 280px; }
-  .btn { padding: 5px 12px; border: 1px solid transparent; border-radius: 4px; background: #e7e9ed; color: #1f2937; cursor: pointer; }
+  .btn { padding: 5px 12px; border: 1px solid transparent; border-radius: 4px; background: #e7e9ed; color: #1f2937; cursor: pointer; white-space: nowrap; }
   .btn.primary { background: var(--p); color: #fff; }
   .btn:hover { filter: brightness(.95); }
   button.link { border: 0; padding: 0; background: none; color: var(--link); cursor: pointer; }
   main { padding: 16px; }
   table { width: 100%; border-collapse: collapse; background: #fff; }
   th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  th { font-weight: 600; border-bottom-width: 2px; }
+  th { font-weight: 600; border-bottom-width: 2px; white-space: nowrap; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   table.list { border: 1px solid var(--line); }
   table.list tbody tr { cursor: pointer; }
@@ -296,7 +296,7 @@ async function prForm(v) {
 async function newPR(v) {
   v.label = "신규";
   const [items, p] = await Promise.all([api("GET", "/master/items"), pol()]);
-  cache.line = `<tr><td class="num" data-no></td><td><select name="item" aria-label="자재코드">${items.map(i => `<option value="${esc(i.code)}">${esc(i.code)} ${esc(i.name)} (${esc(i.specification)}, ${esc(i.uom_label)})</option>`).join("")}
+  cache.line = `<tr><td class="num" data-no></td><td><select name="item" aria-label="자재코드" style="max-width:360px">${items.map(i => `<option value="${esc(i.code)}">${esc(i.code)} ${esc(i.name)} (${esc(i.specification)}, ${esc(i.uom_label)})</option>`).join("")}
     <option value="">미등록 자재 (품목명·규격·단위 직접 입력)</option></select>
     <span class="loose" ${items.length ? "hidden" : ""}><input name="item_name" aria-label="품목명" placeholder="품목명"> <input name="spec" aria-label="규격" placeholder="규격"> <input name="uom" aria-label="단위" value="EA" size="4"></span></td>
     <td><input name="qty" type="number" min="0.001" step="any" aria-label="수량" required style="width:80px"></td><td><input name="line_need_by" type="date" aria-label="요구 납기"></td>
@@ -307,7 +307,7 @@ async function newPR(v) {
       <label>요청 제목 <input name="title" required maxlength="200"></label><label>구매 목적 <input name="reason" required maxlength="200"></label>
       <label>필요 납기(최종) <input name="need_by" type="date" required min="${today()}"></label>
       <div><b>요청자</b><span>${esc(me.name)} (${esc(me.login)}) · ${esc(deptName(me.plant_code, me.dept_code))}</span></div><div><b>사업장</b><span>${esc(plantName(me.plant_code))}</span></div></div>
-    <h2>구매 요청 품목</h2><table><thead><tr><th scope="col">품목 번호</th><th scope="col">자재코드</th><th scope="col">수량</th><th scope="col">요구 납기 <small>(비우면 최종 납기)</small></th>
+    <h2>구매 요청 품목</h2><table><thead><tr><th scope="col">품목 번호</th><th scope="col">자재코드</th><th scope="col">수량</th><th scope="col">요구 납기<br><small>(비우면 최종 납기)</small></th>
       <th scope="col">대상 설비</th><th scope="col">비고</th><th scope="col"><span class="muted">줄</span></th></tr></thead><tbody id="pr-lines">${cache.line}</tbody></table>
     <p>${btn("add-line", "품목 추가")}</p>
     <div class="grp"><label>비고 <textarea name="remark" style="min-height:70px"></textarea></label><label>첨부 파일 <input name="files" type="file" multiple></label></div></form>`;
