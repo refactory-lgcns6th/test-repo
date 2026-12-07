@@ -101,6 +101,17 @@ def create_draft(req):
         return 201, doc_view(c, load_doc(c, user, str(cur.lastrowid)))
 
 
+@app.route("GET", "/documents")
+def list_docs(req):
+    """RFQ 문서(order_id)별 메일 목록. 직원용 화면에서 쓴다."""
+    user = resolve_user(req)
+    (order_id,) = need(req.query, "order_id")
+    with store.read() as c:
+        docs = rows(c.execute("SELECT * FROM mail_document WHERE company_id=? AND plant_code=? AND res_id=? ORDER BY id",
+                              (user.company, user.plant, int(order_id) if order_id.isdigit() else -1)))
+        return [doc_view(c, d) for d in docs]
+
+
 @app.route("GET", "/documents/{doc_id}")
 def get_doc(req):
     user = resolve_user(req)

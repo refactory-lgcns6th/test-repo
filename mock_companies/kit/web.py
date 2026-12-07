@@ -100,7 +100,7 @@ def make_handler(app: App):
             body = self.rfile.read(length) if length else b""
             status, payload = app.dispatch(self.command, self.path, self.headers, body)
             if isinstance(payload, (bytes, bytearray)):
-                data, ctype = bytes(payload), self.headers.get("Accept", "application/octet-stream")
+                data, ctype = bytes(payload), "text/html; charset=utf-8"  # 바이트 응답은 직원용 화면(index.html)뿐이다
             else:
                 data, ctype = json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8"
             self.send_response(status)

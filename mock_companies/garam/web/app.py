@@ -2,6 +2,8 @@
 
 권한은 각 서비스가 X-Erp-User 로 판단한다. Ven:Fit 은 이 서비스가 아니라 gateway 로 붙는다.
 """
+from pathlib import Path
+
 from garam.common import URLS
 from kit.web import HttpError, make_gateway
 
@@ -12,4 +14,6 @@ def authorize(req):
         raise HttpError(404, "경로 없음")
 
 
+INDEX = (Path(__file__).parent / "index.html").read_bytes()
 app = make_gateway("garam-web", URLS, authorize, ("X-Erp-User",))
+app.route("GET", "/")(lambda req: INDEX)
