@@ -1,6 +1,6 @@
 # mock 회사 ERP (마이크로서비스)
 
-> 처음이라면 [팀원용 실행·사용 설명서 (PDF)](docs/mock-erp-manual.pdf)부터 보세요.
+> 처음이라면 [팀원용 실행·사용 설명서 (PDF)](../docs/manuals/mock-erp-manual.pdf)부터 보세요.
 
 벤핏이 연결될 **고객사 구매 ERP 두 곳**입니다. 시연 시나리오만 담은 mock이 아니라, 빈 상태에서 관리자가 기준정보를 등록하고 직원이 구매 업무를 하는 ERP 자체입니다. 두 ERP 모두 마이크로서비스로 구축됐다고 가정합니다. 두 회사는 서로 모르는 별개 회사이고, API 주소·인증 방식·문서 번호 체계·DB가 모두 다릅니다. 벤핏 서비스 자체는 이 폴더에 없습니다.
 
@@ -124,7 +124,7 @@ kind delete cluster --name mock-erp
   - 입고 수량은 미도착 수량으로 채웁니다.
 - 다른 서비스가 이벤트로 반영하는 결과(메일 발송 → RFQ 발송됨, 재고 반영 → 발주의 재고반영 수량)는 작업 직후 한 번 더 읽어 보여 줍니다.
 - 도담 입고처리는 검사 필수 사업장에서 검사 전인 입고를 "검사 대기"로 보여 주고, 검사 뒤에만 재고 반영 버튼을 냅니다(라인 상태 API의 `inspection_required`).
-- 팀원용 실행·사용 설명서(화면 캡처 포함): [docs/mock-erp-manual.pdf](docs/mock-erp-manual.pdf)
+- 팀원용 실행·사용 설명서(화면 캡처 포함): [docs/manuals/mock-erp-manual.pdf](../docs/manuals/mock-erp-manual.pdf). 원본 HTML은 `docs/manuals/src/mock-erp.html`입니다.
 
 ## 구조
 
