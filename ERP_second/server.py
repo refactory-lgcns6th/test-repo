@@ -154,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
         user = self.current_user(db)
         match path:
             case ["requests"]:
-                return erp.create_request(db, user, data), 201, None
+                return erp.save_request(db, user, data), 201, None
             case ["requests", key, ("review" | "approve") as action]:
                 return erp.transition(db, user, key, action), 200, None
             case ["requests", key, "rfqs"]:
@@ -176,6 +176,16 @@ class Handler(BaseHTTPRequestHandler):
             case ["requests", key, "orders"]:
                 return erp.issue_order(db, user, key, data), 201, None
         raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
+
+    def change_request(self, db, path, data):
+        match path:
+            case ["requests", key]:
+                user = self.current_user(db)
+                if self.command == "PATCH":
+                    return erp.save_request(db, user, data, key), 200, None
+                return erp.transition(db, user, key, "cancel"), 200, None
+        raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
+
 
     def handle_api(self, *, write=False):
         try:
@@ -203,11 +213,12 @@ class Handler(BaseHTTPRequestHandler):
             path = [unquote(part) for part in target.split("/")[1:]]
             if path[0] != "api":
                 raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
-            data = self.body() if write else None
+            data = self.body() if write and self.command != "DELETE" else None
             with closing(erp.connect(self.database)) as db:
                 if write:
                     with erp.transaction(db):
-                        response = self.post(db, path[1:], data)
+                        handler = self.post if self.command == "POST" else self.change_request
+                        response = handler(db, path[1:], data)
                 else:
                     db.execute("BEGIN")
                     response = (self.get(db, path[1:]), 200, None)
@@ -223,6 +234,13 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_api()
 
     def do_POST(self):
+        self.handle_api(write=True)
+
+
+    def do_PATCH(self):
+        self.handle_api(write=True)
+
+    def do_DELETE(self):
         self.handle_api(write=True)
 
 

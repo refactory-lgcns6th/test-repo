@@ -64,13 +64,14 @@ Pop-Location
 
 ## 구매 흐름
 
-아래 경로에는 `/api`를 붙입니다. 문서 응답의 `name`이 이후 호출의 ID입니다. 날짜는 `YYYY-MM-DD`, 수량은 1/1,000 단위의 정수, 단가는 통화 최소 단위, 세율은 bp입니다.
+아래 경로에는 `/api`를 붙입니다. 문서 응답의 `name`이 이후 호출의 ID입니다. 날짜는 `YYYY-MM-DD`, 수량은 1/1,000 단위의 정수, 단가는 통화 최소 단위, 세율은 bp입니다. 개(EA) 품목은 정수 수량만 입력하며, 길이(M)처럼 나눌 수 있는 단위는 소수 셋째 자리까지 입력할 수 있습니다.
 
 | 작업 | 경로 | 요청과 확인 |
 | --- | --- | --- |
 | 기준정보 | `GET /items`, `GET /suppliers` | 회사 품목과 활성 공급사·담당자 목록 |
 | 구매요청 | `POST /requests` | `transaction_date`, `schedule_date`, `reason`, `lines`의 `item_code`·`qty_milli`. 초기화로 등록된 `MR-1042`도 사용 가능 |
 | 요청·잔량 확인 | `GET /requests`, `GET /requests/{request}` | 요청 상세의 `lines`에 `qty_milli`, `ordered_milli`, `remaining_milli` 포함 |
+| 요청 수정·철회 | PATCH /requests/{request}, DELETE /requests/{request} | 작성자 본인의 접수 상태만 가능. 수정은 요청 생성 필드와 상세의 version을 전송. 철회한 요청은 별도 이력에서 조회 |
 | 검토와 승인 | `POST /requests/{request}/review`, `POST /requests/{request}/approve` | `park`로 검토하고 `choi`로 별도 승인. 같은 상태를 다시 요청하면 기존 결과 반환 |
 | RFQ | `GET`·`POST /requests/{request}/rfqs`, `GET /rfqs/{rfq}` | `suppliers`에 `vendor`·`contact_code` 지정. 원본 요청의 전체 라인이 RFQ에 연결됨 |
 | 견적 등록·비교 | `GET`·`POST /rfqs/{rfq}/quotes` | 신뢰할 수 있는 회신 데이터를 구매 담당자가 등록. 조회 결과에서 공급사별 조건과 RFQ·요청 원본 라인 확인 |

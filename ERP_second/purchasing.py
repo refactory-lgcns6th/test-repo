@@ -67,6 +67,12 @@ def iso_date(data, field):
     raise DomainError(f"{field} 날짜는 YYYY-MM-DD 형식이어야 합니다.")
 
 
+def require_quantity_unit(milli, unit):
+    if unit == "EA" and milli % 1000:
+        raise DomainError("단위가 개(EA)인 품목은 정수 수량만 입력할 수 있습니다.")
+    return milli
+
+
 def rows(data, field, *, item_type=dict):
     value = data.get(field)
     if not isinstance(value, list) or not 1 <= len(value) <= 100 or any(
@@ -113,27 +119,43 @@ def request_lines(db, company, key):
 def request_detail(db, user, key):
     request = dict(get_request(db, user, key))
     request["lines"] = request_lines(db, user["company_id"], key)
+    request["version"] = db.execute("""SELECT COALESCE(MAX(id),0) FROM audit_event
+        WHERE company_id=? AND entity='material_request' AND record_id=?""", (user["company_id"], key)).fetchone()[0]
     return request
 
 
-def create_request(db, user, data):
+def save_request(db, user, data, key=None):
     require_role(user, "requester")
     transaction_date = iso_date(data, "transaction_date")
     schedule_date = iso_date(data, "schedule_date")
     if schedule_date < transaction_date:
         raise DomainError("필요일은 요청일 이후여야 합니다.")
     company, plant, owner = scope(user)
-    key = f"MR-{uuid4().hex}"
-    db.execute("INSERT INTO material_request VALUES (?,?,?,?,?,?,?,'submitted')",
-               (company, key, plant, owner, transaction_date, schedule_date, text(data, "reason", 1000)))
+    reason = text(data, "reason", 1000)
+    before = None
+    if key is None:
+        key = f"MR-{uuid4().hex}"
+        db.execute("INSERT INTO material_request VALUES (?,?,?,?,?,?,?,'submitted')",
+                   (company, key, plant, owner, transaction_date, schedule_date, reason))
+    else:
+        current = request_detail(db, user, key)
+        if current["status"] != "submitted":
+            raise DomainError("접수 상태의 구매요청만 수정할 수 있습니다.", 409)
+        if integer(data, "version", 0) != current["version"]:
+            raise DomainError("다른 화면에서 요청이 변경됐습니다. 다시 열어 주세요.", 409)
+        before = current["status"]
+        db.execute("""UPDATE material_request SET transaction_date=?,schedule_date=?,reason=?
+            WHERE company_id=? AND name=?""", (transaction_date, schedule_date, reason, company, key))
+        db.execute("DELETE FROM material_request_item WHERE company_id=? AND parent=?", (company, key))
     for idx, line in enumerate(rows(data, "lines"), 1):
         item = text(line, "item_code")
         unit = db.execute("SELECT uom_code FROM item WHERE company_id=? AND code=?", (company, item)).fetchone()
         if not unit:
             raise DomainError("등록된 품목을 선택하세요.")
+        quantity = require_quantity_unit(integer(line, "qty_milli"), unit["uom_code"])
         db.execute("INSERT INTO material_request_item VALUES (?,?,?,?,?,?)",
-                   (company, key, idx, item, unit["uom_code"], integer(line, "qty_milli")))
-    audit(db, user, "material_request", key, None, "submitted", "registered")
+                   (company, key, idx, item, unit["uom_code"], quantity))
+    audit(db, user, "material_request", key, before, "submitted", "edited" if before else "registered")
     return request_detail(db, user, key)
 
 
@@ -142,6 +164,7 @@ def transition(db, user, key, action):
     role, before, after = {
         "review": ("buyer", "submitted", "reviewed"),
         "approve": ("approver", "reviewed", "approved"),
+        "cancel": ("requester", "submitted", "cancelled"),
     }[action]
     require_role(user, role)
     if request["status"] != after:
@@ -262,9 +285,10 @@ def register_quote(db, user, rfq, data):
         if rfq_idx not in originals:
             raise DomainError("RFQ에 포함된 라인을 선택하세요.")
         original = originals[rfq_idx]
+        offered = require_quantity_unit(integer(line, "offered_milli"), original["uom_code"])
         db.execute("INSERT INTO supplier_quotation_item VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                    (company, key, idx, rfq, rfq_idx, original["request_name"], original["request_idx"],
-                    integer(line, "offered_milli"), integer(line, "unit_minor", 0),
+                    offered, integer(line, "unit_minor", 0),
                     integer(line, "tax_bp", 0, 10000), iso_date(line, "delivery_on")))
     audit(db, user, "supplier_quotation", key, None, "registered", rfq)
     return next(quote for quote in quote_list(db, user, rfq) if quote["name"] == key)
@@ -338,7 +362,7 @@ def issue_order(db, user, key, data):
         raise DomainError("요청에 연결된 유효한 견적을 선택하세요.", 409)
     quantities = unique([(integer(line, "quote_idx"), integer(line, "qty_milli"))
                          for line in rows(data, "lines")], "quote_idx")
-    remaining = {line["idx"]: line["remaining_milli"] for line in request_lines(db, company, key)}
+    originals = {line["idx"]: line for line in request_lines(db, company, key)}
     offers = {line["idx"]: line for line in db.execute("""SELECT l.*, COALESCE(SUM(p.qty_milli),0) AS used_milli
         FROM supplier_quotation_item l LEFT JOIN (
             purchase_order_item p JOIN purchase_order h ON (h.company_id,h.name)=(p.company_id,p.parent)
@@ -352,7 +376,9 @@ def issue_order(db, user, key, data):
         line = offers.get(quote_idx)
         if not line:
             raise DomainError("견적에 포함된 라인을 선택하세요.")
-        if quantity > min(remaining[line["request_idx"]], line["offered_milli"] - line["used_milli"]):
+        original = originals[line["request_idx"]]
+        require_quantity_unit(quantity, original["uom_code"])
+        if quantity > min(original["remaining_milli"], line["offered_milli"] - line["used_milli"]):
             raise DomainError("요청 잔량 또는 견적 잔량을 초과했습니다.", 409)
         db.execute("""INSERT INTO purchase_order_item(company_id,parent,idx,quote,quote_idx,request_name,
             request_idx,qty_milli,unit_minor,tax_bp,delivery_on) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",

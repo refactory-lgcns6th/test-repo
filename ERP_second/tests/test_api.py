@@ -336,3 +336,70 @@ class PurchasingAPI(TestCase):
         rfq = self.open_rfq(self.request)
         message = self.call(self.park, "/rfqs/" + rfq["name"] + "/mail/V01/draft", {})
         self.assertEqual(message["state"], "draft")
+
+    def test_ea_requires_whole_units_and_metres_allow_fractional_quantities(self):
+        with closing(erp.connect(self.database)) as db:
+            db.execute("INSERT INTO item VALUES ('C01','CABLE','케이블','시연','M')")
+        payload = self.request_data()
+        payload["lines"] = [
+            {"item_code": "VALVE", "qty_milli": 1500},
+            {"item_code": "CABLE", "qty_milli": 2250},
+        ]
+        result = self.call(self.kim, "/requests", payload, 400)
+        self.assertIn("정수", result["error"])
+        payload["lines"][0]["qty_milli"] = 2000
+        raised = self.call(self.kim, "/requests", payload, 201)
+        request = "/requests/" + raised["name"]
+        rfq = self.open_rfq(request)
+        quote_path = "/rfqs/" + rfq["name"] + "/quotes"
+        terms = self.quote_data("V01", "V01-OFFER", 120000, 4000, 5, offered=1500)
+        terms["lines"][1]["offered_milli"] = 2250
+        self.assertIn("정수", self.call(self.park, quote_path, terms, 400)["error"])
+        self.assertEqual(self.call(self.park, quote_path), [])
+        terms["lines"][0]["offered_milli"] = 2000
+        quote = self.call(self.park, quote_path, terms, 201)
+        order_path = request + "/orders"
+        order = {"quote": quote["name"], "lines": [
+            {"quote_idx": 1, "qty_milli": 1500}, {"quote_idx": 2, "qty_milli": 1250},
+        ]}
+        self.assertIn("정수", self.call(self.park, order_path, order, 400)["error"])
+        self.assertEqual(self.call(self.park, order_path), [])
+        order["lines"][0]["qty_milli"] = 1000
+        posted = self.call(self.park, order_path, order, 201)
+        self.assertEqual([line["qty_milli"] for line in posted["lines"]], [1000, 1250])
+        remaining = self.call(self.kim, request)["lines"]
+        self.assertEqual([line["remaining_milli"] for line in remaining], [1000, 1000])
+
+
+    def test_request_crud_is_scoped_to_the_owner_and_submitted_state(self):
+        created = self.call(self.kim, "/requests", self.request_data(), 201)
+        path = "/requests/" + created["name"]
+        edit = {**self.request_data(), "version": created["version"], "reason": "납기와 수량 조정"}
+        edit["lines"][0]["qty_milli"] = 9000
+        self.call(self.park, path, edit, 403, method="PATCH")
+        self.call(self.park, path, expected=403, method="DELETE")
+        colleague = self.client("C01/IC/lee")
+        self.call(colleague, path, edit, 404, method="PATCH")
+        self.call(colleague, path, expected=404, method="DELETE")
+
+        invalid = {**edit, "lines": [edit["lines"][0], {"item_code": "PRIVATE", "qty_milli": 1000}]}
+        self.call(self.kim, path, invalid, 400, method="PATCH")
+        self.assertEqual(self.call(self.kim, path), created)
+        updated = self.call(self.kim, path, edit, method="PATCH")
+        self.assertEqual(updated["reason"], "납기와 수량 조정")
+        self.assertEqual(updated["lines"][0]["qty_milli"], 9000)
+        self.assertGreater(updated["version"], created["version"])
+        self.call(self.kim, path, edit, 409, method="PATCH")
+
+        cancelled = self.call(self.kim, path, method="DELETE")
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertEqual(self.call(self.kim, path, method="DELETE"), cancelled)
+        self.assertEqual(self.call(self.kim, path)["lines"], updated["lines"])
+        self.call(self.park, path + "/review", {}, 409)
+        self.call(self.kim, path, {**edit, "version": cancelled["version"]}, 409, method="PATCH")
+        self.call(self.park, self.request + "/review", {})
+        self.call(self.kim, self.request, edit, 409, method="PATCH")
+        self.call(self.kim, self.request, expected=409, method="DELETE")
+        with closing(erp.connect(self.database)) as db:
+            events = db.execute("SELECT reason FROM audit_event WHERE record_id=? ORDER BY id", (created["name"],))
+            self.assertEqual([row[0] for row in events], ["registered", "edited", "cancel"])
