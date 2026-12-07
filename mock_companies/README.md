@@ -1,11 +1,16 @@
 # mock 회사 ERP (마이크로서비스)
 
-벤핏이 연결될 **고객사 ERP 두 곳**을 흉내 낸 로컬 시연 환경입니다. 두 회사는 서로 모르는 별개 회사이고, API 주소·인증 방식·문서 번호 체계·DB가 모두 다릅니다. 벤핏 서비스 자체는 이 폴더에 없고, 벤핏 팀은 각 회사의 게이트웨이 주소로만 붙습니다.
+벤핏이 연결될 **고객사 ERP 두 곳**을 흉내 낸 로컬 시연 환경입니다. 두 ERP 모두 마이크로서비스로 구축됐다고 가정합니다. 두 회사는 서로 모르는 별개 회사이고, API 주소·인증 방식·문서 번호 체계·DB가 모두 다릅니다. 벤핏 서비스 자체는 이 폴더에 없습니다.
 
-| 회사 (가상) | ERP 모델 | 게이트웨이 | 서비스 |
-| --- | --- | --- | --- |
-| **가람디스플레이** `garam/` | 신규 B안 (Odoo 참고, 상태 전환형) | `http://127.0.0.1:8101/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
-| **도담푸드** `dodam/` | K-ERP 참고 모델 (청구품의 → 발주 → 입고·검사·재고) | `http://127.0.0.1:8201/erp` | 기준정보 8211 · 구매 8212 · 입고 8213 |
+회사마다 입구가 둘입니다.
+
+- **Ven:Fit 외부 API (gateway)**: 벤핏이 붙는 유일한 주소입니다. [대응표](docs/venfit-integration.md)에 있는 경로만 열고, 발주 확정·승인·입고 같은 ERP 내부 업무는 404로 막습니다.
+- **직원용 진입점 (web)**: 회사 직원이 쓰는 입구입니다. 모든 업무 경로를 내부 서비스로 넘깁니다.
+
+| 회사 (가상) | ERP 모델 | Ven:Fit 외부 API | 직원용 | 서비스 |
+| --- | --- | --- | --- | --- |
+| **가람디스플레이** `garam/` | 신규 B안 (Odoo 참고, 상태 전환형) | `http://127.0.0.1:8101/api` | `http://127.0.0.1:8100/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
+| **도담푸드** `dodam/` | K-ERP 참고 모델 (청구품의 → 발주 → 입고·검사·재고) | `http://127.0.0.1:8201/erp` | `http://127.0.0.1:8200/erp` | 기준정보 8211 · 구매 8212 · 입고 8213 |
 
 회사·거래처·사업자번호·이메일은 모두 가상 데이터입니다. ERP_first(기존 시연), ERP_second(A안)와는 독립적으로 동작합니다.
 
@@ -17,16 +22,16 @@ Python 3.11 이상만 있으면 됩니다. 외부 패키지가 없어서 `pip in
 python -B mock_companies\run.py --reset
 ```
 
-`--reset`은 DB를 지우고 시드부터 다시 만듭니다. 이어서 실행할 때는 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다. DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
+`--reset`은 DB를 지우고 시드부터 다시 만듭니다. 이어서 실행할 때는 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
 
-테스트는 서비스 8개를 빈 포트에 띄워 게이트웨이를 거쳐 시나리오를 돌립니다.
+테스트는 서비스 10개를 빈 포트에 띄워 시나리오를 돌립니다. 벤핏이 하는 단계는 Ven:Fit 외부 API로, ERP 담당자가 하는 단계는 직원용 진입점으로 부릅니다.
 
 ```bat
 cd mock_companies
 python -B -m unittest discover -s tests -t . -v
 ```
 
-Docker로 띄우려면 `mock_companies` 폴더에서 `docker compose up --build`를 실행합니다. 회사마다 네트워크가 분리되어 있어 바깥에는 게이트웨이 포트(8101, 8201)만 열립니다.
+Docker로 띄우려면 `mock_companies` 폴더에서 `docker compose up --build`를 실행합니다. 이미지는 서비스마다 하나씩(`mock-erp/{회사}-{서비스}:dev`, 10개) 만들고, 각 이미지에는 그 서비스 코드만 들어갑니다. 회사마다 네트워크가 분리되어 있어 바깥에는 Ven:Fit API(8101, 8201)와 직원용(8100, 8200) 포트만 열립니다.
 
 ## 구조
 
@@ -35,17 +40,19 @@ mock_companies/
 ├─ run.py              실행기 (전체 / 회사별 / 서비스 하나)
 ├─ kit/web.py          두 회사가 함께 쓰는 작은 HTTP·SQLite 도구 (표준 라이브러리)
 ├─ garam/              가람디스플레이
-│  ├─ gateway.py       X-Api-Key 검사, /api/{master|purchase|mail}/... 라우팅
+│  ├─ gateway/         Ven:Fit 외부 API. X-Api-Key 검사, 대응표 경로만 /api/{master|purchase|mail}/... 로 넘김
+│  ├─ web/             직원용 진입점. 모든 업무 경로를 내부 서비스로 넘김
 │  ├─ master/          조직·사용자·거래처·품목·단가·예시 재고
 │  ├─ purchase/        구매요청 → 공급사별 RFQ → 회신 견적 → 추천 견적 수신 → 발주 전환
 │  └─ mail/            견적요청 메일 초안·발송 승인·로컬 발송 큐
 ├─ dodam/              도담푸드
-│  ├─ gateway.py       Bearer 토큰 검사, /erp/{master|purchase|receiving}/... 라우팅
+│  ├─ gateway/         Ven:Fit 외부 API. Bearer 토큰 검사, 대응표 경로만 /erp/{master|purchase|receiving}/... 로 넘김
+│  ├─ web/             직원용 진입점. 모든 업무 경로를 내부 서비스로 넘김
 │  ├─ master/          사업장·사번 권한·품목·거래처·단가 이력·구매 단계 설정
 │  ├─ purchase/        청구품의 → 발주(단가 출처 4종) + 추천 견적 접수함
 │  └─ receiving/       입고의뢰 → 입고 → 검사 → 재고 반영
 ├─ tests/              게이트웨이 경유 E2E 테스트
-├─ Dockerfile          회사 하나의 코드만 담는 이미지 (ARG COMPANY)
+├─ Dockerfile          서비스 하나의 코드만 담는 이미지 (ARG COMPANY, SERVICE)
 └─ docker-compose.yml  회사별 네트워크 분리
 ```
 
@@ -67,6 +74,8 @@ mock_companies/
 | `C01/IC/choi` | approver | 인천 구매 승인 |
 | `C01/PT/lee` | buyer | 다른 사업장 (평택). 인천 요청이 안 보여야 함 |
 | `C02/IC/han` | buyer | 다른 회사 (가람소재). 인천 요청이 안 보여야 함 |
+
+아래 경로는 직원용(8100)에서 모두 열리고, Ven:Fit 외부 API(8101)에서는 [대응표](docs/venfit-integration.md) 경로만 열립니다.
 
 시드 구매요청 `PR-1042`: 버터플라이 밸브 DN30 10개 + 가스켓 DN30 20개, 상태 `10 등록`.
 
@@ -100,6 +109,8 @@ curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0
 | `E3001` 자재팀 | 입고의뢰·입고·재고 반영 |
 | `E3002` 품질팀 | 입고검사 |
 | `E9001` 안성 구매 | 인천 권한 없음 (안성 AS 사업장만) |
+
+아래 경로는 직원용(8200)에서 모두 열리고, Ven:Fit 외부 API(8201)에서는 [대응표](docs/venfit-integration.md) 경로만 열립니다.
 
 시드 청구품의 `QP20261201001`(승인 완료): 위생 밸브 SV-50 10개 + 페룰 가스켓 FG-50 20개. 인천은 입고의뢰 없이 입고하고 검사는 필수, 안성은 입고의뢰가 필수이고 검사는 생략입니다.
 

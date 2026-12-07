@@ -1,4 +1,7 @@
-"""도담푸드(K-ERP형): 권한, 단가 출처, 잔량 세 가지, 검사 필수·과입고 규칙을 게이트웨이 경유로 확인한다."""
+"""도담푸드(K-ERP형): 권한, 단가 출처, 잔량 세 가지, 검사 필수·과입고 규칙을 확인한다.
+
+Ven:Fit 이 하는 일은 외부 API(gateway)로, ERP 담당자가 하는 일은 직원용 진입점(web)으로 부른다.
+"""
 import unittest
 
 from tests.support import Client, start
@@ -11,22 +14,30 @@ class DodamFlowTest(unittest.TestCase):
     def setUpClass(cls):
         env = start()
         cls.api = Client(env["dodam"], {"Authorization": "Bearer dodam-demo-token"})
+        cls.web = Client(env["dodam_web"], {})
 
     def as_(self, emp, m, p, b=None):
+        return self.web(m, p, b, X_Emp_No=emp)
+
+    def vf(self, emp, m, p, b=None):
         return self.api(m, p, b, X_Emp_No=emp)
 
     def buyer(self, *a): return self.as_("E2001", *a)
+    def vf_buyer(self, *a): return self.vf("E2001", *a)
 
     def test_1_permissions(self):
-        self.assertEqual(self.as_("E2001", "GET", f"/purchase/sites/IC/approval-requests/{REQ}")[0], 200)
-        self.assertEqual(self.as_("E9001", "GET", f"/purchase/sites/IC/approval-requests/{REQ}")[0], 403, "안성 사번은 인천 품의를 못 봄")
+        self.assertEqual(self.vf("E2001", "GET", f"/purchase/sites/IC/approval-requests/{REQ}")[0], 200)
+        self.assertEqual(self.vf("E9001", "GET", f"/purchase/sites/IC/approval-requests/{REQ}")[0], 403, "안성 사번은 인천 품의를 못 봄")
         self.assertEqual(self.as_("E1001", "POST", "/purchase/sites/IC/purchase-orders", {"vendor_code": "V100", "lines": []})[0], 403, "생산팀은 발주 권한 없음")
         self.assertEqual(self.api("GET", f"/purchase/sites/IC/approval-requests/{REQ}", X_Emp_No="E2001", Authorization="Bearer x")[0], 401)
-        st, me = self.as_("E3001", "GET", "/master/sites/IC/me")
+        st, me = self.vf("E3001", "GET", "/master/sites/IC/me")
         self.assertIn({"menu": "RCV", "action": "post"}, me["permissions"])
+        for m, p in (("POST", "/purchase/sites/IC/purchase-orders"), ("POST", f"/purchase/sites/IC/approval-requests/{REQ}/approve"),
+                     ("POST", "/receiving/sites/IC/receipts"), ("GET", "/purchase/internal/orders/IC/x/lines/1")):
+            self.assertEqual(self.vf("E2001", m, p, {})[0], 404, f"Ven:Fit 대응표 밖 경로: {m} {p}")
 
     def test_2_request_lifecycle(self):
-        st, r = self.as_("E1001", "POST", "/purchase/sites/IC/approval-requests", {"reason": "예비품", "need_by": "2026-12-20", "lines": [{"item_code": "CL-50", "qty": 4}], "submit": True})
+        st, r = self.vf("E1001", "POST", "/purchase/sites/IC/approval-requests", {"reason": "예비품", "need_by": "2026-12-20", "lines": [{"item_code": "CL-50", "qty": 4}], "submit": True})
         self.assertEqual((st, r["approval_state"]), (201, "submitted"), r)
         no = r["request_no"]
         self.assertEqual(self.as_("E1001", "POST", f"/purchase/sites/IC/approval-requests/{no}/approve", {})[0], 403)
@@ -44,10 +55,10 @@ class DodamFlowTest(unittest.TestCase):
         body = {"handoff_key": "vf-1", "request_no": REQ, "selection_reason": "V100 납기 충족", "offers": [
             {"rank": 1, "vendor_code": "V100", "vendor_name": "한맥위생", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 95000, "delivery_on": "2026-12-15"}]},
             {"rank": 2, "vendor_code": "V200", "vendor_name": "청솔기계", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 93000, "delivery_on": "2026-12-21"}]}]}
-        st, inbox = self.buyer("POST", "/purchase/sites/IC/quote-inbox", body)
+        st, inbox = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)
         self.assertEqual((st, len(inbox["offers"])), (201, 2), inbox)
-        self.assertEqual(self.buyer("POST", "/purchase/sites/IC/quote-inbox", body)[1]["replay"], True)
-        self.assertEqual(self.buyer("GET", f"/purchase/sites/IC/purchase-orders?request_no={REQ}")[1], [])
+        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)[1]["replay"], True)
+        self.assertEqual(self.vf_buyer("GET", f"/purchase/sites/IC/purchase-orders?request_no={REQ}")[1], [])
 
         # 단가 출처 규칙
         def po(lines, vendor="V100"):

@@ -14,6 +14,8 @@
 | 요청 키 | `PR-1042` (숫자 ID에 접두어) | `QP20261201001` (품의번호) |
 | 요청 상태 | `status.code` 10 등록 → 20 검토 완료 → 30 구매 승인 | `approval_state` draft → submitted → approved / rejected, 종결은 `closed` 따로 |
 
+**외부 API는 아래 대응표의 경로만 엽니다.** 그 밖의 경로(검토·승인, RFQ 생성, 회신 견적 등록, 발주 확정·취소, 발주 등록, 입고 등)는 Ven:Fit 외부 API에서 `404`입니다. 그런 업무는 회사 직원이 직원용 진입점(가람 8100, 도담 8200)으로 합니다. 허용 목록은 `garam/gateway/app.py`, `dodam/gateway/app.py`의 `VENFIT_ROUTES`에 있습니다.
+
 ## 수행계획서 v0.9 사용 흐름과 대응
 
 | 벤핏이 하는 일 | 가람디스플레이 | 도담푸드 |
@@ -25,9 +27,12 @@
 | 구매 이력·직전 단가 | `GET /purchase/purchase-history?item=` | `GET /purchase/sites/IC/purchase-history?item=` |
 | **2번 PR 등록** (쓰기 ①) | `POST /purchase/purchase-requests` 요청자 계정으로 | `POST /purchase/sites/IC/approval-requests` 요청자 사번으로 (`submit: true`면 상신까지) |
 | 요청 목록·상세, 품목별 잔량 | `GET /purchase/purchase-requests[/{key}]` → `lines[].requested/ordered/remaining` | `GET /purchase/sites/IC/approval-requests[/{no}]` → `lines[].requested/ordered/remaining` |
-| 견적요청 메일 | 회사 메일 서비스 사용 가능: `POST /mail/documents` → `approve` → `dispatch` | 회사 ERP에 메일 기능 없음 (벤핏 쪽에서 처리) |
+| 견적요청 메일 | 회사 메일 서비스 사용 가능: `POST /mail/documents` → `GET /mail/documents/{id}` → `approve` → `dispatch` (초안 수정 `PUT`은 직원용에서만) | 회사 ERP에 메일 기능 없음 (벤핏 쪽에서 처리) |
+| 추천 견적에 넣을 견적 ID | `GET /purchase/purchase-requests/{key}/offers` (회신 견적 비교) | (견적 내용 자체를 보내므로 필요 없음) |
 | **15번 추천 견적 전송** (쓰기 ②) | `POST /purchase/quote-handoffs` (회사 ERP에 등록된 견적 ID를 순위대로) | `POST /purchase/sites/IC/quote-inbox` (견적 내용 자체를 순위대로) |
 | 발주 결과 조회 | `GET /purchase/purchase-requests/{key}`의 `documents[].state == purchase` | `GET /purchase/sites/IC/purchase-orders?request_no=` |
+| PR 상신 | (등록 즉시 `10 등록`) | `POST /purchase/sites/IC/approval-requests/{no}/submit` |
+| 보낸 추천 견적 조회 | `GET /purchase/quote-handoffs` | `GET /purchase/sites/IC/quote-inbox` |
 
 두 회사 모두 추천 견적을 받아도 **발주는 만들지 않습니다.** 발주는 각 회사 ERP에서 구매 담당자가 확정합니다.
 

@@ -1,12 +1,15 @@
-# 회사 하나의 코드만 담는 이미지. 표준 라이브러리만 쓰므로 pip 설치가 없다.
-#   docker build --build-arg COMPANY=garam -t mock-erp/garam .
+# 서비스 하나의 코드만 담는 이미지. 서비스마다 따로 빌드·배포한다.
+#   docker build --build-arg COMPANY=garam --build-arg SERVICE=purchase -t mock-erp/garam-purchase:dev .
 FROM python:3.12-slim
 ARG COMPANY
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MOCK_ERP_DATA=/data
+ARG SERVICE
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MOCK_ERP_DATA=/data MOCK_ERP_SERVICE=${COMPANY}.${SERVICE}
 WORKDIR /app
 COPY kit/ kit/
 COPY run.py .
-COPY ${COMPANY}/ ${COMPANY}/
+COPY ${COMPANY}/__init__.py ${COMPANY}/common.py ${COMPANY}/
+COPY ${COMPANY}/${SERVICE}/ ${COMPANY}/${SERVICE}/
 RUN useradd -r -u 10001 erp && mkdir -p /data && chown erp /data
 USER erp
 VOLUME ["/data"]
+CMD ["python", "-B", "run.py", "--host", "0.0.0.0"]

@@ -1,0 +1,37 @@
+"""도담푸드의 Ven:Fit 전용 외부 API. 회사 밖(Ven:Fit)은 이 주소 하나만 안다.
+
+Ven:Fit 대응표(docs/venfit-integration.md)에 있는 경로만 연다. 발주 등록·승인·입고 같은
+ERP 내부 업무는 직원용 web 서비스로만 들어온다.
+
+인증: Authorization: Bearer <회사가 발급한 토큰> + X-Emp-No (사번)
+"""
+import hmac
+import re
+
+from dodam.common import TOKEN, URLS
+from kit.web import HttpError, make_gateway
+
+VENFIT_ROUTES = [(m, re.compile(p)) for m, p in (
+    ("GET", r"/master/sites/[^/]+/(items|me|vendors|prices)"),
+    ("GET", r"/purchase/sites/[^/]+/purchase-history"),
+    ("GET", r"/purchase/sites/[^/]+/approval-requests(/[^/]+)?"),
+    ("POST", r"/purchase/sites/[^/]+/approval-requests"),
+    ("POST", r"/purchase/sites/[^/]+/approval-requests/[^/]+/submit"),
+    ("GET", r"/purchase/sites/[^/]+/quote-inbox"),
+    ("POST", r"/purchase/sites/[^/]+/quote-inbox"),
+    ("GET", r"/purchase/sites/[^/]+/purchase-orders"),
+)]
+
+
+def authorize(req):
+    if req.params.get("prefix") != "erp":
+        raise HttpError(404, "경로 없음")
+    auth = req.header("Authorization") or ""
+    if not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:], TOKEN):
+        raise HttpError(401, "Authorization: Bearer 토큰이 없거나 틀렸습니다.")
+    path = f"/{req.params['svc']}/{req.params.get('rest', '')}".rstrip("/")
+    if not any(m == req.method and p.fullmatch(path) for m, p in VENFIT_ROUTES):
+        raise HttpError(404, "경로 없음")
+
+
+app = make_gateway("dodam-gateway", URLS, authorize, ("X-Emp-No",))

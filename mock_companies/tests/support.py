@@ -1,4 +1,4 @@
-"""테스트용: 서비스 8개를 빈 포트와 임시 DB로 이 프로세스 안에서 띄운다.
+"""테스트용: 서비스 10개를 빈 포트와 임시 DB로 이 프로세스 안에서 띄운다.
 
 모듈이 import 될 때 서비스 주소를 읽으므로, 환경변수를 먼저 정한 뒤 import 한다.
 """
@@ -34,14 +34,17 @@ def start() -> dict:
         company, svc = name.split(".")
         ports[name] = _free_port()
         os.environ[f"{company.upper()}_{svc.upper()}_URL"] = f"http://127.0.0.1:{ports[name]}"
-        if svc != "gateway":
+        if svc not in ("gateway", "web"):
             os.environ[f"{company.upper()}_{svc.upper()}_DB"] = str(data / f"{name}.sqlite3")
     import importlib
     from kit.web import serve
     for name, (module, _) in SERVICES.items():
         serve(importlib.import_module(module).app, "127.0.0.1", ports[name], background=True)
+    # garam/dodam = Ven:Fit 이 붙는 외부 API, *_web = 회사 직원용 진입점
     _started = {"garam": f"http://127.0.0.1:{ports['garam.gateway']}/api",
-                "dodam": f"http://127.0.0.1:{ports['dodam.gateway']}/erp", "data": data}
+                "dodam": f"http://127.0.0.1:{ports['dodam.gateway']}/erp",
+                "garam_web": f"http://127.0.0.1:{ports['garam.web']}/api",
+                "dodam_web": f"http://127.0.0.1:{ports['dodam.web']}/erp", "data": data}
     return _started
 
 
