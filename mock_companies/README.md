@@ -1,0 +1,128 @@
+# mock 회사 ERP (마이크로서비스)
+
+벤핏이 연결될 **고객사 ERP 두 곳**을 흉내 낸 로컬 시연 환경입니다. 두 회사는 서로 모르는 별개 회사이고, API 주소·인증 방식·문서 번호 체계·DB가 모두 다릅니다. 벤핏 서비스 자체는 이 폴더에 없고, 벤핏 팀은 각 회사의 게이트웨이 주소로만 붙습니다.
+
+| 회사 (가상) | ERP 모델 | 게이트웨이 | 서비스 |
+| --- | --- | --- | --- |
+| **가람디스플레이** `garam/` | 신규 B안 (Odoo 참고, 상태 전환형) | `http://127.0.0.1:8101/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
+| **도담푸드** `dodam/` | K-ERP 참고 모델 (청구품의 → 발주 → 입고·검사·재고) | `http://127.0.0.1:8201/erp` | 기준정보 8211 · 구매 8212 · 입고 8213 |
+
+회사·거래처·사업자번호·이메일은 모두 가상 데이터입니다. ERP_first(기존 시연), ERP_second(A안)와는 독립적으로 동작합니다.
+
+## 실행 (Windows cmd 기준)
+
+Python 3.11 이상만 있으면 됩니다. 외부 패키지가 없어서 `pip install`이 필요 없습니다. 저장소 루트에서 실행합니다.
+
+```bat
+python -B mock_companies\run.py --reset
+```
+
+`--reset`은 DB를 지우고 시드부터 다시 만듭니다. 이어서 실행할 때는 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다. DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
+
+테스트는 서비스 8개를 빈 포트에 띄워 게이트웨이를 거쳐 시나리오를 돌립니다.
+
+```bat
+cd mock_companies
+python -B -m unittest discover -s tests -t . -v
+```
+
+Docker로 띄우려면 `mock_companies` 폴더에서 `docker compose up --build`를 실행합니다. 회사마다 네트워크가 분리되어 있어 바깥에는 게이트웨이 포트(8101, 8201)만 열립니다.
+
+## 구조
+
+```
+mock_companies/
+├─ run.py              실행기 (전체 / 회사별 / 서비스 하나)
+├─ kit/web.py          두 회사가 함께 쓰는 작은 HTTP·SQLite 도구 (표준 라이브러리)
+├─ garam/              가람디스플레이
+│  ├─ gateway.py       X-Api-Key 검사, /api/{master|purchase|mail}/... 라우팅
+│  ├─ master/          조직·사용자·거래처·품목·단가·예시 재고
+│  ├─ purchase/        구매요청 → 공급사별 RFQ → 회신 견적 → 추천 견적 수신 → 발주 전환
+│  └─ mail/            견적요청 메일 초안·발송 승인·로컬 발송 큐
+├─ dodam/              도담푸드
+│  ├─ gateway.py       Bearer 토큰 검사, /erp/{master|purchase|receiving}/... 라우팅
+│  ├─ master/          사업장·사번 권한·품목·거래처·단가 이력·구매 단계 설정
+│  ├─ purchase/        청구품의 → 발주(단가 출처 4종) + 추천 견적 접수함
+│  └─ receiving/       입고의뢰 → 입고 → 검사 → 재고 반영
+├─ tests/              게이트웨이 경유 E2E 테스트
+├─ Dockerfile          회사 하나의 코드만 담는 이미지 (ARG COMPANY)
+└─ docker-compose.yml  회사별 네트워크 분리
+```
+
+설계 원칙은 다음과 같습니다.
+
+- **서비스마다 DB 하나.** 원본 DDL에서 다른 서비스 테이블을 가리키던 FK는 지우고, 앱이 그 서비스의 내부 API로 확인합니다. 같은 서비스 안의 FK는 그대로 둡니다.
+- **내부 API는 밖으로 안 나갑니다.** `/internal/...` 경로는 회사 안 서비스끼리만 부르고, 게이트웨이가 404로 막습니다.
+- **재시도에 안전합니다.** 추천 견적 수신·메일 발송 승인은 승인 키로, 재고 반영은 입고 번호로 중복을 막습니다. 같은 키로 다시 보내면 처음 결과를 돌려줍니다.
+- **수량은 1/1000 단위 정수, 금액은 원 단위 정수.** 응답에는 사람이 읽는 수량(`requested`, `remaining` 등)과 정수값(`*_milli`)을 같이 줍니다.
+
+## 가람디스플레이 (B형)
+
+헤더 두 개가 필요합니다: `X-Api-Key: garam-demo-key`, `X-Erp-User: 회사/사업장/로그인`.
+
+| 계정 | 역할 | 용도 |
+| --- | --- | --- |
+| `C01/IC/kim` | requester | 인천 설비팀. 본인 요청만 보임 |
+| `C01/IC/park` | buyer | 인천 구매. 검토, RFQ, 견적, 추천 견적 수신, 발주 |
+| `C01/IC/choi` | approver | 인천 구매 승인 |
+| `C01/PT/lee` | buyer | 다른 사업장 (평택). 인천 요청이 안 보여야 함 |
+| `C02/IC/han` | buyer | 다른 회사 (가람소재). 인천 요청이 안 보여야 함 |
+
+시드 구매요청 `PR-1042`: 버터플라이 밸브 DN30 10개 + 가스켓 DN30 20개, 상태 `10 등록`.
+
+| 작업 | 경로 (`/api` 뒤) |
+| --- | --- |
+| 구매요청 목록·상세 (품목별 요청·발주·잔량) | `GET /purchase/purchase-requests`, `GET /purchase/purchase-requests/PR-1042` |
+| 구매요청 등록 | `POST /purchase/purchase-requests` `{need_by, reason, lines:[{item_code, qty}]}` |
+| 검토 (buyer) / 승인 (approver) | `POST /purchase/purchase-requests/{key}/review`, `/approve` |
+| 공급사별 RFQ 문서 생성 | `POST /purchase/purchase-requests/{key}/rfqs` `{suppliers:[{supplier:"V01"}, {supplier:"V02"}]}` |
+| 메일 초안 → 수정 → 승인 → 발송 | `POST /mail/documents {order_id}`, `PUT /mail/documents/{id}`, `POST .../approve {approval_key, revision}`, `POST .../dispatch {outcome}` |
+| 회신 견적 등록 / 비교 | `POST /purchase/purchase-orders/{id}/offers`, `GET /purchase/purchase-requests/{key}/offers` |
+| **추천 견적 수신** (발주 안 만듦) | `POST /purchase/quote-handoffs` `{request_key, approval_key, selection_reason, offer_ids:[1순위, 2순위]}` |
+| 발주 확정 (ERP 구매 담당자) / 취소 | `POST /purchase/purchase-orders/{id}/award {offer_id, lines:[{order_line, qty}]}`, `/cancel` |
+| 기준정보·발주 이력 | `GET /master/items`, `/master/suppliers`, `/master/prices?item=&on=`, `GET /purchase/purchase-history?item=` |
+
+cmd에서 확인하는 예:
+
+```bat
+curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
+```
+
+## 도담푸드 (K-ERP형)
+
+헤더 두 개가 필요합니다: `Authorization: Bearer dodam-demo-token`, `X-Emp-No: 사번`. 사업장은 경로에 들어갑니다(`/sites/IC/...`). 권한은 사번 × 사업장 × 메뉴 × 행위로 판단합니다.
+
+| 사번 | 인천(IC) 권한 |
+| --- | --- |
+| `E1001` 생산팀 | 청구품의 등록·조회 |
+| `E2001` 구매팀 | 청구품의 조회, 발주 등록·조회·종결, 추천 견적 접수, 기준정보 조회 |
+| `E2002` 구매 승인 | 청구품의 승인·반려·종결 |
+| `E3001` 자재팀 | 입고의뢰·입고·재고 반영 |
+| `E3002` 품질팀 | 입고검사 |
+| `E9001` 안성 구매 | 인천 권한 없음 (안성 AS 사업장만) |
+
+시드 청구품의 `QP20261201001`(승인 완료): 위생 밸브 SV-50 10개 + 페룰 가스켓 FG-50 20개. 인천은 입고의뢰 없이 입고하고 검사는 필수, 안성은 입고의뢰가 필수이고 검사는 생략입니다.
+
+| 작업 | 경로 (`/erp` 뒤) |
+| --- | --- |
+| 청구품의 목록·상세 (요청·발주·잔량) | `GET /purchase/sites/IC/approval-requests`, `.../approval-requests/{no}` |
+| 청구품의 등록·상신·승인·반려·종결 | `POST /purchase/sites/IC/approval-requests`, `.../{no}/submit`, `/approve`, `/reject`, `/close {reason}` |
+| **추천 견적 접수** (발주 안 만듦) | `POST /purchase/sites/IC/quote-inbox` `{handoff_key, request_no, selection_reason, offers:[...]}` |
+| 발주 (단가 출처 `item`·`vendor`·`last_item`·`last_vendor`) | `POST /purchase/sites/IC/purchase-orders`, `GET .../purchase-orders/{no}`, `/cancel`, `/close` |
+| 입고의뢰·입고·검사·재고 반영 | `POST /receiving/sites/IC/advices`, `/receipts`, `/receipts/{po}/{line}/{gr}/inspection`, `.../post` |
+| 발주 라인 단계별 수량 | `GET /receiving/sites/IC/orders/{po}/lines/{line}/status` |
+| 기준정보·발주 이력 | `GET /master/sites/IC/items`, `/vendors`, `/prices?item=&on=`, `/me`, `GET /purchase/sites/IC/purchase-history` |
+
+```bat
+curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://127.0.0.1:8201/erp/purchase/sites/IC/approval-requests/QP20261201001
+```
+
+K-ERP 참고 DDL이 막지 못하던 규칙을 앱에서 강제합니다: 과입고 금지, 입고의뢰 필수 설정, 검사 필수 설정에서 검사 전 재고 반영 금지, 재고 중복 반영 금지, 단가 버전의 품목·거래처·유효기간 일치, 직전단가의 품목·거래처 일치, 종결된 문서의 후속 입력 금지. 공백 종결 사유도 거절합니다.
+
+## 원본 모델과 다른 점
+
+- **가람:** 메일·첨부는 메일 서비스, `code_detail`(구매요청 상태 코드)은 구매 서비스로 옮겼습니다. 사람 이름 칸(`member.name`)과 견적 수신 시각, 발주 확정자 칸을 더했습니다.
+- **도담:** K-ERP 참고 모델에는 견적 테이블이 없어서, 벤핏의 15번 단계(추천 견적 전송)가 들어갈 자리로 `quote_inbox`(+`quote_inbox_line`)를 더했습니다. 접수만 하고 발주는 만들지 않습니다. 사번 이름을 보여 주려고 `employee`도 더했습니다. 이 둘은 벤핏 쪽과 합의가 필요한 **임시 설계**입니다.
+- 실제 SMTP 발송, 운영 인증(SSO), 운영 배포는 범위 밖입니다. API 키·토큰은 시연용 고정값이며 환경변수(`GARAM_API_KEY`, `DODAM_API_TOKEN`)로 바꿀 수 있습니다.
+
+벤핏 팀이 연결할 때 볼 대응표는 [docs/venfit-integration.md](docs/venfit-integration.md)에 있습니다.

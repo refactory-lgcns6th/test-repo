@@ -1,0 +1,58 @@
+# 벤핏 연결 대응표
+
+벤핏 팀이 두 mock 회사에 어댑터를 붙일 때 보는 표입니다. 두 회사는 일부러 API 모양이 다릅니다. 벤핏 쪽 어댑터가 회사마다 다른 모양을 같은 내부 형식으로 바꾸는 구조를 전제로 합니다.
+
+## 접속 정보
+
+| 항목 | 가람디스플레이 (B형) | 도담푸드 (K-ERP형) |
+| --- | --- | --- |
+| 기본 주소 | `http://127.0.0.1:8101/api` | `http://127.0.0.1:8201/erp` |
+| 회사 인증 | `X-Api-Key: garam-demo-key` | `Authorization: Bearer dodam-demo-token` |
+| 사용자 식별 | `X-Erp-User: C01/IC/park` (회사/사업장/로그인) | `X-Emp-No: E2001` (사번), 사업장은 경로 `/sites/IC` |
+| 권한 모델 | 역할 3종 (requester · buyer · approver) + 회사·사업장 범위 | 사번 × 사업장 × 메뉴 × 행위 |
+| 범위 밖 문서 | `404` (존재 여부도 숨김) | 권한 없으면 `403`, 문서 없으면 `404` |
+| 요청 키 | `PR-1042` (숫자 ID에 접두어) | `QP20261201001` (품의번호) |
+| 요청 상태 | `status.code` 10 등록 → 20 검토 완료 → 30 구매 승인 | `approval_state` draft → submitted → approved / rejected, 종결은 `closed` 따로 |
+
+## 수행계획서 v0.9 사용 흐름과 대응
+
+| 벤핏이 하는 일 | 가람디스플레이 | 도담푸드 |
+| --- | --- | --- |
+| 품목 규격 조회 | `GET /master/items?q=` | `GET /master/sites/IC/items` |
+| 담당자 권한 확인 | `GET /master/me` (role) | `GET /master/sites/IC/me` (permissions) |
+| 기존 거래처 목록 | `GET /master/suppliers` | `GET /master/sites/IC/vendors` |
+| 단가 | `GET /master/prices?item=&on=` (거래처별 유효기간 단가) | `GET /master/sites/IC/prices?item=&on=` (공통·거래처 단가 이력) |
+| 구매 이력·직전 단가 | `GET /purchase/purchase-history?item=` | `GET /purchase/sites/IC/purchase-history?item=` |
+| **2번 PR 등록** (쓰기 ①) | `POST /purchase/purchase-requests` 요청자 계정으로 | `POST /purchase/sites/IC/approval-requests` 요청자 사번으로 (`submit: true`면 상신까지) |
+| 요청 목록·상세, 품목별 잔량 | `GET /purchase/purchase-requests[/{key}]` → `lines[].requested/ordered/remaining` | `GET /purchase/sites/IC/approval-requests[/{no}]` → `lines[].requested/ordered/remaining` |
+| 견적요청 메일 | 회사 메일 서비스 사용 가능: `POST /mail/documents` → `approve` → `dispatch` | 회사 ERP에 메일 기능 없음 (벤핏 쪽에서 처리) |
+| **15번 추천 견적 전송** (쓰기 ②) | `POST /purchase/quote-handoffs` (회사 ERP에 등록된 견적 ID를 순위대로) | `POST /purchase/sites/IC/quote-inbox` (견적 내용 자체를 순위대로) |
+| 발주 결과 조회 | `GET /purchase/purchase-requests/{key}`의 `documents[].state == purchase` | `GET /purchase/sites/IC/purchase-orders?request_no=` |
+
+두 회사 모두 추천 견적을 받아도 **발주는 만들지 않습니다.** 발주는 각 회사 ERP에서 구매 담당자가 확정합니다.
+
+## 재시도 규칙
+
+- 추천 견적 전송은 `approval_key`(가람) / `handoff_key`(도담)로 한 번만 처리됩니다. 같은 키로 같은 내용을 다시 보내면 `200`과 `replay: true`, 다른 내용이면 `409`입니다. 응답을 못 받았을 때는 같은 키로 다시 보내면 됩니다.
+- 가람 메일 발송 승인도 `approval_key`와 검토한 `revision`을 같이 보냅니다. 초안이 그 사이 바뀌었으면 `409`입니다.
+
+## 오류 형식
+
+두 회사 공통입니다.
+
+```json
+{"error": {"status": 409, "message": "요청 PR-1042/1 잔량(4)보다 많이 발주할 수 없습니다.", "remaining": 4, "requested": 5}}
+```
+
+## 인수인계서 첫 공동 작업 기준 (가람 기준으로 재현)
+
+| 기준 | 확인 방법 | 자동 테스트 |
+| --- | --- | --- |
+| 같은 요청 확인: 요청 키로 열면 밸브 10, 가스켓 20 두 줄 | `GET /purchase/purchase-requests/PR-1042` | `tests/test_garam.py` test_1 |
+| 잔량 확인: 추천 견적 2건 전송 직후 발주 0건, V01 밸브 6개 발주 뒤 잔량 4 / 20 | handoff → award → 상세 재조회 | test_3 |
+| 권한 확인: 인천 구매 계정은 열림, 다른 사업장·회사는 안 열림 | `C01/PT/lee`, `C02/IC/han`으로 조회 → 404 | test_2 |
+
+## 아직 합의가 필요한 것
+
+- 도담의 `quote_inbox`는 K-ERP 참고 모델에 없던 테이블입니다. 실제 K-ERP류 ERP에 견적 수신 기능이 없다면, 벤핏이 추천 견적을 어디로 넘길지(별도 수신함 / 발주 초안의 단가 근거 / 첨부 문서)는 팀에서 정해야 합니다.
+- PR 등록(2번 단계)을 누가 승인할지는 수행계획서 v0.9 승인 목록에 없습니다. mock 회사는 요청자 계정으로 등록만 받습니다.
