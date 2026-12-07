@@ -34,6 +34,33 @@ python -B -m unittest discover -s tests -t . -v
 
 Docker로 띄우려면 `mock_companies` 폴더에서 `docker compose up --build`를 실행합니다. 시연 데이터를 넣으려면 볼륨이 빈 상태에서 `MOCK_ERP_DEMO=1`을 줍니다(cmd: `set MOCK_ERP_DEMO=1`). 이미지는 서비스마다 하나씩(`mock-erp/{회사}-{서비스}:dev`, 10개) 만들고, 각 이미지에는 그 서비스 코드만 들어갑니다. 회사마다 네트워크가 분리되어 있어 바깥에는 Ven:Fit API(8101, 8201)와 직원용(8100, 8200) 포트만 열립니다.
 
+### k8s(kind) + Argo CD로 띄우기
+
+Docker, kind, kubectl, PowerShell 7이 있어야 합니다. `mock_companies` 폴더에서 실행합니다.
+
+```powershell
+.\deploy\local-up.ps1          # 빈 ERP
+.\deploy\local-up.ps1 -Demo    # 시연 데이터를 넣어 시작
+kind delete cluster --name mock-erp
+```
+
+- 스크립트가 하는 일:
+  1. 클러스터 `mock-erp`가 없으면 만듭니다.
+  2. 이미지 10개를 빌드해 Kafka 이미지와 함께 클러스터에 넣습니다.
+  3. Argo CD(v3.6.4)를 설치하고 회사마다 Application을 하나씩 만듭니다.
+  4. Application이 Healthy가 될 때까지 기다렸다가 주소와 Argo CD admin 비밀번호를 출력합니다.
+- 주소는 compose·`run.py`와 같습니다(8100/8101/8200/8201). Ven:Fit 쪽 설정을 바꿀 필요가 없습니다.
+- Argo CD는 이 저장소의 `feature/mock-erp-companies` 브랜치에서 `mock_companies/deploy/k8s/{회사}`를 읽어 맞춥니다(자동 sync, prune, selfHeal). 다른 브랜치를 보게 하려면 `-Revision 브랜치이름`을 줍니다.
+- 코드를 고친 뒤에는 `-ImagesOnly`로 이미지만 다시 넣고 파드를 재시작합니다. 이미지는 저장소가 아니라 로컬에서 빌드하기 때문입니다.
+- 시연 데이터는 서비스 PVC가 비어 있을 때만 들어갑니다. 빈 ERP로 되돌리려면 클러스터를 지우고 다시 띄웁니다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `deploy/k8s/{회사}/` | 네임스페이스 `mock-garam`/`mock-dodam`. Kafka StatefulSet, 서비스마다 Deployment(replicas 1, SQLite라 `Recreate`) + PVC + Service, 키·토큰 Secret(시연용 값) |
+| `deploy/k8s/{회사}/networkpolicy.yaml` | 네임스페이스 안끼리만 호출합니다. 바깥에서는 gateway와 web만 들어옵니다. 다른 회사 네임스페이스의 서비스나 Kafka는 부를 수 없습니다 |
+| `deploy/argocd/{회사}.yaml` | Argo CD Application |
+| `deploy/kind/cluster.yaml` | NodePort 30100/30101/30200/30201을 127.0.0.1의 8100/8101/8200/8201로 엽니다 |
+
 ## 처음 데이터와 기준정보
 
 새 DB에는 `bootstrap.sql`의 행만 들어갑니다. 나머지는 관리자가 직원용 진입점의 기준정보 API로 등록합니다(화면은 다음 PR).

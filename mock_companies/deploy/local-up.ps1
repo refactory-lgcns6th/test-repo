@@ -18,7 +18,17 @@ $services = "garam-master garam-purchase garam-mail garam-gateway garam-web doda
 
 if ((kind get clusters) -notcontains $cluster) { kind create cluster --config deploy/kind/cluster.yaml }
 docker compose build
-kind load docker-image --name $cluster apache/kafka:3.9.1 @($services | ForEach-Object { "mock-erp/${_}:dev" })
+# 이미지를 노드에 넣는다. kind load docker-image 는 Docker Desktop 의 containerd 이미지 저장소에서
+# 멀티 아키텍처 이미지(kafka)를 넣다가 실패하므로, 한 플랫폼만 tar 로 저장해 노드의 containerd 로 가져온다.
+$node = "$cluster-control-plane"
+$tar = "mock-erp-images.tar"
+Push-Location ([IO.Path]::GetTempPath())
+docker save --platform "linux/$(docker version --format '{{.Server.Arch}}')" -o $tar apache/kafka:3.9.1 @($services | ForEach-Object { "mock-erp/${_}:dev" })
+docker cp $tar "${node}:/var/tmp/$tar"  # 노드의 /tmp 는 tmpfs 라 docker cp 로 넣은 파일이 보이지 않는다
+docker exec $node ctr -n k8s.io images import --snapshotter=overlayfs "/var/tmp/$tar"
+docker exec $node rm "/var/tmp/$tar"
+Remove-Item $tar
+Pop-Location
 
 if ($ImagesOnly) {
     foreach ($ns in "mock-garam", "mock-dodam") { kubectl -n $ns rollout restart deployment }
@@ -29,15 +39,14 @@ kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -n argocd --server-side --force-conflicts -f "https://raw.githubusercontent.com/argoproj/argo-cd/$argocd/manifests/install.yaml"
 kubectl -n argocd rollout status deployment/argocd-server --timeout=600s
 kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=600s
-kubectl apply -f deploy/argocd/
-
-# 브랜치와 시연 데이터는 Application 에 적는다(selfHeal 이 클러스터 안 ConfigMap 수정을 되돌리므로)
+# 브랜치와 시연 데이터는 Application 에 적어서 만든다(selfHeal 이 클러스터 안 ConfigMap 수정을 되돌리므로).
+# 만들고 나서 고치면 첫 sync 가 시연 데이터 없이 DB 를 만들 수 있어서, 고친 Application 을 한 번에 적용한다.
 $patch = Join-Path ([IO.Path]::GetTempPath()) "mock-erp-app-patch.json"
 foreach ($c in "garam", "dodam") {
     $kustomize = $null
     if ($Demo) { $kustomize = @{ patches = @(@{ target = @{ kind = "ConfigMap"; name = "erp-env" }; patch = "- {op: replace, path: /data/$($c.ToUpper())_SEED, value: '1'}" }) } }
     @{ spec = @{ source = @{ targetRevision = $Revision; kustomize = $kustomize } } } | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 $patch
-    kubectl -n argocd patch application "mock-$c" --type merge --patch-file $patch
+    kubectl patch --local -f "deploy/argocd/$c.yaml" --type merge --patch-file $patch -o yaml | kubectl apply -f -
 }
 foreach ($c in "garam", "dodam") {
     kubectl -n argocd wait "application/mock-$c" --for=jsonpath='{.status.health.status}'=Healthy --timeout=900s
