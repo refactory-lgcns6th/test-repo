@@ -1,6 +1,8 @@
-# 서로 다른 두 회사. 회사마다 네트워크를 따로 둬서, 바깥에는 게이트웨이 포트만 열린다.
+# 서로 다른 두 회사. 회사마다 네트워크를 따로 두고, 바깥에는 Ven:Fit API와 직원용 화면 포트만 연다.
 #   docker compose up --build
-#   가람디스플레이 http://localhost:8101/api   도담푸드 http://localhost:8201/erp
+#   가람디스플레이  Ven:Fit API http://localhost:8101/api   직원용 http://localhost:8100
+#   도담푸드        Ven:Fit API http://localhost:8201/erp   직원용 http://localhost:8200
+# 서비스마다 이미지가 따로다(Dockerfile 의 COMPANY, SERVICE). 실행할 서비스는 이미지에 들어 있다.
 name: mock-erp-companies
 
 x-health: &health
@@ -9,20 +11,16 @@ x-health: &health
   retries: 10
 
 x-garam: &garam
-  build: { context: ., args: { COMPANY: garam } }
-  image: mock-erp/garam:dev
   networks: [garam-net]
-  environment: &garam-env
+  environment:
     GARAM_MASTER_URL: http://garam-master:8111
     GARAM_PURCHASE_URL: http://garam-purchase:8112
     GARAM_MAIL_URL: http://garam-mail:8113
     GARAM_API_KEY: ${GARAM_API_KEY:-garam-demo-key}
 
 x-dodam: &dodam
-  build: { context: ., args: { COMPANY: dodam } }
-  image: mock-erp/dodam:dev
   networks: [dodam-net]
-  environment: &dodam-env
+  environment:
     DODAM_MASTER_URL: http://dodam-master:8211
     DODAM_PURCHASE_URL: http://dodam-purchase:8212
     DODAM_RECEIVING_URL: http://dodam-receiving:8213
@@ -31,50 +29,74 @@ x-dodam: &dodam
 services:
   garam-master:
     <<: *garam
-    command: ["python", "-B", "run.py", "garam.master", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: garam, SERVICE: master } }
+    image: mock-erp/garam-master:dev
     volumes: ["garam-master:/data"]
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8111/health')"] }
   garam-purchase:
     <<: *garam
-    command: ["python", "-B", "run.py", "garam.purchase", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: garam, SERVICE: purchase } }
+    image: mock-erp/garam-purchase:dev
     volumes: ["garam-purchase:/data"]
     depends_on: { garam-master: { condition: service_healthy } }
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8112/health')"] }
   garam-mail:
     <<: *garam
-    command: ["python", "-B", "run.py", "garam.mail", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: garam, SERVICE: mail } }
+    image: mock-erp/garam-mail:dev
     volumes: ["garam-mail:/data"]
     depends_on: { garam-purchase: { condition: service_healthy } }
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8113/health')"] }
   garam-gateway:
     <<: *garam
-    command: ["python", "-B", "run.py", "garam.gateway", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: garam, SERVICE: gateway } }
+    image: mock-erp/garam-gateway:dev
     ports: ["8101:8101"]
+    depends_on:
+      garam-purchase: { condition: service_healthy }
+      garam-mail: { condition: service_healthy }
+  garam-web:
+    <<: *garam
+    build: { context: ., args: { COMPANY: garam, SERVICE: web } }
+    image: mock-erp/garam-web:dev
+    ports: ["8100:8100"]
     depends_on:
       garam-purchase: { condition: service_healthy }
       garam-mail: { condition: service_healthy }
 
   dodam-master:
     <<: *dodam
-    command: ["python", "-B", "run.py", "dodam.master", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: dodam, SERVICE: master } }
+    image: mock-erp/dodam-master:dev
     volumes: ["dodam-master:/data"]
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8211/health')"] }
   dodam-purchase:
     <<: *dodam
-    command: ["python", "-B", "run.py", "dodam.purchase", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: dodam, SERVICE: purchase } }
+    image: mock-erp/dodam-purchase:dev
     volumes: ["dodam-purchase:/data"]
     depends_on: { dodam-master: { condition: service_healthy } }
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8212/health')"] }
   dodam-receiving:
     <<: *dodam
-    command: ["python", "-B", "run.py", "dodam.receiving", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: dodam, SERVICE: receiving } }
+    image: mock-erp/dodam-receiving:dev
     volumes: ["dodam-receiving:/data"]
     depends_on: { dodam-purchase: { condition: service_healthy } }
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8213/health')"] }
   dodam-gateway:
     <<: *dodam
-    command: ["python", "-B", "run.py", "dodam.gateway", "--host", "0.0.0.0"]
+    build: { context: ., args: { COMPANY: dodam, SERVICE: gateway } }
+    image: mock-erp/dodam-gateway:dev
     ports: ["8201:8201"]
+    depends_on:
+      dodam-purchase: { condition: service_healthy }
+      dodam-receiving: { condition: service_healthy }
+  dodam-web:
+    <<: *dodam
+    build: { context: ., args: { COMPANY: dodam, SERVICE: web } }
+    image: mock-erp/dodam-web:dev
+    ports: ["8200:8200"]
     depends_on:
       dodam-purchase: { condition: service_healthy }
       dodam-receiving: { condition: service_healthy }

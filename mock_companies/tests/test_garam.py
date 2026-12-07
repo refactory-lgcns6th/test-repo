@@ -1,4 +1,7 @@
-"""가람디스플레이(B형): 인수인계서의 첫 공동 작업 확인 기준을 게이트웨이 경유로 재현한다."""
+"""가람디스플레이(B형): 인수인계서의 첫 공동 작업 확인 기준을 재현한다.
+
+Ven:Fit 이 하는 일은 외부 API(gateway)로, ERP 담당자가 하는 일은 직원용 진입점(web)으로 부른다.
+"""
 import unittest
 
 from tests.support import Client, start
@@ -8,16 +11,17 @@ class GaramFlowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         env = start()
-        api = Client(env["garam"], {"X-Api-Key": "garam-demo-key"})
-        cls.as_ = lambda self, who: (lambda m, p, b=None: api(m, p, b, X_Erp_User=who))
-        cls.raw = api
+        cls.raw = Client(env["garam"], {"X-Api-Key": "garam-demo-key"})
+        cls.web = Client(env["garam_web"], {})
 
-    def kim(self, *a): return self.as_("C01/IC/kim")(*a)
-    def park(self, *a): return self.as_("C01/IC/park")(*a)
-    def choi(self, *a): return self.as_("C01/IC/choi")(*a)
+    def vf(self, who, m, p, b=None): return self.raw(m, p, b, X_Erp_User=who)
+    def kim(self, *a): return self.vf("C01/IC/kim", *a)
+    def vf_park(self, *a): return self.vf("C01/IC/park", *a)
+    def park(self, m, p, b=None): return self.web(m, p, b, X_Erp_User="C01/IC/park")
+    def choi(self, m, p, b=None): return self.web(m, p, b, X_Erp_User="C01/IC/choi")
 
     def lines(self):
-        st, pr = self.park("GET", "/purchase/purchase-requests/PR-1042")
+        st, pr = self.vf_park("GET", "/purchase/purchase-requests/PR-1042")
         self.assertEqual(st, 200, pr)
         return {ln["item_code"]: ln for ln in pr["lines"]}, pr
 
@@ -35,8 +39,12 @@ class GaramFlowTest(unittest.TestCase):
             self.assertEqual(st, 404, who)
         st, _ = self.raw("GET", "/purchase/purchase-requests/PR-1042", X_Erp_User="C01/IC/park", X_Api_Key="wrong")
         self.assertEqual(st, 401)
-        st, _ = self.park("GET", "/master/internal/members/C01/IC/park")
+        st, _ = self.vf_park("GET", "/master/internal/members/C01/IC/park")
         self.assertEqual(st, 404, "내부 API는 게이트웨이 밖으로 안 나간다")
+        for m, p in (("POST", "/purchase/purchase-requests/PR-1042/review"), ("POST", "/purchase/purchase-orders/1/award"),
+                     ("GET", "/purchase/purchase-orders/1"), ("GET", "/master/stock")):
+            self.assertEqual(self.vf_park(m, p, {})[0], 404, f"Ven:Fit 대응표 밖 경로: {m} {p}")
+        self.assertEqual(self.park("GET", "/master/stock")[0], 200, "직원용 진입점은 연다")
 
     def test_3_full_flow_remaining(self):
         # 검토와 승인은 다른 역할, 다른 기록
@@ -54,7 +62,7 @@ class GaramFlowTest(unittest.TestCase):
         v01, v02 = docs["V01"]["order_id"], docs["V02"]["order_id"]
 
         # 메일 초안 → 수정 → 낡은 버전 승인 거절 → 승인 → 실패 → 재시도 성공 → 문서 sent
-        st, mail = self.park("POST", "/mail/documents", {"order_id": v01})
+        st, mail = self.vf_park("POST", "/mail/documents", {"order_id": v01})
         self.assertEqual(st, 201, mail)
         self.assertIn("sales@hangyeol.example", mail["recipient"])
         st, mail2 = self.park("PUT", f"/mail/documents/{mail['id']}", {"body": mail["body"] + "\n급건입니다."})
@@ -80,11 +88,11 @@ class GaramFlowTest(unittest.TestCase):
 
         # 추천 견적 2건 전송 → 발주 0건
         body = {"request_key": "PR-1042", "approval_key": "h-1", "selection_reason": "V01 납기 충족, V02 단가 우위", "offer_ids": [o1, o2]}
-        st, h = self.park("POST", "/purchase/quote-handoffs", body)
+        st, h = self.vf_park("POST", "/purchase/quote-handoffs", body)
         self.assertEqual((st, [x["rank"] for x in h["offers"]]), (201, [1, 2]))
-        st, again = self.park("POST", "/purchase/quote-handoffs", body)
+        st, again = self.vf_park("POST", "/purchase/quote-handoffs", body)
         self.assertEqual((st, again["replay"]), (200, True), "같은 승인 키는 처음 결과")
-        self.assertEqual(self.park("POST", "/purchase/quote-handoffs", {**body, "offer_ids": [o2]})[0], 409)
+        self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", {**body, "offer_ids": [o2]})[0], 409)
         lines, pr = self.lines()
         self.assertEqual(sum(ln["ordered"] for ln in lines.values()), 0)
         self.assertFalse([d for d in pr["documents"] if d["state"] == "purchase"])
@@ -108,7 +116,7 @@ class GaramFlowTest(unittest.TestCase):
         st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "예비품", "lines": [{"item_code": "GASKET-DN30", "qty": 5}]})
         self.assertEqual((st, pr["lines"][0]["requested"]), (201, 5))
         self.assertEqual(self.kim("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "x", "lines": [{"item_code": "NOPE", "qty": 1}]})[0], 400)
-        st, prices = self.park("GET", "/master/prices?item=VALVE-DN30&on=2026-12-07")
+        st, prices = self.vf_park("GET", "/master/prices?item=VALVE-DN30&on=2026-12-07")
         self.assertEqual([p["supplier"] for p in prices], ["V02", "V01"])
 
 

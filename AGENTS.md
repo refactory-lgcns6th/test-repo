@@ -8,7 +8,7 @@ Claude Code, Codex, Cursor, GitHub Copilot, Gemini 등 이 저장소에서 일�
 | --- | --- | --- | --- | --- |
 | `ERP_first/` | 기존 시연 (ERP + 벤핏 Chat·Work 한 서버) | yhi9839 | `python -B ERP_first/server.py` | `python -B -m unittest discover -s ERP_first/tests -v` |
 | `ERP_second/` | 신규 A안 구매 API (`feature/erp-v2`) | kmg8187 | `python -B ERP_second/server.py` | `python -B -m unittest discover -s ERP_second/tests -v` |
-| `mock_companies/` | 고객사 ERP 두 곳 (가람 B안, 도담 K-ERP형) 마이크로서비스 | 반정욱 | `python -B mock_companies/run.py` | `cd mock_companies && python -B -m unittest discover -s tests -t . -v` |
+| `mock_companies/` | Ven:Fit이 연결할 고객사 ERP 두 곳의 mock (가람 B안, 도담 K-ERP형). 둘 다 마이크로서비스, 회사마다 Ven:Fit 전용 외부 API(gateway) 하나 | 반정욱 | `python -B mock_companies/run.py` | `cd mock_companies && python -B -m unittest discover -s tests -t . -v` |
 | `docs/law_file/` | 법령 공식 원문 보관본 | ERP_first 법령 기능 | | |
 
 담당이 아닌 폴더는 고치기 전에 사용자에게 먼저 확인합니다.
@@ -17,8 +17,19 @@ Claude Code, Codex, Cursor, GitHub Copilot, Gemini 등 이 저장소에서 일�
 
 - **Python 3.11 이상, 표준 라이브러리만** 씁니다 (`http.server`, `sqlite3`, `urllib`, `unittest`). 팀원이 Windows에서 `pip install` 없이 바로 실행하는 것이 전제입니다.
 - 외부 패키지를 더해야 하면 먼저 사용자에게 묻고, 이유를 PR 본문에 적습니다.
+- 예외: `mock_companies/`의 컨테이너 이미지는 Kafka 연결에 `kafka-python`을 씁니다(사용자 승인 2026-12-07). 로컬 `run.py`와 테스트는 여전히 pip 없이 돕니다.
 - 테스트는 `unittest`로 씁니다. 실행은 `python -B`(바이트코드 파일을 만들지 않음)로 합니다.
 - 명령 예시는 Windows cmd 기준으로 적고, 필요하면 PowerShell을 같이 적습니다.
+
+## 코드 스타일: Ponytail (full)
+
+UI와 모든 코드는 [Ponytail](https://github.com/DietrichGebert/ponytail)(MIT) 규칙을 따릅니다. Claude Code는 `.claude/settings.json`에 플러그인이 등록되어 있습니다(작업 공간 신뢰 후 `claude plugin install ponytail@ponytail --scope project`). 다른 에이전트도 아래 요약을 따릅니다.
+
+- 요청을 끝까지 해내되 새 코드는 가장 적게 씁니다. 바꾸기 전에 호출하는 곳, 테스트, 설정까지 영향 범위를 먼저 확인합니다.
+- 확인 순서는 이렇습니다. 꼭 필요한가 → 이 저장소에 이미 있는가(헬퍼·패턴) → 표준 라이브러리 → 이미 설치된 의존성 → 한눈에 읽히는 한 줄 → 그래도 안 되면 최소한의 코드.
+- 요청받지 않은 추상화, 래퍼, 옵션, 설정, "나중을 위한" 코드는 넣지 않습니다. 추가보다 삭제를 먼저 봅니다.
+- 한계가 있는 지름길에는 `shortcut: <한계>, <언제 바꿀지>` 주석을 답니다. 새 분기·루프·파서·금액·보안 로직에는 작은 테스트를 남깁니다.
+- 줄이지 않는 것: 신뢰 경계의 검증, 데이터 손실을 막는 오류 처리, 보안, 접근성, 사용자가 요청한 것.
 
 ## 데이터 규칙
 

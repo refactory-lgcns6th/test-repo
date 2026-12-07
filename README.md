@@ -8,7 +8,7 @@ Re:Factory 5조 최종 프로젝트 **벤핏(Ven:Fit)** 이 고객사 ERP와 어
 | --- | --- | --- |
 | [`ERP_first/`](ERP_first/README.md) | 기존 시연. ERP 화면, 벤핏 Chat·Work, 시연 메일함, 법령 검토가 한 서버에 있음 | `python -B ERP_first/server.py --setup` 후 `python -B ERP_first/server.py` → http://127.0.0.1:8765 |
 | `ERP_second/` | 신규 A안(ERPNext 참고, 문서 분리형) 다품목 구매 API·화면. **아직 `feature/erp-v2` 브랜치에 있음** | `python -B ERP_second/server.py --setup` 후 `python -B ERP_second/server.py` → http://127.0.0.1:8768 |
-| [`mock_companies/`](mock_companies/README.md) | 벤핏이 연결될 고객사 ERP 두 곳을 마이크로서비스로 흉내 낸 환경. 가람디스플레이(B안) · 도담푸드(K-ERP형) | `python -B mock_companies/run.py --reset` → 게이트웨이 8101, 8201 |
+| [`mock_companies/`](mock_companies/README.md) | 벤핏이 연결될 고객사 ERP 두 곳의 mock (둘 다 마이크로서비스, 회사마다 Ven:Fit 외부 API 하나). 가람디스플레이(B안) · 도담푸드(K-ERP형) | `python -B mock_companies/run.py --reset` → Ven:Fit API 8101, 8201 · 직원용 8100, 8200 |
 | [`docs/`](docs/) | 브랜치 규칙, 에이전트 작업 기록, 법령 원문 보관본 | |
 
 ## 준비물

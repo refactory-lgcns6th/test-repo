@@ -1,9 +1,9 @@
 """mock 회사 ERP 실행기. 표준 라이브러리만 쓴다.
 
-  python -B run.py                       두 회사 서비스 8개를 각자 포트로 한 번에 실행
-  python -B run.py garam                 가람디스플레이만 (게이트웨이 8101)
-  python -B run.py dodam                 도담푸드만 (게이트웨이 8201)
-  python -B run.py garam.purchase        서비스 하나만 (컨테이너에서 쓰는 방식)
+  python -B run.py                       두 회사 서비스 10개를 각자 포트로 한 번에 실행
+  python -B run.py garam                 가람디스플레이만 (Ven:Fit API 8101, 직원용 8100)
+  python -B run.py dodam                 도담푸드만 (Ven:Fit API 8201, 직원용 8200)
+  python -B run.py garam.purchase        서비스 하나만 (컨테이너에서 쓰는 방식, 환경변수 MOCK_ERP_SERVICE 로도 지정)
   python -B run.py --reset               DB를 지우고 시드부터 다시
 
 옵션: --host 127.0.0.1  --data <DB 폴더, 기본 ./data>  --port <서비스 하나만 띄울 때>
@@ -20,11 +20,13 @@ sys.path.insert(0, str(HERE))
 
 # 이름: (모듈, 기본 포트)
 SERVICES = {
-    "garam.gateway": ("garam.gateway", 8101),
+    "garam.web": ("garam.web.app", 8100),
+    "garam.gateway": ("garam.gateway.app", 8101),
     "garam.master": ("garam.master.app", 8111),
     "garam.purchase": ("garam.purchase.app", 8112),
     "garam.mail": ("garam.mail.app", 8113),
-    "dodam.gateway": ("dodam.gateway", 8201),
+    "dodam.web": ("dodam.web.app", 8200),
+    "dodam.gateway": ("dodam.gateway.app", 8201),
     "dodam.master": ("dodam.master.app", 8211),
     "dodam.purchase": ("dodam.purchase.app", 8212),
     "dodam.receiving": ("dodam.receiving.app", 8213),
@@ -37,13 +39,13 @@ def prepare_env(data: Path, host: str):
     for name, (_, port) in SERVICES.items():
         company, svc = name.split(".")
         os.environ.setdefault(f"{company.upper()}_{svc.upper()}_URL", f"http://{host}:{port}")
-        if svc != "gateway":
+        if svc not in ("gateway", "web"):
             os.environ.setdefault(f"{company.upper()}_{svc.upper()}_DB", str(data / f"{company}-{svc}.sqlite3"))
 
 
 def main():
     ap = argparse.ArgumentParser(description="mock 회사 ERP 실행기")
-    ap.add_argument("target", nargs="?", default="all", help="all | garam | dodam | <회사.서비스>")
+    ap.add_argument("target", nargs="?", default=os.environ.get("MOCK_ERP_SERVICE", "all"), help="all | garam | dodam | <회사.서비스>")
     ap.add_argument("--host", default=os.environ.get("MOCK_ERP_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int)
     ap.add_argument("--data", default=os.environ.get("MOCK_ERP_DATA", str(HERE / "data")))

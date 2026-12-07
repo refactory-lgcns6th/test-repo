@@ -1,0 +1,38 @@
+"""가람디스플레이의 Ven:Fit 전용 외부 API. 회사 밖(Ven:Fit)은 이 주소 하나만 안다.
+
+Ven:Fit 대응표(docs/venfit-integration.md)에 있는 경로만 연다. 발주 확정·검토·승인 같은
+ERP 내부 업무는 직원용 web 서비스로만 들어온다.
+
+인증: X-Api-Key (회사가 Ven:Fit에 발급한 키) + X-Erp-User (회사/사업장/로그인)
+"""
+import hmac
+import re
+
+from garam.common import API_KEY, URLS
+from kit.web import HttpError, make_gateway
+
+VENFIT_ROUTES = [(m, re.compile(p)) for m, p in (
+    ("GET", r"/master/(items|me|suppliers|prices)"),
+    ("GET", r"/purchase/purchase-history"),
+    ("GET", r"/purchase/purchase-requests(/[^/]+)?"),
+    ("POST", r"/purchase/purchase-requests"),
+    ("GET", r"/purchase/purchase-requests/[^/]+/offers"),
+    ("GET", r"/purchase/quote-handoffs"),
+    ("POST", r"/purchase/quote-handoffs"),
+    ("POST", r"/mail/documents"),
+    ("GET", r"/mail/documents/\d+"),
+    ("POST", r"/mail/documents/\d+/(approve|dispatch)"),
+)]
+
+
+def authorize(req):
+    if req.params.get("prefix") != "api":
+        raise HttpError(404, "경로 없음")
+    if not hmac.compare_digest(req.header("X-Api-Key") or "", API_KEY):
+        raise HttpError(401, "X-Api-Key 가 없거나 틀렸습니다.")
+    path = f"/{req.params['svc']}/{req.params.get('rest', '')}".rstrip("/")
+    if not any(m == req.method and p.fullmatch(path) for m, p in VENFIT_ROUTES):
+        raise HttpError(404, "경로 없음")
+
+
+app = make_gateway("garam-gateway", URLS, authorize, ("X-Erp-User",))
