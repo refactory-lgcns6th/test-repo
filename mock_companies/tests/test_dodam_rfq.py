@@ -1,15 +1,24 @@
-"""도담푸드: 청구품의 양식 항목·결재 이력, 견적요청서(RFQ) → 공급사 응답 → 견적 단가(quote) 발주, 미등록 품목 지정.
+"""도담푸드: 청구품의 양식 항목·결재 이력, 견적요청서(RFQ) → 공급사 응답 → 견적 단가(quote) 발주, 미등록 품목 지정,
+관리자가 바꾸는 견적요청 작성 정책(버전).
 
 정책 표는 가람과 같아서(test_rfq_policy) 여기서는 도담의 흐름과 규칙만 본다. 직원 일은 직원용 진입점(web)으로 부른다.
 """
 import base64
 import unittest
 
+from dodam.purchase import policy
 from tests.support import Client, later, start
+
+POLICY = "/purchase/sites/HQ/admin/rfq-policy"  # 기준정보 관리자 E0001 은 본사(HQ)에서 관리 권한이 있다
 
 
 def b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
+
+
+def levels(p: dict) -> dict:
+    """정책 응답을 저장할 때 보내는 모양 {require: {키: 'OROO'}, respond: {...}} 로."""
+    return {side: {f["key"]: "".join(f["levels"].values()) for f in p[side]} for side in ("require", "respond")}
 
 
 class DodamRfqTest(unittest.TestCase):
@@ -44,6 +53,46 @@ class DodamRfqTest(unittest.TestCase):
     def respond(self, rfq_no, vendor, lines, **extra):
         return self.as_("E2001", "POST", f"/purchase/sites/IC/rfqs/{rfq_no}/vendors/{vendor}/responses",
                         {"quote_no": f"Q-{vendor}", "valid_till": later(30), "lines": lines, **extra})
+
+    def save_policy(self, require=None, respond=None, note="테스트"):
+        """지금 수준표에서 준 항목만 바꿔 새 버전으로 저장한다."""
+        body = levels(self.as_("E0001", "GET", POLICY)[1])
+        body["require"].update(require or {})
+        body["respond"].update(respond or {})
+        return self.as_("E0001", "PUT", POLICY, {"note": note, **body})
+
+    def test_policy_admin(self):
+        """견적요청정책은 기준정보 관리자만 바꾸고, 모든 항목을 4글자로, 응답의 조건부는 기준 항목이 있을 때만, 바뀐 것이 있을 때만 새 버전."""
+        self.assertEqual(self.as_("E2001", "GET", "/purchase/sites/IC/admin/rfq-policy")[0], 403, "구매팀은 정책을 못 바꾼다")
+        st, v1 = self.as_("E2001", "GET", "/purchase/sites/IC/rfq-policy?version=1")
+        self.assertEqual((st, levels(v1)["require"]), (200, {f[0]: f[4] for f in policy.REQUIRE}), "버전 1은 정책 문서 기본값")
+        st, cur = self.as_("E0001", "GET", POLICY)
+        self.assertEqual((st, cur["history"][-1]["version"], cur["history"][-1]["created_by"]), (200, 1, "SYSTEM"))
+        full = levels(cur)
+        for bad in ({**full, "require": {k: v for k, v in full["require"].items() if k != "warranty"}},  # 빠진 항목
+                    {**full, "require": {**full["require"], "warranty": "OORX"}},  # R·O·C·- 아님
+                    {**full, "require": {**full["require"], "nope": "OOOO"}},  # 없는 항목
+                    {**full, "respond": {**full["respond"], "maintenance": "--C-"}},  # 기준 항목 없는 응답 조건부
+                    full):  # 바뀐 것 없음
+            self.assertEqual(self.as_("E0001", "PUT", POLICY, bad)[0], 400, bad)
+
+    def test_policy_version_applies(self):
+        """정책을 바꾸면 새 견적요청서부터 새 버전으로 검사하고, 이미 만든 견적요청서는 만든 때의 버전으로 응답을 받는다."""
+        no = self.request()["request_no"]
+        line = {"source_request": no, "source_line": 1}
+        capex = dict(rfq_type="CAPEX", attrs={"warranty": "1년", "acceptance": "시운전 확인", "cost_breakdown": True},
+                     lines=[{**line, "attrs": {"tech_spec": "도면 참조"}}])
+        old = self.rfq(no, **capex)
+        st, v2 = self.save_policy(require={"warranty": "RORR"}, respond={"maintenance": "--R-"}, note="설비 유지보수 조건 필수")
+        self.assertEqual((st, v2["version"], v2["history"][0]["note"]), (200, old["policy_version"] + 1, "설비 유지보수 조건 필수"), v2)
+        self.addCleanup(lambda: self.assertEqual(self.save_policy(require={"warranty": "OORR"}, respond={"maintenance": "--O-"}, note="되돌림")[0], 200))
+        st, err = self.as_("E2001", "POST", "/purchase/sites/IC/rfqs", {"rfq_type": "STANDARD", "title": "견적", "due_at": later(3), "lines": [line]})
+        self.assertEqual((st, err["error"]["missing"]), (400, ["품질보증 요구사항"]), "새 버전: 일반 물품도 품질보증 필수")
+        self.assertEqual(self.rfq(no, attrs={"warranty": "1년"}, lines=[line])["policy_version"], v2["version"])
+        resp = [{"line_no": 10, "offered_qty": 4, "unit_price_minor": 100000, "delivery_on": later(20), "attrs": {"performance_ok": True, "warranty_period": "2년"}}]
+        self.assertEqual(self.respond(old["rfq_no"], "V100", resp)[0], 201, "만든 때(v1)의 정책: 유지보수 조건은 선택")
+        st, err = self.respond(self.rfq(no, **capex)["rfq_no"], "V100", resp)
+        self.assertEqual((st, err["error"]["missing"]), (400, ["유지보수 조건"]), "새 버전으로 만든 설비 견적은 유지보수 조건 필수")
 
     def test_request_form_and_history(self):
         r = self.request()
