@@ -20,7 +20,7 @@ def _scope(req) -> tuple[str, str]:
 # ---- 기준정보 관리 (관리자, 직원용 화면). 게이트웨이 허용 목록에 없어 Ven:Fit 은 못 부른다 ----
 # 경로 이름: (테이블, 키 열, 값 열, 회사별 여부). 회사 열은 관리자의 회사로 채운다.
 ADMIN = {
-    "plants": ("plant", ("code",), ("name", "ship_to"), True),
+    "plants": ("plant", ("code",), ("name", "ship_to", "purchasing_dept"), True),
     "departments": ("department", ("plant_code", "code"), ("name",), True),
     "members": ("member", ("plant_code", "login"), ("dept_code", "role", "name"), True),
     "units": ("uom", ("code",), ("label_ko",), False),
@@ -70,7 +70,7 @@ def accounts(req):
     """직원용 화면의 계정 선택 목록. shortcut: 로그인 대신 계정을 고른다(web/app.py 참고), 운영이면 SSO."""
     with store.read() as c:
         return rows(c.execute(
-            "SELECT m.company_id AS company, co.name AS company_name, m.plant_code AS plant, p.name AS plant_name, m.login, m.name, m.role, d.name AS dept "
+            "SELECT m.company_id AS company, co.name AS company_name, m.plant_code AS plant, p.name AS plant_name, m.login, m.name, m.role, m.dept_code, d.name AS dept "
             "FROM member m JOIN company co ON co.id=m.company_id JOIN plant p ON p.company_id=m.company_id AND p.code=m.plant_code "
             "JOIN department d ON d.company_id=m.company_id AND d.plant_code=m.plant_code AND d.code=m.dept_code ORDER BY 1, 3, 5"))
 
@@ -112,7 +112,7 @@ def internal_contact(req):
 def internal_plant(req):
     p = req.params
     with store.read() as c:
-        pl = one(c.execute("SELECT * FROM plant WHERE company_id=? AND code=?", (p["company"], p["code"])))
+        pl = one(c.execute("SELECT p.*, co.name AS company_name FROM plant p JOIN company co ON co.id=p.company_id WHERE p.company_id=? AND p.code=?", (p["company"], p["code"])))
     if not pl:
         raise HttpError(404, "사업장 없음")
     return pl
