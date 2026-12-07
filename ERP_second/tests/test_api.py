@@ -1,4 +1,5 @@
 import json
+import secrets
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -14,7 +15,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from ERP_second import purchasing as erp
-from ERP_second import server
+from ERP_second import rfq_mail, run_local, server
 
 
 class QuietHandler(server.Handler):
@@ -22,18 +23,30 @@ class QuietHandler(server.Handler):
         pass
 
 
+class QuietMailHandler(rfq_mail.Handler):
+    def log_message(self, *args):
+        pass
+
+
 class PurchasingAPI(TestCase):
-    def setUp(self):
-        folder = self.enterContext(TemporaryDirectory())
-        self.database = Path(folder) / "test.sqlite3"
-        erp.initialize(self.database)
-        http = self.enterContext(ThreadingHTTPServer(
-            ("127.0.0.1", 0), partial(QuietHandler, database=self.database)
-        ))
+    def start_http(self, handler, *, port=0, **options):
+        http = self.enterContext(ThreadingHTTPServer(("127.0.0.1", port), partial(handler, **options)))
         thread = Thread(target=http.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(http.shutdown)
+        return http
+
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory())
+        self.database = Path(folder) / "test.sqlite3"
+        erp.initialize(self.database)
+        self.mail_db = Path(folder) / "mail.sqlite3"
+        self.mail_token = secrets.token_urlsafe(32)
+        rfq_mail.initialize(self.mail_db)
+        self.mail_http = self.start_http(QuietMailHandler, database=self.mail_db, token=self.mail_token)
+        http = self.start_http(QuietHandler, database=self.database, mail_port=self.mail_http.server_port,
+                               mail_token=self.mail_token)
         self.root = f"http://127.0.0.1:{http.server_port}/api"
         self.request = "/requests/MR-1042"
         self.kim = self.client("C01/IC/kim")
@@ -260,3 +273,62 @@ class PurchasingAPI(TestCase):
         self.assertEqual(waiting["state"], "draft")
         with closing(erp.connect(self.database)) as db:
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_mail_restart_and_failure_do_not_block_purchasing(self):
+        rfq = self.open_rfq(self.request)
+        mailbox = "/rfqs/" + rfq["name"] + "/mail"
+        entry = mailbox + "/V01"
+        self.call(self.park, entry + "/draft", {})
+        self.call(self.park, entry + "/approve", {"revision": 1, "approval_key": "restart"})
+        self.call(self.park, entry + "/process", {"attempt": 1, "outcome": "failed"})
+        with closing(erp.connect(self.database)) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='mail_document'").fetchone())
+        with closing(erp.connect(self.mail_db)) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='material_request'").fetchone())
+            self.assertEqual(db.execute("SELECT outcome FROM mail_attempt").fetchone()[0], "failed")
+        url = f"http://127.0.0.1:{self.mail_http.server_port}/internal/mail"
+        request = Request(url, b'{"command":"list"}', {"Content-Type": "application/json"})
+        with self.assertRaises(HTTPError) as failure:
+            self.park.open(request, timeout=5)
+        with failure.exception as response:
+            self.assertEqual(response.code, 403)
+        port = self.mail_http.server_port
+        self.mail_http.shutdown()
+        self.mail_http.server_close()
+        self.call(self.park, mailbox, expected=503)
+        self.assertEqual(self.call(self.park, self.request)["status"], "approved")
+        quote = self.call(self.park, "/rfqs/" + rfq["name"] + "/quotes",
+                          self.quote_data("V01", "V01-OFFER", 120000, 4000, 5), 201)
+        order = {"quote": quote["name"], "lines": [{"quote_idx": 1, "qty_milli": 6000}]}
+        self.call(self.park, self.request + "/orders", order, 201)
+        self.start_http(QuietMailHandler, port=port, database=self.mail_db, token=self.mail_token)
+        [reopened] = self.call(self.park, mailbox)
+        self.assertEqual(reopened["attempts"][0]["outcome"], "failed")
+        self.call(self.park, entry + "/process", {"attempt": 2, "outcome": "accepted"})
+        reply = self.call(self.park, entry + "/reply", {})
+        self.assertEqual(self.call(self.park, entry + "/reply", {}), reply)
+        self.assertEqual(self.call(self.park, mailbox)[0]["reply_quote"], reply["name"])
+
+    def test_legacy_mail_import_preserves_revision_and_is_repeatable(self):
+        with closing(erp.connect(self.database)) as db:
+            for statement in rfq_mail.SCHEMA[1:4]:
+                db.execute(statement)
+            db.execute("""INSERT INTO mail_document VALUES (
+                'C01',42,'RFQ-OLD','V01','SALES','park','IC','RFQ','제목','변경본',
+                'RFQ-SPEC','sales@v01.example',2,'queued')""")
+            db.execute("INSERT INTO mail_delivery VALUES ('C01',42,'sales@v01.example','old-key','failed')")
+            db.execute("""INSERT INTO mail_attempt VALUES (
+                'C01',42,'sales@v01.example',1,'failed','2026-12-07 00:00:00')""")
+            erp.audit(db, {"company_id": "C01", "plant_code": "IC", "login": "park"},
+                      "mail_document", "42", "draft", "queued", "legacy approval")
+        run_local.migrate_mail(self.database, self.mail_db)
+        run_local.migrate_mail(self.database, self.mail_db)
+        with closing(erp.connect(self.mail_db)) as db:
+            item = db.execute("SELECT id,revision,body FROM mail_document").fetchone()
+            self.assertEqual(tuple(item), (42, 2, "변경본"))
+            self.assertEqual(db.execute("SELECT approval_key FROM mail_delivery").fetchone()[0], "old-key")
+            self.assertEqual(db.execute("SELECT happened_at FROM mail_attempt").fetchone()[0], "2026-12-07 00:00:00")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_event").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        with closing(erp.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM mail_document").fetchone()[0], 1)

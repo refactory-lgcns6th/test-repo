@@ -1,18 +1,38 @@
 # ERP_second 구매 업무
 
-A안의 구매요청, 견적요청, 공급사 견적, 발주를 별도 문서로 저장하는 로컬 데모입니다. `sql/`에 원본 `common.sql`, `A-schema.sql`과 기준정보·A안 시드를 포함합니다.
+A안의 구매요청, 견적요청, 공급사 견적, 발주를 별도 문서로 저장하는 로컬 데모입니다. `sql/`에 구매 서비스의 `common.sql`, `A-schema.sql`과 기준정보·A안 시드를 포함합니다.
+
+## 서비스 구성
+
+| 서비스 | 기본 주소 | 데이터 소유권 |
+| --- | --- | --- |
+| 구매 (`server.py`) | `127.0.0.1:8768` | `erp-second.sqlite3`의 세션, 회사·품목, 구매요청, RFQ, 공급사 견적, 발주 |
+| RFQ 메일 (`rfq_mail.py`) | `127.0.0.1:8769` | `erp-second-mail.sqlite3`의 초안, 첨부, 발송 큐, 재시도·승인 이력 |
+
+브라우저는 구매 서비스에 접속합니다. 구매 서비스가 로그인 세션, 사업장, 역할을 확인한 뒤 서비스 키로 인증한 HTTP 요청을 메일 서비스에 보냅니다. 메일 처리 이후 생성된 모의 견적은 기존 구매 트랜잭션에서 등록하며, 같은 메일에서 다시 요청하면 기존 견적을 반환합니다. 메일 서비스가 중단되면 메일 기능은 `503`으로 응답하고 구매 조회·발주 API는 계속 작동합니다.
 
 ## 초기화, 실행, 테스트
 
 Python 3.11 이상과 SQLite 3.37 이상이 필요합니다. 저장소 루트에서 실행합니다.
 
 ```powershell
-python -B ERP_second/server.py --setup
-python -B ERP_second/server.py
+python -B ERP_second/run_local.py --setup
+python -B ERP_second/run_local.py
 python -B -m unittest discover -s ERP_second/tests -v
 ```
 
-[API 상태 확인](http://127.0.0.1:8768/api/health). 기본 DB는 `ERP_second/erp-second.sqlite3`입니다. 서버는 `127.0.0.1:8768`에서 실행하며 `--db <path>`와 `--port <number>`로 바꿀 수 있습니다. 기존에 8767을 사용하던 환경은 포트 충돌을 피하도록 기본 포트를 8768로 변경했습니다. 초기화는 새 DB에 시드를 적용하고, 이미 초기화한 DB에서는 기존 데이터를 유지합니다. 시스템 Python 별칭이 작동하지 않으면 `python` 대신 설치된 `python.exe`의 전체 경로를 사용합니다.
+`run_local.py`는 각 서비스를 별도 프로세스로 실행합니다. `--db`, `--mail-db`, `--port`, `--mail-port`로 파일과 포트를 지정할 수 있습니다. 시스템 Python 별칭이 동작하지 않으면 설치된 `python.exe`의 전체 경로를 사용합니다. [구매 API 상태](http://127.0.0.1:8768/api/health) · [메일 서비스 상태](http://127.0.0.1:8769/health)
+
+이전 단일 서버를 종료한 뒤 새 실행 명령을 사용합니다. 처음 실행할 때 기존 DB의 메일 초안, 첨부, 큐, 발송 시도, 승인 이력을 별도 메일 DB로 한 번 복사합니다. 기존 구매 DB의 메일 행은 보존됩니다. 포트나 DB 파일을 바꿔 별도 시연 환경을 만들 때는 구매·메일 파일을 한 쌍으로 지정합니다.
+
+서비스를 독립적으로 실행할 때는 먼저 `run_local.py --setup`으로 두 저장소를 준비합니다. 두 프로세스에 같은 `ERP_SECOND_SERVICE_TOKEN` 환경 변수(32자 이상)를 설정하고, 각각 아래 명령을 실행합니다.
+
+```powershell
+python -B ERP_second/rfq_mail.py
+python -B ERP_second/server.py
+```
+
+메일 서비스는 루프백에서만 수신합니다. 구매 서비스에 서비스 키를 설정하지 않으면 구매 API는 동작하고 메일 호출은 `503`을 반환합니다.
 
 ## 화면에서 시연
 

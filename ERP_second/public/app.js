@@ -193,10 +193,17 @@ async function render() {
     if (!rfqs.some(row => row.name === rfqId)) rfqId = rfqs[0]?.name;
     detail = requestPanel() + rfqPanel(canBuy);
     if (rfqId) {
-      [rfq,quotes,messages] = await Promise.all([api(fp()),api(fp()+"/quotes"),user.role === "buyer" ? api(fp()+"/mail") : []]);
+      let mailUnavailable = false;
+      const mailbox = user.role === "buyer" ? api(fp()+"/mail").catch(error => {
+        if (error.status !== 503) throw error;
+        mailUnavailable = true;
+        return [];
+      }) : [];
+      [rfq,quotes,messages] = await Promise.all([api(fp()),api(fp()+"/quotes"),mailbox]);
       if (user.role === "buyer") detail += `<section class="panel section" aria-labelledby="mail-title"><div class="section-head">
-        <div><h2 id="mail-title">RFQ 메일</h2><p class="lede">로컬 발송 큐와 공급사 모의 회신</p></div></div>
-        <div class="stack">${rfq.suppliers.map(mailCard).join("")}</div></section>`;
+        <div><h2 id="mail-title" tabindex="-1">RFQ 메일</h2><p class="lede">로컬 발송 큐와 공급사 모의 회신</p></div></div>
+        ${mailUnavailable ? '<p class="muted">RFQ 메일 서비스에 연결할 수 없습니다.</p><button id="refresh-mail" type="button" data-action="refresh-mail">메일 새로고침</button>'
+          : '<div class="stack">' + rfq.suppliers.map(mailCard).join("") + '</div>'}</section>`;
       detail += comparisonPanel(canBuy) + orderPanel(canBuy);
     }
   }
@@ -267,6 +274,10 @@ document.addEventListener("click", event => {
     if (action === "review" || action === "approve") {
       const changed = await api(rp()+"/"+action,{});
       await render(); return {focus:"request-title",notice:statusLabels[changed.status]};
+    }
+    if (action === "refresh-mail") {
+      await render();
+      return {focus:document.querySelector("#refresh-mail") ? "refresh-mail" : "mail-title"};
     }
     const vendor = target.dataset.vendor, message = messages.find(row => row.vendor === vendor);
     if (action === "draft") await api(mp(vendor,"draft"),{});

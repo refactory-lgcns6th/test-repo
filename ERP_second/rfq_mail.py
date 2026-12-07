@@ -1,21 +1,73 @@
-"""Local RFQ correspondence stored in the A-schema mail tables."""
-import base64
-from datetime import date, timedelta
+"""RFQ mail service with a private SQLite store."""
+import argparse
+import hmac
+import json
+import sqlite3
+from contextlib import closing
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 if __package__:
-    from . import purchasing as erp
+    from . import service_core as erp
+    from .mail_protocol import BODY_LIMIT, INTERNAL_PATH, MAIL_PORT, TOKEN_HEADER, service_token
 else:
-    import purchasing as erp
+    import service_core as erp
+    from mail_protocol import BODY_LIMIT, INTERNAL_PATH, MAIL_PORT, TOKEN_HEADER, service_token
+
+DATABASE = Path(__file__).resolve().with_name("erp-second-mail.sqlite3")
+APPLICATION_ID = 0x42464D32
+
+SCHEMA = (
+    """CREATE TABLE attachment (
+        company_id TEXT NOT NULL,id TEXT NOT NULL,filename TEXT NOT NULL,mime_type TEXT NOT NULL,
+        content BLOB NOT NULL,PRIMARY KEY(company_id,id)) STRICT""",
+    """CREATE TABLE mail_document (
+        company_id TEXT NOT NULL,id INTEGER PRIMARY KEY,rfq TEXT NOT NULL,vendor TEXT NOT NULL,
+        contact_code TEXT NOT NULL,author TEXT NOT NULL,plant_code TEXT NOT NULL,template TEXT NOT NULL,
+        subject TEXT NOT NULL,body TEXT NOT NULL,attachment_id TEXT NOT NULL,recipient TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+        state TEXT NOT NULL DEFAULT 'draft' CHECK(state IN ('draft','queued')),
+        UNIQUE(company_id,id),FOREIGN KEY(company_id,attachment_id) REFERENCES attachment(company_id,id)) STRICT""",
+    """CREATE TABLE mail_delivery (
+        company_id TEXT NOT NULL,message_id INTEGER NOT NULL,recipient TEXT NOT NULL,approval_key TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('queued','failed','accepted')),
+        PRIMARY KEY(company_id,message_id,recipient),UNIQUE(company_id,approval_key,recipient),
+        FOREIGN KEY(company_id,message_id) REFERENCES mail_document(company_id,id)) STRICT""",
+    """CREATE TABLE mail_attempt (
+        company_id TEXT NOT NULL,message_id INTEGER NOT NULL,recipient TEXT NOT NULL,
+        attempt INTEGER NOT NULL CHECK(attempt>0),outcome TEXT NOT NULL CHECK(outcome IN ('failed','accepted')),
+        happened_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(company_id,message_id,recipient,attempt),
+        FOREIGN KEY(company_id,message_id,recipient) REFERENCES mail_delivery(company_id,message_id,recipient)) STRICT""",
+    """CREATE TABLE audit_event (
+        id INTEGER PRIMARY KEY,company_id TEXT NOT NULL,plant_code TEXT NOT NULL,actor TEXT NOT NULL,
+        entity TEXT NOT NULL,record_id TEXT NOT NULL,before_state TEXT,after_state TEXT NOT NULL,
+        reason TEXT NOT NULL,happened_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT""",
+    "CREATE TABLE legacy_import (id INTEGER PRIMARY KEY CHECK(id=1)) STRICT",
+)
 
 
-def rfq_for_buyer(db, user, rfq):
-    header = erp.get_rfq(db, user, rfq)
-    erp.require_role(user, "buyer")
-    return header
+def initialize(path):
+    with closing(erp.connect(path)) as db, erp.transaction(db):
+        app_id = db.execute("PRAGMA application_id").fetchone()[0]
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if (app_id, version) == (APPLICATION_ID, 1):
+            return
+        if app_id or version or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
+            raise RuntimeError("RFQ 메일 서비스에는 별도 SQLite 파일이 필요합니다.")
+        for statement in SCHEMA:
+            db.execute(statement)
+        db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+        db.execute("PRAGMA user_version=1")
+
+
+def audit(db, user, entity, key, before, after, reason):
+    db.execute("""INSERT INTO audit_event(company_id,plant_code,actor,entity,record_id,
+        before_state,after_state,reason) VALUES (?,?,?,?,?,?,?,?)""",
+        (*erp.scope(user), entity, key, before, after, reason))
 
 
 def messages(db, user, rfq):
-    rfq_for_buyer(db, user, rfq)
     company, plant, author = erp.scope(user)
     result = erp.records(db, """SELECT d.*, a.filename, m.status AS delivery_status, m.approval_key
         FROM mail_document d JOIN attachment a ON (a.company_id,a.id)=(d.company_id,d.attachment_id)
@@ -26,10 +78,6 @@ def messages(db, user, rfq):
         message["attempts"] = erp.records(db, """SELECT attempt,outcome,happened_at FROM mail_attempt
             WHERE company_id=? AND message_id=? AND recipient=? ORDER BY attempt""",
             (company, message["id"], message["recipient"]))
-        reply = db.execute("""SELECT name FROM supplier_quotation
-            WHERE company_id=? AND rfq=? AND vendor=? AND external_number=?""",
-            (company, rfq, message["vendor"], f"MOCK-{message['id']}")).fetchone()
-        message["reply_quote"] = reply["name"] if reply else None
     return result
 
 
@@ -37,11 +85,8 @@ def message_for_vendor(db, user, rfq, vendor):
     return next((message for message in messages(db, user, rfq) if message["vendor"] == vendor), None)
 
 
-def save_draft(db, user, rfq, vendor, data):
-    header = rfq_for_buyer(db, user, rfq)
+def save_draft(db, user, rfq, vendor, data, defaults):
     company, plant, author = erp.scope(user)
-    request = erp.get_request(db, user, header["request_name"])
-    erp.require_approved(request)
     current = message_for_vendor(db, user, rfq, vendor)
     if current:
         if not data:
@@ -52,35 +97,25 @@ def save_draft(db, user, rfq, vendor, data):
         subject, body = erp.text(data, "subject", 200), erp.text(data, "body", 10000)
         db.execute("UPDATE mail_document SET subject=?,body=?,revision=revision+1 WHERE id=?",
                    (subject, body, current["id"]))
-        erp.audit(db, user, "mail_document", str(current["id"]), "draft", "draft", "revision saved")
+        audit(db, user, "mail_document", str(current["id"]), "draft", "draft", "revision saved")
     else:
         if data:
             raise erp.DomainError("초안을 먼저 만들어 주세요.", 409)
         if db.execute("SELECT 1 FROM mail_document WHERE company_id=? AND rfq=? AND vendor=?",
                       (company, rfq, vendor)).fetchone():
             raise erp.DomainError("다른 담당자가 작성한 초안입니다.", 403)
-        contact = erp.found(db.execute("""SELECT c.code,c.email FROM rfq_supplier r JOIN contact c
-            ON (c.company_id,c.vendor,c.code)=(r.company_id,r.vendor,r.contact_code)
-            WHERE r.company_id=? AND r.rfq=? AND r.vendor=?""", (company, rfq, vendor)).fetchone())
-        template = db.execute("SELECT * FROM mail_template WHERE company_id=? AND id='RFQ'", (company,)).fetchone()
-        if template is None:
-            raise erp.DomainError("회사에 RFQ 메일 템플릿이 없습니다.", 409)
-        lines = erp.records(db, """SELECT f.idx,i.name,i.specification,f.uom_code,r.qty_milli
-            FROM request_for_quotation_item f
-            JOIN item i ON (i.company_id,i.code)=(f.company_id,f.item_code)
-            JOIN material_request_item r ON (r.company_id,r.parent,r.idx)=(f.company_id,f.request_name,f.request_idx)
-            WHERE f.company_id=? AND f.parent=? ORDER BY f.idx""", (company, rfq))
-        listing = "\n".join(f"{line['idx']}. {line['name']} · {line['specification']} · "
-                            f"{line['qty_milli'] / 1000:g} {line['uom_code']}" for line in lines)
-        summary = f"요청 {request['name']}\n필요일 {request['schedule_date']}\n\n{listing}"
-        attachment = f"{rfq}-SPEC"
+        if not isinstance(defaults, dict):
+            raise erp.DomainError("RFQ 초안에 필요한 정보가 없습니다.", 409)
+        attachment = erp.text(defaults, "attachment_id")
+        summary = erp.text(defaults, "summary", 50000)
         db.execute("INSERT OR IGNORE INTO attachment VALUES (?,?,?,?,?)",
-                   (company, attachment, f"{rfq}.txt", "text/plain", summary.encode("utf-8")))
+                   (company, attachment, erp.text(defaults,"filename",200), "text/plain", summary.encode("utf-8")))
         message_id = db.execute("""INSERT INTO mail_document(company_id,rfq,vendor,contact_code,author,plant_code,
             template,subject,body,attachment_id,recipient) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (company, rfq, vendor, contact["code"], author, plant, template["id"],
-             f"[{rfq}] 견적요청", f"{template['body']}\n\n{summary}", attachment, contact["email"])).lastrowid
-        erp.audit(db, user, "mail_document", str(message_id), None, "draft", "draft created")
+            (company, rfq, vendor, erp.text(defaults,"contact_code"), author, plant, erp.text(defaults,"template"),
+             erp.text(defaults,"subject",200), erp.text(defaults,"body",50000), attachment,
+             erp.text(defaults,"recipient",320))).lastrowid
+        audit(db, user, "mail_document", str(message_id), None, "draft", "draft created")
     return message_for_vendor(db, user, rfq, vendor)
 
 
@@ -99,7 +134,7 @@ def approve_send(db, user, rfq, vendor, data):
     db.execute("INSERT INTO mail_delivery VALUES (?,?,?,?,'queued')",
                (company, current["id"], current["recipient"], key))
     db.execute("UPDATE mail_document SET state='queued' WHERE id=?", (current["id"],))
-    erp.audit(db, user, "mail_document", str(current["id"]), "draft", "queued", "buyer approved exact revision")
+    audit(db, user, "mail_document", str(current["id"]), "draft", "queued", "buyer approved exact revision")
     return message_for_vendor(db, user, rfq, vendor)
 
 
@@ -127,32 +162,100 @@ def process_delivery(db, user, rfq, vendor, data):
     return message_for_vendor(db, user, rfq, vendor)
 
 
-def mock_reply(db, user, rfq, vendor):
-    current = erp.found(message_for_vendor(db, user, rfq, vendor))
-    if current["delivery_status"] != "accepted":
-        raise erp.DomainError("로컬 발송 접수 후에 모의 회신을 등록할 수 있습니다.", 409)
-    if current["reply_quote"]:
-        return next(quote for quote in erp.quote_list(db, user, rfq) if quote["name"] == current["reply_quote"])
-    header = erp.rfq_detail(db, user, rfq)
-    today = date.today()
-    as_of = today.isoformat()
-    lines = []
-    for line in header["lines"]:
-        price = db.execute("""SELECT unit_minor,lead_days FROM supplier_price
-            WHERE company_id=? AND vendor=? AND item_code=? AND currency=? AND minimum_qty_milli<=?
-              AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?)
-            ORDER BY valid_from DESC,minimum_qty_milli DESC LIMIT 1""",
-            (user["company_id"], vendor, line["item_code"], header["currency"], line["qty_milli"], as_of, as_of)).fetchone()
-        if price:
-            lines.append({"rfq_idx": line["idx"], "offered_milli": line["qty_milli"], "unit_minor": price["unit_minor"],
-                          "tax_bp": 1000, "delivery_on": (today + timedelta(days=price["lead_days"])).isoformat()})
-    if not lines:
-        raise erp.DomainError("이 공급사에 적용할 시연 단가가 없습니다.", 409)
-    original = "\n".join(f"{line['rfq_idx']}: {line['offered_milli']} / {line['unit_minor']} / {line['delivery_on']}"
-                         for line in lines)
-    return erp.register_quote(db, user, rfq, {
-        "vendor": vendor, "external_number": f"MOCK-{current['id']}",
-        "valid_till": (today + timedelta(days=14)).isoformat(), "lines": lines,
-        "attachment": {"filename": f"{vendor}-reply.txt", "mime_type": "text/plain",
-                       "content_base64": base64.b64encode(f"{rfq} · {vendor}\n{original}".encode()).decode()},
-    })
+def dispatch(db, payload):
+    command = erp.text(payload, "command")
+    scope = payload.get("scope")
+    data = payload.get("data")
+    if not isinstance(scope, dict) or not isinstance(data, dict):
+        raise erp.DomainError("서비스 요청 형식이 올바르지 않습니다.")
+    user = {key: erp.text(scope, key) for key in ("company_id", "plant_code", "login")}
+    rfq = erp.text(payload, "rfq")
+    if command == "list":
+        return messages(db, user, rfq)
+    vendor = erp.text(payload, "vendor")
+    if command == "draft":
+        return save_draft(db, user, rfq, vendor, data, payload.get("defaults"))
+    if command == "approve":
+        return approve_send(db, user, rfq, vendor, data)
+    if command == "process":
+        return process_delivery(db, user, rfq, vendor, data)
+    if command == "reply":
+        current = erp.found(message_for_vendor(db, user, rfq, vendor))
+        if current["delivery_status"] != "accepted":
+            raise erp.DomainError("로컬 발송 접수 후에 모의 회신을 등록할 수 있습니다.", 409)
+        return current
+    raise erp.DomainError("메일 서비스 경로를 찾을 수 없습니다.", 404)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def __init__(self, *args, database, token, **kwargs):
+        self.database = database
+        self.token = token
+        super().__init__(*args, **kwargs)
+
+    def send_json(self, status, data):
+        raw = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self.send_json(200, {"status": "ok", "service": "rfq-mail"})
+        else:
+            self.send_json(404, {"error": "메일 서비스 경로를 찾을 수 없습니다."})
+
+    def do_POST(self):
+        if self.path != INTERNAL_PATH:
+            self.send_json(404, {"error": "메일 서비스 경로를 찾을 수 없습니다."})
+            return
+        if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, "").encode(), self.token.encode()):
+            self.send_json(403, {"error": "서비스 인증이 필요합니다."})
+            return
+        try:
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if self.headers.get_content_type() != "application/json" or not 0 < size <= BODY_LIMIT:
+                    raise ValueError("invalid body")
+                payload = json.loads(self.rfile.read(size).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("expected JSON object")
+            except (ValueError, RecursionError) as error:
+                raise erp.DomainError("JSON 객체 본문이 필요합니다.") from error
+            with closing(erp.connect(self.database)) as db:
+                if payload.get("command") in ("list", "reply"):
+                    db.execute("BEGIN")
+                    result = dispatch(db, payload)
+                else:
+                    with erp.transaction(db):
+                        result = dispatch(db, payload)
+        except erp.DomainError as error:
+            self.send_json(error.status, {"error": str(error)})
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            self.send_json(503, {"error": "메일 DB가 사용 중입니다. 다시 시도해 주세요."})
+        else:
+            self.send_json(200, result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=MAIL_PORT)
+    parser.add_argument("--db", type=Path, default=DATABASE)
+    args = parser.parse_args()
+    token = service_token()
+    initialize(args.db)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, database=args.db, token=token)) as server:
+        print(f"RFQ mail: http://127.0.0.1:{server.server_port}/health", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
