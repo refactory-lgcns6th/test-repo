@@ -1,0 +1,14 @@
+# 도담푸드: 이 저장소의 mock_companies/deploy/k8s/dodam 를 네임스페이스 mock-dodam 에 맞춘다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: mock-dodam, namespace: argocd}
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/refactory-lgcns6th/test-repo.git
+    targetRevision: develop
+    path: mock_companies/deploy/k8s/dodam
+  destination: {server: https://kubernetes.default.svc, namespace: mock-dodam}
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]
