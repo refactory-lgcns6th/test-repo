@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -16,11 +17,12 @@ from urllib.parse import unquote, urlsplit
 
 if __package__:
     from . import purchasing as erp
-    from . import rfq_mail, mail_reintegration
+    from . import rfq_mail, mail_reintegration, venfit
 else:
     import purchasing as erp
     import rfq_mail
     import mail_reintegration
+    import venfit
 
 COOKIE_NAME = "erp_second"
 SESSION_TTL = 8 * 60 * 60
@@ -38,8 +40,9 @@ def session_hash(token):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, database, **kwargs):
+    def __init__(self, *args, database, venfit_config=None, **kwargs):
         self.database = database
+        self.venfit_config = venfit_config
         super().__init__(*args, **kwargs)
 
     def send_json(self, payload, status=200, cookie=None):
@@ -48,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        if status == 405:
+            self.send_header("Allow", "GET")
         if cookie is not None:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -128,6 +133,8 @@ class Handler(BaseHTTPRequestHandler):
                     WHERE s.company_id=? AND s.active=1 ORDER BY s.code,c.code""", (user["company_id"],))
             case ["requests"]:
                 return erp.list_requests(db, user)
+            case ["documents", category]:
+                return erp.document_list(db, user, category)
             case ["requests", key]:
                 return erp.request_detail(db, user, key)
             case ["requests", key, "rfqs"]:
@@ -197,7 +204,8 @@ class Handler(BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if write and origin is not None and origin != f"http://{host}":
                 raise erp.DomainError("같은 주소에서 API를 호출해 주세요.", 403)
-            target = urlsplit(self.path).path
+            url = urlsplit(self.path)
+            target = url.path
             if not write and target in STATIC:
                 filename, mime = STATIC[target]
                 content = (erp.ROOT / "public" / filename).read_bytes()
@@ -213,6 +221,9 @@ class Handler(BaseHTTPRequestHandler):
             path = [unquote(part) for part in target.split("/")[1:]]
             if path[0] != "api":
                 raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
+            is_venfit = path[1:] == venfit.ROUTE
+            if is_venfit and write:
+                raise erp.DomainError("조회 API는 GET을 사용해 주세요.", 405)
             data = self.body() if write and self.command != "DELETE" else None
             with closing(erp.connect(self.database)) as db:
                 if write:
@@ -221,7 +232,9 @@ class Handler(BaseHTTPRequestHandler):
                         response = handler(db, path[1:], data)
                 else:
                     db.execute("BEGIN")
-                    response = (self.get(db, path[1:]), 200, None)
+                    payload = (venfit.read(db, self.venfit_config, self.headers.get("Authorization"), url.query)
+                               if is_venfit else self.get(db, path[1:]))
+                    response = (payload, 200, None)
         except erp.DomainError as error:
             response = ({"error": str(error)}, error.status, None)
         except sqlite3.OperationalError as error:
@@ -267,7 +280,15 @@ def main():
     if args.setup:
         print(f"ERP_second DB: {args.db}")
         return
-    with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, database=args.db)) as server:
+    try:
+        venfit_config = venfit.Config.from_env(os.environ)
+        if venfit_config:
+            with closing(erp.connect(args.db)) as db:
+                venfit.member(db, venfit_config)
+    except (ValueError, erp.DomainError) as error:
+        parser.error(str(error))
+    handler = partial(Handler, database=args.db, venfit_config=venfit_config)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
         print(f"ERP_second: http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

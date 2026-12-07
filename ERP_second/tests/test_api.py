@@ -1,4 +1,5 @@
 import json
+import secrets
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -14,7 +15,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from ERP_second import purchasing as erp
-from ERP_second import mail_reintegration, server
+from ERP_second import mail_reintegration, server, venfit
 
 
 class QuietHandler(server.Handler):
@@ -35,7 +36,10 @@ class PurchasingAPI(TestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.database = Path(folder) / "test.sqlite3"
         erp.initialize(self.database)
-        http = self.start_http(QuietHandler, database=self.database)
+        self.integration = "/venfit/v1/purchase-requests"
+        self.token = secrets.token_urlsafe(32)
+        config = venfit.Config.from_env({"VENFIT_ERP_TOKEN": self.token, "VENFIT_ERP_ACCOUNT": "C01/IC/park"})
+        http = self.start_http(QuietHandler, database=self.database, venfit_config=config)
         self.root = f"http://127.0.0.1:{http.server_port}/api"
         self.request = "/requests/MR-1042"
         self.kim = self.client("C01/IC/kim")
@@ -53,9 +57,12 @@ class PurchasingAPI(TestCase):
             self.call(opener, "/auth/login", {"account": account})
         return opener
 
-    def call(self, client, path, data=None, expected=200, *, method=None):
+    def call(self, client, path, data=None, expected=200, *, method=None, token=None):
         body = json.dumps(data).encode() if data is not None else None
-        request = Request(self.root + path, body, {"Content-Type": "application/json"}, method=method)
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
+        request = Request(self.root + path, body, headers, method=method)
         try:
             response = client.open(request, timeout=10)
         except HTTPError as error:
@@ -91,10 +98,11 @@ class PurchasingAPI(TestCase):
 
     def test_request_registration_scope_and_rollback(self):
         self.call(self.client(), "/requests", expected=401)
+        before = self.call(self.kim, "/requests")
         data = self.request_data()
         data["lines"][1]["item_code"] = "PRIVATE"
         self.call(self.kim, "/requests", data, 400)
-        self.assertEqual(len(self.call(self.kim, "/requests")), 1)
+        self.assertEqual(self.call(self.kim, "/requests"), before)
         data["lines"][1]["item_code"] = "GASKET"
         data.update(company_id="C02", plant_code="CJ", owner="lee")
         created = self.call(self.kim, "/requests", data, 201)
@@ -105,11 +113,93 @@ class PurchasingAPI(TestCase):
         for account in ("C01/IC/lee", "C01/CJ/han", "C02/IC/yoon"):
             with self.subTest(account=account):
                 outsider = self.client(account)
-                self.assertEqual(self.call(outsider, "/requests"), [])
+                visible = self.call(outsider, "/requests")
+                self.assertNotIn(created["name"], {row["name"] for row in visible})
+                company, plant, owner = account.split("/")
+                for row in visible:
+                    self.assertEqual((row["company_id"], row["plant_code"], row["owner"]), (company, plant, owner))
                 self.call(outsider, key, expected=404)
                 self.call(outsider, key + "/review", {}, 404)
         self.call(self.kim, "/auth/logout", {})
         self.call(self.kim, key, expected=401)
+
+    def test_demo_worklist_and_partial_order_fixture(self):
+        rows = [row for row in self.call(self.park, "/requests") if row["name"].startswith("MR-DEMO-")]
+        self.assertEqual(len(rows), 6)
+        self.assertEqual({row["status"] for row in rows}, {"submitted", "reviewed", "approved", "cancelled"})
+        request = self.call(self.park, "/requests/MR-DEMO-006")
+        self.assertEqual([line["remaining_milli"] for line in request["lines"]], [8000, 24000])
+        quotes = self.call(self.park, "/rfqs/RFQ-DEMO-006/quotes")
+        self.assertEqual({quote["vendor"] for quote in quotes}, {"V01", "V02"})
+        orders = self.call(self.park, "/requests/MR-DEMO-006/orders")
+        self.assertEqual(orders[0]["lines"][0]["gross_minor"], 1056000)
+
+    def test_document_catalog_scope_and_linked_samples(self):
+        worklist = self.call(self.park, "/requests")
+        self.assertEqual(sum(row["name"].startswith("MR-SAMPLE-") for row in worklist), 20)
+        catalogs = {}
+        for category, prefix in (("rfqs","RFQ"),("quotes","SQ"),("orders","PO")):
+            with self.subTest(category=category):
+                path = "/documents/" + category
+                self.call(self.client(), path, expected=401)
+                rows = self.call(self.park, path)
+                catalogs[category] = {row["name"]: row for row in rows if row["name"].startswith(prefix+"-SAMPLE-")}
+                self.assertEqual(len(catalogs[category]), 20)
+                self.assertEqual(self.call(self.client("C01/CJ/han"), path), [])
+                self.assertEqual(self.call(self.client("C02/IC/yoon"), path), [])
+                visible_keys = {row["name"] for row in self.call(self.kim, "/requests")}
+                self.assertTrue(all(row["request_name"] in visible_keys for row in self.call(self.kim, path)))
+        self.call(self.park, "/documents/invalid", expected=404)
+        for order in catalogs["orders"].values():
+            quote = catalogs["quotes"][order["quote"]]
+            rfq = catalogs["rfqs"][order["rfq"]]
+            self.assertEqual((quote["rfq"],quote["request_name"]), (rfq["name"],rfq["request_name"]))
+            self.assertEqual(order["request_name"], rfq["request_name"])
+            self.assertGreater(order["total_minor"], 0)
+        with closing(erp.connect(self.database)) as db:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertFalse(db.execute("""SELECT 1 FROM order_usage u JOIN material_request_item l
+                ON (l.company_id,l.parent,l.idx)=(u.company_id,u.request_key,u.request_idx)
+                WHERE u.ordered_milli > l.qty_milli""").fetchall())
+
+    def test_venfit_auth_scope_paging_and_projection(self):
+        anonymous = self.client()
+        self.call(self.park, self.integration, expected=401)
+        self.call(anonymous, self.integration, token="x" * 32, expected=401)
+        self.call(anonymous, "/requests", token=self.token, expected=401)
+        self.call(anonymous, self.integration, token=self.token, method="POST", expected=405)
+        for query in ("?limit=101", "?offset=-1", "?limit=1&limit=2", "?requestId=", "?companyId=C02"):
+            with self.subTest(query=query):
+                self.call(anonymous, self.integration + query, token=self.token, expected=400)
+
+        with closing(erp.connect(self.database)) as db, erp.transaction(db):
+            db.executemany("INSERT INTO material_request VALUES (?,?,?,?,?,?,?,?)", [
+                ("C01", "MR-CJ", "CJ", "han", "2026-12-04", "2026-12-14", "다른 사업장", "submitted"),
+                ("C02", "MR-C02", "IC", "yoon", "2026-12-04", "2026-12-14", "다른 법인", "submitted"),
+            ])
+        for key in ("MR-CJ", "MR-C02", "missing"):
+            self.call(anonymous, self.integration + "?requestId=" + key, token=self.token, expected=404)
+
+        unpaged = self.call(anonymous, self.integration, token=self.token)
+        self.assertEqual((unpaged["companyId"], unpaged["plantId"]), ("C01", "IC"))
+        self.assertEqual({row["requestId"] for row in unpaged["requests"]},
+                         {row["name"] for row in self.call(self.park, "/requests")})
+        self.assertIsNone(unpaged["nextOffset"])
+        first = self.call(anonymous, self.integration + "?limit=1", token=self.token)
+        second = self.call(anonymous, self.integration + "?limit=1&offset=1", token=self.token)
+        self.assertEqual(first["nextOffset"], 1)
+        self.assertEqual(second["requests"], unpaged["requests"][1:2])
+        self.assertEqual(first["requests"], unpaged["requests"][:1])
+        detail = self.call(anonymous, self.integration + "?requestId=MR-DEMO-006", token=self.token)
+        self.assertEqual(detail["request"]["externalKey"], "narugyeol-local/C01/IC/MR-DEMO-006")
+        self.assertEqual([line["remainingQtyMilli"] for line in detail["lines"]], [8000, 24000])
+        self.assertEqual(detail["orders"][0]["totalMinor"], 1056000)
+        self.assertEqual(detail["rfqs"][0]["supplierCodes"], ["V01", "V02"])
+
+    def test_venfit_is_disabled_without_configuration(self):
+        http = self.start_http(QuietHandler, database=self.database)
+        self.root = f"http://127.0.0.1:{http.server_port}/api"
+        self.call(self.client(), self.integration, token=self.token, expected=404)
 
     def test_approval_order_roles_and_replays(self):
         self.call(self.kim, self.request + "/review", {}, 403)
@@ -159,6 +249,11 @@ class PurchasingAPI(TestCase):
         self.call(self.park, handoffs, {**payload, "selection_reason": "다른 사유"}, 409)
         self.assertEqual(self.call(self.park, handoffs), [receipt])
         self.assertEqual(self.call(self.park, orders), [])
+        venfit_path = self.integration + "?requestId=MR-1042"
+        before_order = self.call(self.client(), venfit_path, token=self.token)
+        self.assertEqual(before_order["orders"], [])
+        self.assertEqual(before_order["handoffs"][0]["recommendedQuoteIds"], payload["offers"])
+
         order = {"quote": offer1["name"], "lines": [{"quote_idx": 1, "qty_milli": 6000}]}
         self.call(self.park, other_path + "/orders", order, 409)
         self.call(self.choi, orders, order, 403)
@@ -173,12 +268,54 @@ class PurchasingAPI(TestCase):
         request = self.call(self.kim, self.request)
         self.assertEqual([line["remaining_milli"] for line in request["lines"]], [4000, 20000])
         self.assertEqual(self.call(self.park, orders), [created])
+        after_order = self.call(self.client(), venfit_path, token=self.token)
+        self.assertEqual([row["remainingQtyMilli"] for row in after_order["lines"]], [4000, 20000])
+        self.assertEqual(after_order["orders"][0]["totalMinor"], 792000)
+        order_line = after_order["orders"][0]["lines"][0]
+        quote_line = after_order["rfqs"][0]["quotes"][0]["lines"][0]
+        self.assertEqual(order_line["quoteLineId"], quote_line["quoteLineId"])
+        self.assertEqual((order_line["requestId"], order_line["requestLineId"]), ("MR-1042", 1))
         erp.initialize(self.database)
         with closing(erp.connect(self.database)) as db:
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_event WHERE entity='quote_handoff'").fetchone()[0], 1)
         self.assertEqual(self.call(self.park, orders), [created])
+
+    def test_new_request_mock_mail_to_venfit_partial_order(self):
+        created = self.call(self.kim, "/requests", self.request_data(), 201)
+        request_path = "/requests/" + created["name"]
+        read_path = self.integration + "?requestId=" + created["name"]
+        rfq = self.open_rfq(request_path)
+        mailbox = "/rfqs/" + rfq["name"] + "/mail"
+        quote_ids = []
+        for vendor in ("V01", "V02"):
+            delivery = mailbox + "/" + vendor
+            draft = self.call(self.park, delivery + "/draft", {})
+            edited = self.call(self.park, delivery + "/draft", {
+                "revision": draft["revision"], "subject": f"{vendor} DN30 견적 요청", "body": "단가와 납기를 보내 주세요.",
+            })
+            self.call(self.park, delivery + "/approve", {
+                "revision": edited["revision"], "approval_key": f"send-{vendor}",
+            })
+            self.call(self.park, delivery + "/process", {"attempt": 1, "outcome": "accepted"})
+            quote_ids.append(self.call(self.park, delivery + "/reply", {})["name"])
+
+        self.call(self.park, request_path + "/handoffs", {
+            "approval_key": "mock-demo-handoff", "offers": quote_ids, "selection_reason": "단가와 납기 비교",
+        })
+        client = self.client()
+        transferred = self.call(client, read_path, token=self.token)
+        self.assertEqual(transferred["orders"], [])
+        self.assertEqual(transferred["handoffs"][0]["recommendedQuoteIds"], quote_ids)
+        self.assertEqual([row["replyQuoteId"] for row in transferred["rfqs"][0]["mail"]], quote_ids)
+
+        self.call(self.park, request_path + "/orders", {
+            "quote": quote_ids[0], "lines": [{"quote_idx": 1, "qty_milli": 6000}],
+        }, 201)
+        result = self.call(client, read_path, token=self.token)
+        self.assertEqual([row["remainingQtyMilli"] for row in result["lines"]], [4000, 20000])
+        self.assertEqual(result["orders"][0]["totalMinor"], 792000)
 
     def test_concurrent_orders_cannot_exceed_remaining_request(self):
         rfq = self.open_rfq(self.request)
@@ -260,6 +397,11 @@ class PurchasingAPI(TestCase):
         self.assertEqual([attempt["outcome"] for attempt in result["attempts"]], ["failed", "accepted"])
         self.assertEqual(result["reply_quote"], registered["name"])
         self.assertEqual(waiting["state"], "draft")
+        view = self.call(self.client(), self.integration + "?requestId=MR-1042", token=self.token)
+        self.assertEqual(view["rfqs"][0]["mail"], [
+            {"supplierCode": "V01", "status": "accepted", "replyQuoteId": registered["name"]},
+            {"supplierCode": "V02", "status": "draft", "replyQuoteId": None},
+        ])
         with closing(erp.connect(self.database)) as db:
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 

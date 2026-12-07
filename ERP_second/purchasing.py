@@ -30,7 +30,7 @@ def initialize(path):
             return
         if app_id or version or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
             raise RuntimeError("ERP_second 초기화에는 새 SQLite 파일이 필요합니다.")
-        for filename in ("common.sql", "A-schema.sql", "common-seed.sql", "A-seed.sql"):
+        for filename in ("common.sql", "A-schema.sql", "common-seed.sql", "A-seed.sql", "sample-seed.sql"):
             statement = ""
             for line in (ROOT / "sql" / filename).read_text(encoding="utf-8").splitlines(keepends=True):
                 if not statement and (not line.strip() or line.lstrip().startswith("--")):
@@ -107,6 +107,32 @@ def get_request(db, user, key):
         (*scope(user), user["role"], key)).fetchone())
 
 
+DOCUMENT_LISTS = {
+    "rfqs": """f.name AS name, f.name AS rfq, f.currency,
+               (SELECT count(*) FROM rfq_supplier s WHERE s.company_id=f.company_id AND s.rfq=f.name) AS supplier_count
+        FROM scoped r JOIN request_for_quotation f ON (f.company_id,f.request_name)=(r.company_id,r.name)""",
+    "quotes": """q.name AS name, f.name AS rfq, q.vendor, q.external_number, q.valid_till
+        FROM scoped r JOIN request_for_quotation f ON (f.company_id,f.request_name)=(r.company_id,r.name)
+        JOIN supplier_quotation q ON (q.company_id,q.rfq)=(f.company_id,f.name)""",
+    "orders": """p.name AS name, f.name AS rfq, p.quote, p.vendor, p.status, p.currency,
+               (SELECT COALESCE(SUM(l.net_minor+l.tax_minor),0) FROM purchase_order_item l
+                WHERE (l.company_id,l.parent)=(p.company_id,p.name)) AS total_minor
+        FROM scoped r JOIN request_for_quotation f ON (f.company_id,f.request_name)=(r.company_id,r.name)
+        JOIN supplier_quotation q ON (q.company_id,q.rfq)=(f.company_id,f.name)
+        JOIN purchase_order p ON (p.company_id,p.quote,p.plant_code)=(q.company_id,q.name,r.plant_code)""",
+}
+
+
+def document_list(db, user, category):
+    projection = DOCUMENT_LISTS.get(category)
+    if projection is None:
+        raise DomainError("문서 유형을 찾을 수 없습니다.", 404)
+    return records(db, f"""WITH scoped AS (
+        SELECT * FROM material_request WHERE company_id=? AND plant_code=? AND (owner=? OR ? IN ('buyer','approver'))
+    ) SELECT r.name AS request_name, r.schedule_date, {projection}
+        ORDER BY r.transaction_date DESC, name""", (*scope(user), user["role"]))
+
+
 def request_lines(db, company, key):
     return records(db, """SELECT l.*, i.name AS item_name,
         COALESCE(u.ordered_milli,0) AS ordered_milli,
@@ -116,11 +142,15 @@ def request_lines(db, company, key):
         WHERE l.company_id=? AND l.parent=? ORDER BY l.idx""", (company, key))
 
 
+def request_version(db, company, key):
+    return db.execute("""SELECT COALESCE(MAX(id),0) FROM audit_event
+        WHERE company_id=? AND entity='material_request' AND record_id=?""", (company, key)).fetchone()[0]
+
+
 def request_detail(db, user, key):
     request = dict(get_request(db, user, key))
     request["lines"] = request_lines(db, user["company_id"], key)
-    request["version"] = db.execute("""SELECT COALESCE(MAX(id),0) FROM audit_event
-        WHERE company_id=? AND entity='material_request' AND record_id=?""", (user["company_id"], key)).fetchone()[0]
+    request["version"] = request_version(db, request["company_id"], key)
     return request
 
 
@@ -336,7 +366,7 @@ def handoff(db, user, key, data):
 
 def list_orders(db, user, key):
     get_request(db, user, key)
-    orders = records(db, """SELECT p.* FROM purchase_order p
+    orders = records(db, """SELECT p.*, f.name AS rfq FROM purchase_order p
         JOIN supplier_quotation q ON (q.company_id,q.name)=(p.company_id,p.quote)
         JOIN request_for_quotation f ON (f.company_id,f.name)=(q.company_id,q.rfq)
         WHERE p.company_id=? AND p.plant_code=? AND f.request_name=? ORDER BY p.name""",
