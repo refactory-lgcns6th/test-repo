@@ -19,6 +19,7 @@ class GaramFlowTest(unittest.TestCase):
     def vf_park(self, *a): return self.vf("C01/IC/park", *a)
     def park(self, m, p, b=None): return self.web(m, p, b, X_Erp_User="C01/IC/park")
     def choi(self, m, p, b=None): return self.web(m, p, b, X_Erp_User="C01/IC/choi")
+    def jung(self, m, p, b=None): return self.web(m, p, b, X_Erp_User="C01/IC/jung")  # 설비팀 팀장(1차 승인)
 
     def lines(self):
         st, pr = self.vf_park("GET", "/purchase/purchase-requests/PR-1042")
@@ -47,13 +48,14 @@ class GaramFlowTest(unittest.TestCase):
         self.assertEqual(self.park("GET", "/master/stock")[0], 200, "직원용 진입점은 연다")
 
     def test_3_full_flow_remaining(self):
-        # 검토와 승인은 다른 역할, 다른 기록
-        self.assertEqual(self.choi("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403)
-        st, pr = self.park("POST", "/purchase/purchase-requests/PR-1042/review", {})
+        # 1차 승인은 요청 부서(설비팀) 팀장, 2차 승인은 구매팀 승인자. 단계마다 다른 기록
+        self.assertEqual(self.choi("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403, "구매팀 승인자는 1차 승인 불가")
+        self.assertEqual(self.park("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403, "구매 담당자는 승인 불가")
+        st, pr = self.jung("POST", "/purchase/purchase-requests/PR-1042/review", {})
         self.assertEqual((st, pr["status"]["code"]), (200, "20"))
-        self.assertEqual(self.park("POST", "/purchase/purchase-requests/PR-1042/approve", {})[0], 403)
+        self.assertEqual(self.jung("POST", "/purchase/purchase-requests/PR-1042/approve", {})[0], 403, "팀장은 2차 승인 불가")
         st, pr = self.choi("POST", "/purchase/purchase-requests/PR-1042/approve", {})
-        self.assertEqual((pr["review"]["by"], pr["approval"]["by"]), ("park", "choi"))
+        self.assertEqual((pr["review"]["by"], pr["approval"]["by"]), ("jung", "choi"))
 
         # 공급사별 RFQ 문서 두 개
         st, rfq = self.park("POST", "/purchase/purchase-requests/PR-1042/rfqs", {"suppliers": [{"supplier": "V01"}, {"supplier": "V02"}]})
@@ -119,8 +121,8 @@ class GaramFlowTest(unittest.TestCase):
         lines, _ = self.lines()
         self.assertEqual(lines["VALVE-DN30"]["remaining"], 10)
 
-        # 같은 공급사에 다시 견적요청하면 번호를 붙인 새 문서
-        st, again = self.park("POST", "/purchase/purchase-requests/PR-1042/rfqs", {"suppliers": [{"supplier": "V01"}]})
+        # 같은 견적요청서를 같은 공급사에 다시 보내면 번호를 붙인 새 발송 건
+        st, again = self.park("POST", f"/purchase/rfqs/{rfq['rfq_id']}/suppliers", {"suppliers": [{"supplier": "V01"}]})
         self.assertEqual((st, again["documents"][0]["name"]), (201, docs["V01"]["name"] + "-2"), again)
         # 수정 견적(rev2)이 오면 rev1으로는 발주할 수 없다
         offer(v02, 112000)
@@ -133,7 +135,7 @@ class GaramFlowTest(unittest.TestCase):
         st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "단가 계약품 보충",
                                                                   "lines": [{"item_code": "VALVE-DN30", "qty": 2}, {"item_code": "GASKET-DN30", "qty": 10}]})
         key = pr["request_key"]
-        self.assertEqual(self.park("POST", f"/purchase/purchase-requests/{key}/review", {})[0], 200)
+        self.assertEqual(self.jung("POST", f"/purchase/purchase-requests/{key}/review", {})[0], 200)
         self.assertEqual(self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})[0], 200)
         st, made = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})
         oid = made["documents"][0]["order_id"]
@@ -168,7 +170,7 @@ class GaramFlowTest(unittest.TestCase):
         # 최소 수량을 못 채우면 쓸 단가가 없다 → 회신 견적으로 확정하라는 안내
         st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "소량", "lines": [{"item_code": "GASKET-DN30", "qty": 5}]})
         key = pr["request_key"]
-        self.park("POST", f"/purchase/purchase-requests/{key}/review", {}); self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})
+        self.jung("POST", f"/purchase/purchase-requests/{key}/review", {}); self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})
         oid = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})[1]["documents"][0]["order_id"]
         st, err = self.park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})
         self.assertEqual(st, 409, err)
