@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from garam.common import SEED_ENV, db_env, parse_user
-from kit.web import App, HttpError, Store, one, rows
+from kit.web import App, HttpError, Store, need, one, rows, save
 
 store = Store(db_env("master"), Path(__file__).parent, "garam-master.sqlite3", SEED_ENV)
 app = App("garam-master")
@@ -15,6 +15,64 @@ def _scope(req) -> tuple[str, str]:
         if not one(c.execute("SELECT 1 FROM member WHERE company_id=? AND plant_code=? AND login=?", (company, plant, login))):
             raise HttpError(401, "등록되지 않은 ERP 사용자입니다.")
     return company, plant
+
+
+# ---- 기준정보 관리 (관리자, 직원용 화면). 게이트웨이 허용 목록에 없어 Ven:Fit 은 못 부른다 ----
+# 경로 이름: (테이블, 키 열, 값 열, 회사별 여부). 회사 열은 관리자의 회사로 채운다.
+ADMIN = {
+    "plants": ("plant", ("code",), ("name", "ship_to"), True),
+    "departments": ("department", ("plant_code", "code"), ("name",), True),
+    "members": ("member", ("plant_code", "login"), ("dept_code", "role", "name"), True),
+    "units": ("uom", ("code",), ("label_ko",), False),
+    "items": ("item", ("code",), ("name", "specification", "uom_code"), True),
+    "suppliers": ("supplier", ("code",), ("name", "active"), True),
+    "contacts": ("contact", ("vendor", "code"), ("name", "email"), True),
+    "prices": ("supplier_price", ("vendor", "item_code", "valid_from", "currency", "minimum_qty_milli"), ("valid_to", "unit_minor", "lead_days"), True),
+    "stock": ("stock_hint", ("plant_code", "item_code"), ("qty_milli",), True),
+}
+
+
+def _admin(req) -> tuple[str, tuple]:
+    company, plant, login = parse_user(req.header("X-Erp-User"))
+    entity = ADMIN.get(req.params["entity"])
+    if not entity:
+        raise HttpError(404, "경로 없음")
+    with store.read() as c:
+        m = one(c.execute("SELECT role FROM member WHERE company_id=? AND plant_code=? AND login=?", (company, plant, login)))
+    if not m:
+        raise HttpError(401, "등록되지 않은 ERP 사용자입니다.")
+    if m["role"] != "admin":
+        raise HttpError(403, f"기준정보는 관리자(admin)만 바꿀 수 있습니다. (현재 역할: {m['role']})")
+    return company, entity
+
+
+@app.route("GET", "/admin/{entity}")
+def admin_list(req):
+    company, (table, keys, _, scoped) = _admin(req)
+    with store.read() as c:
+        where, args = ("WHERE company_id=?", (company,)) if scoped else ("", ())
+        return rows(c.execute(f"SELECT * FROM {table} {where} ORDER BY {', '.join(keys)}", args))
+
+
+@app.route("PUT", "/admin/{entity}")
+def admin_save(req):
+    """등록과 수정을 같이 한다. 키가 같으면 보낸 값 열만 고친다."""
+    company, (table, keys, cols, scoped) = _admin(req)
+    d = req.json
+    pk = {**({"company_id": company} if scoped else {}), **dict(zip(keys, need(d, *keys)))}
+    with store.write() as c:
+        save(c, table, pk, {k: d[k] for k in cols if k in d})
+        return one(c.execute(f"SELECT * FROM {table} WHERE {' AND '.join(f'{k}=?' for k in pk)}", list(pk.values())))
+
+
+@app.route("GET", "/accounts")
+def accounts(req):
+    """직원용 화면의 계정 선택 목록. shortcut: 로그인 대신 계정을 고른다(web/app.py 참고), 운영이면 SSO."""
+    with store.read() as c:
+        return rows(c.execute(
+            "SELECT m.company_id AS company, co.name AS company_name, m.plant_code AS plant, p.name AS plant_name, m.login, m.name, m.role, d.name AS dept "
+            "FROM member m JOIN company co ON co.id=m.company_id JOIN plant p ON p.company_id=m.company_id AND p.code=m.plant_code "
+            "JOIN department d ON d.company_id=m.company_id AND d.plant_code=m.plant_code AND d.code=m.dept_code ORDER BY 1, 3, 5"))
 
 
 # ---- 회사 안의 다른 서비스가 부르는 내부 API (게이트웨이가 막음) ----

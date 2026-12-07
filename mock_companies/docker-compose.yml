@@ -1,5 +1,6 @@
 # 서로 다른 두 회사. 회사마다 네트워크를 따로 두고, 바깥에는 Ven:Fit API와 직원용 화면 포트만 연다.
-#   docker compose up --build
+#   docker compose up --build                     빈 ERP(회사 + 관리자 계정)로 시작
+#   MOCK_ERP_DEMO=1 docker compose up --build     시연 데이터(PR-1042 등)를 넣어 시작 (볼륨이 비어 있을 때만)
 #   가람디스플레이  Ven:Fit API http://localhost:8101/api   직원용 http://localhost:8100
 #   도담푸드        Ven:Fit API http://localhost:8201/erp   직원용 http://localhost:8200
 # 서비스마다 이미지가 따로다(Dockerfile 의 COMPANY, SERVICE). 실행할 서비스는 이미지에 들어 있다.
@@ -18,6 +19,7 @@ x-garam: &garam
     GARAM_PURCHASE_URL: http://garam-purchase:8112
     GARAM_MAIL_URL: http://garam-mail:8113
     GARAM_API_KEY: ${GARAM_API_KEY:-garam-demo-key}
+    GARAM_SEED: ${MOCK_ERP_DEMO:-0}
     KAFKA_BOOTSTRAP_SERVERS: garam-kafka:9092
 
 x-dodam: &dodam
@@ -27,6 +29,7 @@ x-dodam: &dodam
     DODAM_PURCHASE_URL: http://dodam-purchase:8212
     DODAM_RECEIVING_URL: http://dodam-receiving:8213
     DODAM_API_TOKEN: ${DODAM_API_TOKEN:-dodam-demo-token}
+    DODAM_SEED: ${MOCK_ERP_DEMO:-0}
     KAFKA_BOOTSTRAP_SERVERS: dodam-kafka:9092
 
 services:

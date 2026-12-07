@@ -82,7 +82,7 @@ class App:
             except HttpError as e:
                 return e.status, {"error": {"status": e.status, "message": e.message, **e.extra}}
             except sqlite3.IntegrityError as e:
-                return 409, {"error": {"status": 409, "message": f"데이터 제약 조건 위반: {e}"}}
+                return 409, {"error": {"status": 409, "message": constraint_message(e)}}
             if isinstance(out, tuple):
                 return out
             return 200, out
@@ -156,8 +156,9 @@ class Store:
     def __init__(self, env_name: str, here: Path, default_file: str, seed_env: str):
         self.path = os.environ.get(env_name) or str(here / default_file)
         self.schema = (here / "schema.sql").read_text(encoding="utf-8")
-        seed = here / "seed.sql"
-        self.seed = seed.read_text(encoding="utf-8") if seed.exists() else ""
+        boot, seed = here / "bootstrap.sql", here / "seed.sql"
+        self.bootstrap = boot.read_text(encoding="utf-8") if boot.exists() else ""  # 빈 ERP 에도 있어야 하는 행(회사, 관리자)
+        self.seed = seed.read_text(encoding="utf-8") if seed.exists() else ""  # 시연 데이터
         self.seed_env = seed_env
 
     def connect(self) -> sqlite3.Connection:
@@ -173,8 +174,8 @@ class Store:
         try:
             c.execute("PRAGMA journal_mode=WAL")
             if c.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0] == 0:
-                c.executescript(self.schema)
-                if self.seed and os.environ.get(self.seed_env, "1") == "1":
+                c.executescript(self.schema + self.bootstrap)
+                if self.seed and os.environ.get(self.seed_env) == "1":
                     c.executescript(self.seed)
         finally:
             c.close()
@@ -215,6 +216,30 @@ def need(data: dict, *names: str):
     if missing:
         raise HttpError(400, f"필수 항목이 비어 있습니다: {', '.join(missing)}")
     return [data[n] for n in names]
+
+
+def constraint_message(e: sqlite3.IntegrityError) -> str:
+    """SQLite 제약 위반을 원인과 다음 할 일이 보이는 문장으로."""
+    m = str(e)
+    if "FOREIGN KEY" in m:
+        return "연결된 기준정보가 없습니다. 사업장·부서·사원·단위·품목·거래처 코드를 먼저 등록했는지 확인하세요."
+    if "UNIQUE" in m:
+        return "같은 키의 데이터가 이미 있습니다."
+    if "NOT NULL" in m:
+        return f"필수 값이 비어 있습니다: {m.rsplit('.', 1)[-1]}"
+    return f"값이 허용 범위를 벗어났습니다: {m.split(': ', 1)[-1]}"
+
+
+def save(c, table: str, pk: dict, values: dict, insert_only: bool = False):
+    """기준정보 한 행을 넣는다. 키가 같은 행이 있으면 받은 값 열만 고친다(insert_only 면 409).
+    열 이름은 호출하는 쪽의 고정 목록에서만 온다."""
+    where = " AND ".join(f"{k}=?" for k in pk)
+    if not insert_only and c.execute(f"SELECT 1 FROM {table} WHERE {where}", list(pk.values())).fetchone():
+        if values:  # UPSERT 는 넣을 행의 NOT NULL 부터 검사해서, 일부 열만 고칠 때는 UPDATE 를 따로 쓴다
+            c.execute(f"UPDATE {table} SET {', '.join(f'{k}=?' for k in values)} WHERE {where}", [*values.values(), *pk.values()])
+        return
+    cols = [*pk, *values]
+    c.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", [*pk.values(), *values.values()])
 
 
 def qty(milli: int | None):
