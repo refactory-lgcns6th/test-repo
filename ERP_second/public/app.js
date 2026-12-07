@@ -5,7 +5,7 @@ const account = document.querySelector("#account");
 const errorBox = document.querySelector("#error");
 const notice = document.querySelector("#notice");
 const statusLabels = {
-  submitted: "접수", reviewed: "검토 완료", approved: "구매 승인", cancelled: "취소",
+  submitted: "접수", reviewed: "검토 완료", approved: "구매 승인", cancelled: "철회",
   draft: "초안", queued: "발송 대기", failed: "처리 실패", accepted: "로컬 접수", ordered: "발주 완료",
 };
 const roles = {requester: "요청자", buyer: "구매 담당자", approver: "승인자"};
@@ -14,7 +14,7 @@ const edits = new Map();
 let user, rfqId, request, rfq;
 let selected = new URLSearchParams(location.search).get("request");
 let requests = [], items = [], suppliers = [], quotes = [], messages = [], handoffs = [], orders = [], rfqs = [];
-let creating = false, busy = false;
+let formMode = null, busy = false;
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
@@ -22,6 +22,8 @@ function esc(value) {
 const enc = encodeURIComponent;
 const qty = milli => number.format(milli / 1000);
 const money = (minor, currency) => number.format(minor) + (currency === "KRW" ? "원" : ` ${esc(currency)} 최소 단위`);
+const quantityStep = unit => unit === "EA" ? 1 : 0.001;
+const unitLabel = unit => ({EA:"개", M:"m"})[unit] ?? unit;
 const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
 const pill = state => `<span class="pill ${esc(state)}">${esc(statusLabels[state] ?? state)}</span>`;
 const supplierName = code => suppliers.find(item => item.vendor === code)?.name ?? code;
@@ -31,9 +33,9 @@ const fp = () => `/rfqs/${enc(rfqId)}`;
 const mp = (vendor, step) => `${fp()}/mail/${enc(vendor)}/${step}`;
 const url = id => id ? `/?request=${enc(id)}` : "/";
 
-async function api(path, data) {
-  const response = await fetch("/api" + path, data === undefined ? undefined : {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data),
+async function api(path, data, method = data === undefined ? "GET" : "POST") {
+  const response = await fetch("/api" + path, {
+    method, headers:data === undefined ? {} : {"Content-Type":"application/json"}, body:JSON.stringify(data),
   });
   const payload = await response.json();
   if (!response.ok) throw Object.assign(new Error(payload.error), {status:response.status});
@@ -49,9 +51,9 @@ function milli(value) {
   if (!parts) throw new Error("수량을 소수점 셋째 자리까지 입력해 주세요.");
   return Number(parts[1]) * 1000 + Number((parts[2] ?? "").padEnd(3,"0"));
 }
-function table(title, heads, rows) {
+function table(title, heads, rows, numeric) {
   return `<div class="table-wrap" role="region" aria-label="${title}" tabindex="0"><table><thead><tr>
-    ${heads.map(head => `<th scope="col">${head}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    ${heads.map((head, index) => `<th scope="col"${numeric.includes(index) ? ' class="number"' : ""}>${head}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function setRequest(id) {
   selected = id;
@@ -65,7 +67,7 @@ function showError(error) {
 function signIn() {
   account.replaceChildren();
   app.innerHTML = `<section class="panel signin" aria-labelledby="login-title">
-    <h1 id="login-title" tabindex="-1">구매 업무 로그인</h1>
+    <h1 id="login-title" tabindex="-1">나루결 ERP 로그인</h1>
     <p class="lede">시연에 사용할 계정을 선택하세요.</p>
     <form id="login-form" class="stack"><label>시연 계정<select name="account">
       ${option("C01/IC/kim","인천 · 요청자 kim")}${option("C01/IC/park","인천 · 구매 담당자 park")}
@@ -73,40 +75,60 @@ function signIn() {
       ${option("C01/CJ/han","청주 · 구매 담당자 han")}${option("C02/IC/yoon","별도 법인 · 구매 담당자 yoon")}
     </select></label><button id="login-button" class="primary">로그인</button></form></section>`;
 }
-function lineField() {
+function lineField(line) {
+  const unit = line?.uom_code;
   return `<div class="line-field"><label>품목<select name="item_code" required><option value="">품목 선택</option>
-    ${items.map(item => option(item.code, `${item.name} · ${item.specification} · ${item.uom_code}`)).join("")}</select></label>
-    <label>수량<input name="quantity" type="number" min="0.001" max="1000000" step="0.001" required></label>
+    ${items.map(item => `<option value="${esc(item.code)}" ${line?.item_code === item.code ? "selected" : ""}>
+      ${esc(item.name)} · ${esc(item.specification)} · ${esc(item.uom_code)}</option>`).join("")}</select></label>
+    <label><span class="quantity-label">요청 수량${unit ? ` (${esc(unitLabel(unit))})` : ""}</span>
+      <input name="quantity" type="number" max="1000000" ${unit ? `min="${quantityStep(unit)}" step="${quantityStep(unit)}"` : "disabled"}
+        value="${line ? line.qty_milli / 1000 : ""}" required></label>
     <button type="button" data-action="remove-line" aria-label="이 품목 줄 삭제">삭제</button></div>`;
 }
-function requestForm() {
-  return `<section class="panel section"><div class="section-head"><h2 id="new-title" tabindex="-1">새 구매요청</h2>
+function requestForm(existing) {
+  return `<section class="panel section"><div class="section-head">
+    <div><h2 id="new-title" tabindex="-1">${existing ? "구매요청 수정" : "새 구매요청"}</h2>
+      ${existing ? `<p class="document-id">${esc(existing.name)}</p>` : ""}</div>
     <button type="button" data-action="close-create">닫기</button></div>
     <form id="request-form" class="stack"><div class="fields">
-      <label>요청일<input name="transaction_date" type="date" value="${localDate()}" required></label>
-      <label>필요일<input name="schedule_date" type="date" value="${localDate(7)}" required></label></div>
-      <label>요청 사유<textarea name="reason" rows="2" maxlength="1000" required></textarea></label>
-      <div id="request-lines" class="stack">${lineField()}</div>
+      <label>요청일<input name="transaction_date" type="date" value="${esc(existing?.transaction_date ?? localDate())}" required></label>
+      <label>필요일<input name="schedule_date" type="date" value="${esc(existing?.schedule_date ?? localDate(7))}" required></label></div>
+      <label>요청 사유<textarea name="reason" rows="2" maxlength="1000" required>${esc(existing?.reason)}</textarea></label>
+      <div id="request-lines" class="stack">${existing ? existing.lines.map(lineField).join("") : lineField()}</div>
       <div class="actions"><button type="button" data-action="add-line">품목 추가</button>
-        <button id="request-submit" class="primary">구매요청 등록</button></div></form></section>`;
+        <button id="request-submit" class="primary">${existing ? "변경사항 저장" : "구매요청 등록"}</button></div></form></section>`;
 }
 function requestPanel() {
+  const legacyFraction = request.lines.some(line => line.uom_code === "EA" &&
+    [line.qty_milli, line.ordered_milli].some(value => value % 1000));
   const action = request.status === "submitted" && user.role === "buyer" ? ["review","검토 완료"]
     : request.status === "reviewed" && user.role === "approver" ? ["approve","구매 승인"] : null;
+  const canEdit = request.status === "submitted" && user.role === "requester" && request.owner === user.login;
   const rows = request.lines.map(line => `<tr data-item="${esc(line.item_code)}">
     <th scope="row">${esc(line.item_name)} <small class="muted">${esc(line.item_code)}</small></th>
-    <td>${esc(line.uom_code)}</td><td class="number">${qty(line.qty_milli)}</td>
+    <td>${esc(unitLabel(line.uom_code))}</td><td class="number">${qty(line.qty_milli)}</td>
     <td class="number ordered">${qty(line.ordered_milli)}</td><td class="number remaining">${qty(line.remaining_milli)}</td></tr>`).join("");
-  return `<section class="panel section" id="request-detail" aria-labelledby="request-title"><div class="section-head">
-    <div><h2 id="request-title" tabindex="-1">원본 구매요청</h2><p class="muted document-id">${esc(request.name)}</p></div>
+  return `<section class="panel section" id="request-detail" tabindex="-1" aria-labelledby="request-title"><div class="section-head">
+    <div><h2 id="request-title" tabindex="-1">원본 구매요청</h2><p class="document-id">${esc(request.name)}</p></div>
     ${action ? `<button id="request-action" type="button" class="primary" data-action="${action[0]}">${action[1]}</button>` : ""}
-    </div><div class="meta">${pill(request.status)}<span>요청자 ${esc(request.owner)}</span>
-      <span>요청일 ${esc(request.transaction_date)}</span><span>필요일 ${esc(request.schedule_date)}</span></div>
-    <p class="reason">${esc(request.reason)}</p>${table("원본 요청 수량과 잔량",["품목","단위","요청 수량","발주 수량","잔량"],rows)}</section>`;
+    ${canEdit ? `<div class="actions"><button id="edit-request" type="button" data-action="open-edit">수정</button>
+      <button type="button" class="danger" data-action="open-withdrawal">요청 철회</button></div>
+      <dialog id="withdrawal-dialog" aria-labelledby="withdrawal-title"><h3 id="withdrawal-title">구매요청 철회</h3>
+        <p>철회한 요청은 별도 이력에서 확인할 수 있습니다.</p>
+        <div class="actions"><button type="button" data-action="close-withdrawal" autofocus>닫기</button>
+          <button type="button" class="danger" data-action="cancel-request">철회 확인</button></div>
+      </dialog>` : ""}
+    </div><dl class="document-summary">
+      <div><dt>요청 상태</dt><dd>${pill(request.status)}</dd></div>
+      <div><dt>요청자</dt><dd>${esc(request.owner)}</dd></div>
+      <div><dt>요청일</dt><dd>${esc(request.transaction_date)}</dd></div>
+      <div><dt>필요일</dt><dd>${esc(request.schedule_date)}</dd></div>
+    </dl>
+    <p class="reason">${esc(request.reason)}</p>${legacyFraction ? '<p class="muted row-note">기존 기록에 소수 수량이 있습니다. 새 요청과 발주는 개(EA) 단위의 정수만 입력할 수 있습니다.</p>' : ""}${table("원본 요청 수량과 잔량",["품목","단위","요청 수량","발주 수량","잔량"],rows,[2,3,4])}</section>`;
 }
 function rfqPanel(canBuy) {
   if (!rfqs.length && !canBuy) return "";
-  return `<section class="panel section" aria-labelledby="rfq-title"><div class="section-head"><h2 id="rfq-title">견적요청 (RFQ)</h2></div>
+  return `<section class="panel section" id="rfq-detail" tabindex="-1" aria-labelledby="rfq-title"><div class="section-head"><h2 id="rfq-title">견적요청 (RFQ)</h2></div>
     ${rfqs.length ? `<label>조회할 RFQ<select id="rfq-select">${rfqs.map(row => `<option value="${esc(row.name)}"
       ${row.name === rfqId ? "selected" : ""}>${esc(row.name)}</option>`).join("")}</select></label>` : ""}
     ${canBuy ? `<details class="inline-form" ${rfqs.length ? "" : "open"}><summary>공급사를 선택해 RFQ 만들기</summary>
@@ -148,11 +170,11 @@ function quoteOptions(list) {
 function comparisonPanel(canBuy) {
   const comparison = quotes.flatMap(quote => quote.lines.map(line => `<tr>
     <th scope="row">${esc(quote.vendor)} · ${esc(supplierName(quote.vendor))}</th><td>${esc(itemName(line.item_code))}</td>
-    <td class="number">${qty(line.offered_milli)} ${esc(line.uom_code)}</td><td class="number">${money(line.unit_minor,rfq.currency)}</td>
+    <td class="number">${qty(line.offered_milli)} ${esc(unitLabel(line.uom_code))}</td><td class="number">${money(line.unit_minor,rfq.currency)}</td>
     <td>${esc(line.delivery_on)}</td><td>${esc(quote.valid_till)}</td></tr>`)).join("");
   const options = quoteOptions(quotes);
-  return `<section class="panel section" aria-labelledby="quote-title"><div class="section-head"><h2 id="quote-title" tabindex="-1">공급사 견적 비교</h2></div>
-    ${quotes.length ? table("공급사 견적 비교",["공급사","원본 품목","제안 수량","단가","납품일","유효일"],comparison)
+  return `<section class="panel section" id="quote-detail" tabindex="-1" aria-labelledby="quote-title"><div class="section-head"><h2 id="quote-title" tabindex="-1">공급사 견적 비교</h2></div>
+    ${quotes.length ? table("공급사 견적 비교",["공급사","원본 품목","제안 수량","단가","납품일","유효일"],comparison,[2,3])
       : '<p class="muted">등록된 견적이 없습니다.</p>'}
     ${canBuy && quotes.length ? `<form id="handoff-form" class="inline-form"><h3>추천 견적 선정</h3>
       <div class="fields"><label>1순위<select name="first" required><option value="">견적 선택</option>${options}</select></label>
@@ -169,29 +191,40 @@ function orderPanel(canBuy) {
       <td class="number">${qty(line.qty_milli)}</td><td class="number">${money(line.unit_minor,order.currency)}</td>
       <td class="number">${money(line.tax_minor,order.currency)}</td><td class="number">${money(line.gross_minor,order.currency)}</td></tr>`).join("");
     return `<div class="order"><p class="document-id"><strong>${esc(order.vendor)} · ${esc(order.name)}</strong> ${pill(order.status)}</p>
-      ${table("발주 라인",["원본 품목","발주 수량","단가","세액","합계"],rows)}</div>`;
+      ${table("발주 라인",["원본 품목","발주 수량","단가","세액","합계"],rows,[1,2,3,4])}</div>`;
   }).join("");
   const active = quotes.filter(quote => quote.valid_till >= localDate());
-  return `<section class="panel section" aria-labelledby="order-title"><div class="section-head"><h2 id="order-title">발주 내역</h2></div>
+  return `<section class="panel section" id="order-detail" tabindex="-1" aria-labelledby="order-title"><div class="section-head"><h2 id="order-title">발주 내역</h2></div>
     ${orderList || '<p class="muted" id="no-orders">발주 내역이 없습니다.</p>'}
     ${canBuy && active.length && request.lines.some(line => line.remaining_milli > 0) ? `<form id="order-form" class="inline-form">
       <label>발주할 견적<select id="order-quote" name="quote" required><option value="">견적 선택</option>${quoteOptions(active)}</select></label>
       <div id="order-lines" class="stack"></div><button id="order-submit" class="primary">발주 확정</button></form>` : ""}</section>`;
 }
+function requestLinks(rows) {
+  return rows.map(row => `<a class="request-link" href="${url(row.name)}"
+    data-request="${esc(row.name)}" aria-current="${!formMode && row.name === selected}"><strong>${esc(row.reason)}</strong>
+    <div class="row">${pill(row.status)}<small>${esc(row.schedule_date)}</small></div></a>`).join("");
+}
+
 async function render() {
   if (!user) { signIn(); return; }
-  account.innerHTML = `<span>${esc(roles[user.role])} · ${esc(user.login)} <span class="topbar-section">${esc(user.company_id)}/${esc(user.plant_code)}</span></span>
+  account.innerHTML = `<div class="identity"><strong>${esc(roles[user.role])} · ${esc(user.login)}</strong><small>${esc(user.company_id)} / ${esc(user.plant_code)}</small></div>
     <button id="change-account" type="button" data-action="logout">계정 전환</button>`;
   requests = await api("/requests");
-  if (!requests.some(row => row.name === selected)) setRequest(requests[0]?.name);
-  let detail = creating ? requestForm() : "";
-  if (!creating && selected) {
+  const active = requests.filter(row => row.status !== "cancelled");
+  const withdrawn = requests.filter(row => row.status === "cancelled");
+  if (!requests.some(row => row.name === selected)) setRequest(active[0]?.name);
+  let detail = formMode ? requestForm(formMode === "edit" ? request : null) : "";
+  const links = [];
+  if (!formMode && selected) {
     [request, rfqs, handoffs, orders] = await Promise.all([
       api(rp()), api(rp()+"/rfqs"), api(rp()+"/handoffs"), api(rp()+"/orders"),
     ]);
     const canBuy = user.role === "buyer" && request.status === "approved";
     if (!rfqs.some(row => row.name === rfqId)) rfqId = rfqs[0]?.name;
     detail = requestPanel() + rfqPanel(canBuy);
+    links.push(["request-detail","구매요청"]);
+    if (canBuy || rfqs.length) links.push(["rfq-detail","견적요청"]);
     if (rfqId) {
       [rfq,quotes,messages] = await Promise.all([
         api(fp()),api(fp()+"/quotes"),user.role === "buyer" ? api(fp()+"/mail") : [],
@@ -200,17 +233,22 @@ async function render() {
         <div><h2 id="mail-title" tabindex="-1">RFQ 메일</h2><p class="lede">로컬 발송 큐와 공급사 모의 회신</p></div></div>
         <div class="stack">${rfq.suppliers.map(mailCard).join("")}</div></section>`;
       detail += comparisonPanel(canBuy) + orderPanel(canBuy);
+      if (user.role === "buyer") links.push(["mail-detail","RFQ 메일"]);
+      links.push(["quote-detail","견적 비교"], ["order-detail","발주 내역"]);
     }
   }
-  app.innerHTML = `<div class="page-head"><div><h1 id="page-title" tabindex="-1">구매 업무</h1>
-    <p class="lede">구매요청부터 공급사 견적과 발주까지</p></div>
-    ${user.role === "requester" && !creating ? '<button id="new-request" type="button" class="primary" data-action="open-create">새 구매요청</button>' : ""}
-    </div><div class="workspace"><aside class="panel"><div class="queue-title"><h2>구매요청 목록 <small class="muted">${requests.length}</small></h2></div>
-    <nav class="request-list" aria-label="구매요청 목록">${requests.length ? requests.map(row => `<a class="request-link" href="${url(row.name)}"
-      data-request="${esc(row.name)}" aria-current="${!creating && row.name === selected}"><strong>${esc(row.reason)}</strong>
-      <div class="row">${pill(row.status)}<small>${esc(row.schedule_date)}</small></div></a>`).join("")
-      : '<p class="empty">표시할 구매요청이 없습니다.</p>'}</nav></aside>
-    <div class="stack">${detail || '<section class="panel empty">구매요청이 등록되면 여기에 표시됩니다.</section>'}</div></div>`;
+  const documentNav = links.length > 1 ? `<nav class="document-nav" aria-label="문서 내 탐색">
+    ${links.map(([id,label]) => `<a href="#${id}">${label}</a>`).join("")}</nav>` : "";
+  app.innerHTML = `<div class="page-head"><h1 id="page-title" tabindex="-1">구매 운영</h1>
+    ${user.role === "requester" && !formMode ? '<button id="new-request" type="button" class="primary" data-action="open-create">새 구매요청</button>' : ""}
+    </div><div class="workspace"><aside class="worklist" aria-labelledby="worklist-title">
+    <div class="queue-title"><h2 id="worklist-title">구매요청 목록</h2><small>${active.length}건</small></div>
+    <nav class="request-list" aria-label="구매요청 목록">${requestLinks(active) ||
+      '<p class="empty">표시할 구매요청이 없습니다.</p>'}</nav>
+    ${withdrawn.length ? `<details class="withdrawn-list" ${withdrawn.some(row => row.name === selected) ? "open" : ""}>
+      <summary>철회한 요청 ${withdrawn.length}건</summary>
+      <nav class="request-list" aria-label="철회한 요청">${requestLinks(withdrawn)}</nav></details>` : ""}</aside>
+    <div class="document-flow stack">${documentNav}${detail || '<section class="panel empty">구매요청이 등록되면 여기에 표시됩니다.</section>'}</div></div>`;
 }
 async function loadAccount() {
   if (user) [items,suppliers] = await Promise.all([api("/items"),api("/suppliers")]);
@@ -255,16 +293,32 @@ document.addEventListener("click", event => {
   }
   run(target,async () => {
     if (target.dataset.request) {
-      setRequest(target.dataset.request); rfqId = null; creating = false;
+      setRequest(target.dataset.request); rfqId = null; formMode = null;
       await render(); return {focus:"request-title"};
     }
     if (action === "logout") {
-      await api("/auth/logout",{}); user = null; creating = false; edits.clear();
+      await api("/auth/logout",{}); user = null; formMode = null; edits.clear();
       signIn(); return {focus:"login-title"};
     }
-    if (action === "open-create" || action === "close-create") {
-      creating = action === "open-create";
-      await render(); return {focus:creating ? "new-title" : "new-request"};
+    if (action === "open-create" || action === "open-edit" || action === "close-create") {
+      const previousMode = formMode;
+      formMode = { "open-create": "new", "open-edit": "edit", "close-create": null }[action];
+      await render();
+      return {focus:formMode ? "new-title" : previousMode === "edit" ? "edit-request" : "new-request"};
+    }
+    if (action === "open-withdrawal") {
+      document.querySelector("#withdrawal-dialog").showModal();
+      return;
+    }
+    if (action === "close-withdrawal") {
+      document.querySelector("#withdrawal-dialog").close();
+      return;
+    }
+    if (action === "cancel-request") {
+      document.querySelector("#withdrawal-dialog").close();
+      await api(rp(),undefined,"DELETE");
+      await render();
+      return {focus:"request-title",notice:"구매요청을 철회했습니다."};
     }
     if (action === "review" || action === "approve") {
       const changed = await api(rp()+"/"+action,{});
@@ -297,12 +351,15 @@ document.addEventListener("submit", event => {
     }
     if (form.id === "request-form") {
       const values = data.getAll("quantity");
-      const added = await api("/requests",{
+      const editing = formMode === "edit";
+      const payload = {
         transaction_date:data.get("transaction_date"),schedule_date:data.get("schedule_date"),reason:data.get("reason"),
         lines:data.getAll("item_code").map((item,index) => ({item_code:item,qty_milli:milli(values[index])})),
-      });
-      setRequest(added.name); creating = false; await render();
-      return {focus:"request-title",notice:"구매요청 등록 완료"};
+      };
+      if (editing) payload.version = request.version;
+      const saved = await api(editing ? rp() : "/requests",payload,editing ? "PATCH" : "POST");
+      setRequest(saved.name); formMode = null; await render();
+      return {focus:"request-title",notice:editing ? "변경사항을 저장했습니다." : "구매요청 등록 완료"};
     }
     if (form.id === "rfq-form") {
       if (!data.getAll("supplier").length) throw new Error("공급사를 선택해 주세요.");
@@ -343,14 +400,26 @@ app.addEventListener("change", event => {
   if (event.target.id === "rfq-select") run(event.target,async () => {
     rfqId = event.target.value; await render();
   });
+  if (event.target.name === "item_code") {
+    const item = items.find(row => row.code === event.target.value);
+    const row = event.target.closest(".line-field"), input = row.querySelector('input[name="quantity"]');
+    input.disabled = !item;
+    input.min = input.step = quantityStep(item?.uom_code);
+    row.querySelector(".quantity-label").textContent = item ? "요청 수량 (" + unitLabel(item.uom_code) + ")" : "요청 수량";
+  }
   if (event.target.id === "order-quote") {
     const quote = quotes.find(row => row.name === event.target.value);
     document.querySelector("#order-lines").innerHTML = (quote?.lines ?? []).map(line => {
       const remaining = request.lines.find(item => item.idx === line.request_idx)?.remaining_milli ?? 0;
-      const max = Math.max(0,Math.min(remaining,line.offered_milli));
-      return `<label>${esc(itemName(line.item_code))} 발주 수량 · 요청 잔량 ${qty(remaining)} ${esc(line.uom_code)}
+      const used = orders.filter(order => order.status === "ordered" && order.quote === quote.name)
+        .flatMap(order => order.lines).filter(orderLine => orderLine.quote_idx === line.idx)
+        .reduce((sum, orderLine) => sum + orderLine.qty_milli, 0);
+      const step = quantityStep(line.uom_code), stepMilli = step * 1000;
+      const available = Math.max(0, Math.min(remaining, line.offered_milli - used));
+      const max = Math.floor(available / stepMilli) * stepMilli;
+      return `<label>${esc(itemName(line.item_code))} 발주 수량 · 요청 잔량 ${qty(remaining)} ${esc(unitLabel(line.uom_code))}
         <input aria-label="${esc(itemName(line.item_code))} 발주 수량" data-quote-idx="${line.idx}" type="number"
-          min="0" step="0.001" max="${max / 1000}" ${max ? "" : "disabled"}></label>`;
+          min="0" step="${step}" max="${max / 1000}" ${max ? "" : "disabled"}></label>`;
     }).join("");
   }
 });
