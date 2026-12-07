@@ -1,6 +1,6 @@
 # mock 회사 ERP (마이크로서비스)
 
-벤핏이 연결될 **고객사 ERP 두 곳**을 흉내 낸 로컬 시연 환경입니다. 두 ERP 모두 마이크로서비스로 구축됐다고 가정합니다. 두 회사는 서로 모르는 별개 회사이고, API 주소·인증 방식·문서 번호 체계·DB가 모두 다릅니다. 벤핏 서비스 자체는 이 폴더에 없습니다.
+벤핏이 연결될 **고객사 구매 ERP 두 곳**입니다. 시연 시나리오만 담은 mock이 아니라, 빈 상태에서 관리자가 기준정보를 등록하고 직원이 구매 업무를 하는 ERP 자체입니다. 두 ERP 모두 마이크로서비스로 구축됐다고 가정합니다. 두 회사는 서로 모르는 별개 회사이고, API 주소·인증 방식·문서 번호 체계·DB가 모두 다릅니다. 벤핏 서비스 자체는 이 폴더에 없습니다.
 
 회사마다 입구가 둘입니다.
 
@@ -12,7 +12,7 @@
 | **가람디스플레이** `garam/` | 신규 B안 (Odoo 참고, 상태 전환형) | `http://127.0.0.1:8101/api` | `http://127.0.0.1:8100/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
 | **도담푸드** `dodam/` | K-ERP 참고 모델 (청구품의 → 발주 → 입고·검사·재고) | `http://127.0.0.1:8201/erp` | `http://127.0.0.1:8200/erp` | 기준정보 8211 · 구매 8212 · 입고 8213 |
 
-회사·거래처·사업자번호·이메일은 모두 가상 데이터입니다. ERP_first(기존 시연), ERP_second(A안)와는 독립적으로 동작합니다.
+회사·거래처·사업자번호·이메일은 모두 가상 데이터입니다. 처음 데이터는 아래 "처음 데이터와 기준정보"를 보세요. ERP_first(기존 시연), ERP_second(A안)와는 독립적으로 동작합니다.
 
 ## 실행 (Windows cmd 기준)
 
@@ -20,9 +20,10 @@ Python 3.11 이상만 있으면 됩니다. 외부 패키지가 없어서 `pip in
 
 ```bat
 python -B mock_companies\run.py --reset
+python -B mock_companies\run.py --reset --demo
 ```
 
-`--reset`은 DB를 지우고 시드부터 다시 만듭니다. 이어서 실행할 때는 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
+첫 줄은 빈 ERP(회사 + 관리자 계정)로, 둘째 줄은 시연 데이터(PR-1042 등)를 넣어 시작합니다. Ven:Fit E2E는 둘째 줄로 띄웁니다. `--reset`은 DB를 지우고 다시 만들고, `--demo`는 DB를 새로 만들 때만 시연 데이터를 넣습니다. 이어서 실행할 때는 `--reset`을 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
 
 테스트는 서비스 10개를 빈 포트에 띄워 시나리오를 돌립니다. 벤핏이 하는 단계는 Ven:Fit 외부 API로, ERP 담당자가 하는 단계는 직원용 진입점으로 부릅니다.
 
@@ -31,7 +32,28 @@ cd mock_companies
 python -B -m unittest discover -s tests -t . -v
 ```
 
-Docker로 띄우려면 `mock_companies` 폴더에서 `docker compose up --build`를 실행합니다. 이미지는 서비스마다 하나씩(`mock-erp/{회사}-{서비스}:dev`, 10개) 만들고, 각 이미지에는 그 서비스 코드만 들어갑니다. 회사마다 네트워크가 분리되어 있어 바깥에는 Ven:Fit API(8101, 8201)와 직원용(8100, 8200) 포트만 열립니다.
+Docker로 띄우려면 `mock_companies` 폴더에서 `docker compose up --build`를 실행합니다. 시연 데이터를 넣으려면 볼륨이 빈 상태에서 `MOCK_ERP_DEMO=1`을 줍니다(cmd: `set MOCK_ERP_DEMO=1`). 이미지는 서비스마다 하나씩(`mock-erp/{회사}-{서비스}:dev`, 10개) 만들고, 각 이미지에는 그 서비스 코드만 들어갑니다. 회사마다 네트워크가 분리되어 있어 바깥에는 Ven:Fit API(8101, 8201)와 직원용(8100, 8200) 포트만 열립니다.
+
+## 처음 데이터와 기준정보
+
+새 DB에는 `bootstrap.sql`의 행만 들어갑니다. 나머지는 관리자가 직원용 진입점의 기준정보 API로 등록합니다(화면은 다음 PR).
+
+| | 가람디스플레이 | 도담푸드 |
+| --- | --- | --- |
+| 처음 있는 것 | 회사 `C01`, 본사 `HQ`, 관리팀, 관리자 `C01/HQ/admin`(역할 `admin`), 단위 `EA` | 본사 사업장 `HQ`, 관리자 사번 `E0001`(`HQ`에서 `MST/manage`) |
+| 기준정보 API | `GET`·`PUT /api/master/admin/{종류}` | `GET`·`PUT /erp/master/sites/{site}/admin/{종류}` |
+| 종류 | `plants` `departments` `members` `units` `items` `suppliers` `contacts` `prices` `stock` | `sites` `employees` `permissions` `items` `vendors` `prices` `policies` |
+| 누가 | 역할 `admin` | 그 사업장에서 `MST/manage` 권한이 있는 사번 |
+| 계정 선택 목록 | `GET /api/master/accounts` | `GET /erp/master/accounts` |
+
+- `PUT`은 등록과 수정을 같이 합니다. 키가 같은 행이 있으면 보낸 열만 고칩니다.
+- 기준정보는 지우지 않습니다. 지난 거래가 참조하기 때문입니다.
+  - 거래처는 `active`로 막습니다.
+  - 도담 구매 단계 설정은 고치는 대신 새 버전을 만듭니다(같은 버전은 409).
+  - 도담 권한만 회수할 수 있습니다: `DELETE .../admin/permissions?site_code=&employee_id=&menu_code=&action_code=`
+- 연결된 코드(사업장·부서·단위·품목·거래처)가 없으면 409와 함께 무엇을 먼저 등록할지 알려 줍니다.
+- 이 경로들은 Ven:Fit 외부 API 허용 목록에 없어서 게이트웨이에서 404입니다.
+- 시연 데이터(`seed.sql`)는 `--demo`나 `GARAM_SEED=1`, `DODAM_SEED=1`일 때만 들어갑니다. 테스트는 시연 데이터를 켜고 돕니다.
 
 ## 구조
 
@@ -42,13 +64,13 @@ mock_companies/
 ├─ garam/              가람디스플레이
 │  ├─ gateway/         Ven:Fit 외부 API. X-Api-Key 검사, 대응표 경로만 /api/{master|purchase|mail}/... 로 넘김
 │  ├─ web/             직원용 진입점. 모든 업무 경로를 내부 서비스로 넘김
-│  ├─ master/          조직·사용자·거래처·품목·단가·예시 재고
+│  ├─ master/          조직·사용자·거래처·품목·단가·예시 재고 + 기준정보 관리(/admin)
 │  ├─ purchase/        구매요청 → 공급사별 RFQ → 회신 견적 → 추천 견적 수신 → 발주 전환
 │  └─ mail/            견적요청 메일 초안·발송 승인·로컬 발송 큐
 ├─ dodam/              도담푸드
 │  ├─ gateway/         Ven:Fit 외부 API. Bearer 토큰 검사, 대응표 경로만 /erp/{master|purchase|receiving}/... 로 넘김
 │  ├─ web/             직원용 진입점. 모든 업무 경로를 내부 서비스로 넘김
-│  ├─ master/          사업장·사번 권한·품목·거래처·단가 이력·구매 단계 설정
+│  ├─ master/          사업장·사번 권한·품목·거래처·단가 이력·구매 단계 설정 + 기준정보 관리(/admin)
 │  ├─ purchase/        청구품의 → 발주(단가 출처 4종) + 추천 견적 접수함
 │  └─ receiving/       입고의뢰 → 입고 → 검사 → 재고 반영
 ├─ tests/              게이트웨이 경유 E2E 테스트

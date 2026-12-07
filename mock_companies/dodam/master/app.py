@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from dodam.common import COMPANY, MST, SEED_ENV, db_env, emp_no
-from kit.web import App, HttpError, Store, one, rows
+from kit.web import App, HttpError, Store, need, one, rows, save
 
 store = Store(db_env("master"), Path(__file__).parent, "dodam-master.sqlite3", SEED_ENV)
 app = App("dodam-master")
@@ -25,6 +25,73 @@ def _guard(req):
         _site(c, site)
         if not _allowed(c, site, emp, MST, "read"):
             raise HttpError(403, f"권한이 없습니다: {site} / {MST} / read")
+
+
+# ---- 기준정보 관리 (MST/manage 권한, 직원용 화면). 게이트웨이 허용 목록에 없어 Ven:Fit 은 못 부른다 ----
+# 경로 이름: (테이블, 키 열, 값 열). 기준정보는 회사 공통이고, 권한은 요청 경로의 사업장에서 본다.
+ADMIN = {
+    "sites": ("site", ("site_code",), ("name",)),
+    "employees": ("employee", ("employee_id",), ("name", "dept")),
+    "permissions": ("site_permission", ("site_code", "employee_id", "menu_code", "action_code"), ()),
+    "items": ("item", ("item_code",), ("name", "spec", "uom_code")),
+    "vendors": ("vendor", ("vendor_code",), ("name", "biz_no")),
+    "prices": ("item_price_version", ("price_id",), ("item_code", "vendor_code", "currency", "unit_price_minor", "valid_from", "valid_to")),
+    "policies": ("purchase_stage_policy", ("site_code", "policy_version"), ("advice_required", "inspection_required")),
+}
+INSERT_ONLY = {"policies"}  # 발주·입고가 설정 버전 번호로 규칙을 다시 읽으므로, 고치지 않고 새 버전을 만든다
+
+
+def _admin(req) -> tuple:
+    emp, site = emp_no(req), req.params["site"]
+    entity = ADMIN.get(req.params["entity"])
+    if not entity:
+        raise HttpError(404, "경로 없음")
+    with store.read() as c:
+        _site(c, site)
+        if not _allowed(c, site, emp, MST, "manage"):
+            raise HttpError(403, f"권한이 없습니다: {site} / {MST} / manage")
+    return entity
+
+
+@app.route("GET", "/sites/{site}/admin/{entity}")
+def admin_list(req):
+    table, keys, _ = _admin(req)
+    with store.read() as c:
+        return rows(c.execute(f"SELECT * FROM {table} WHERE company_code=? ORDER BY {', '.join(keys)}", (COMPANY,)))
+
+
+@app.route("PUT", "/sites/{site}/admin/{entity}")
+def admin_save(req):
+    """등록과 수정을 같이 한다. 키가 같으면 보낸 값 열만 고친다(구매 단계 설정은 새 버전만)."""
+    table, keys, cols = _admin(req)
+    d = req.json
+    pk = {"company_code": COMPANY, **dict(zip(keys, need(d, *keys)))}
+    with store.write() as c:
+        save(c, table, pk, {k: d[k] for k in cols if k in d}, insert_only=req.params["entity"] in INSERT_ONLY)
+        return one(c.execute(f"SELECT * FROM {table} WHERE {' AND '.join(f'{k}=?' for k in pk)}", list(pk.values())))
+
+
+@app.route("DELETE", "/sites/{site}/admin/{entity}")
+def admin_delete(req):
+    """권한 회수만 지운다. 다른 기준정보는 지난 거래가 참조하므로 지우지 않는다."""
+    table, keys, _ = _admin(req)
+    if req.params["entity"] != "permissions":
+        raise HttpError(405, "권한만 회수할 수 있습니다. 다른 기준정보는 지우지 않습니다.")
+    vals = need(req.query, *keys)
+    with store.write() as c:
+        c.execute(f"DELETE FROM {table} WHERE company_code=? AND {' AND '.join(f'{k}=?' for k in keys)}", (COMPANY, *vals))
+    return dict(zip(keys, vals))
+
+
+@app.route("GET", "/accounts")
+def accounts(req):
+    """직원용 화면의 계정 선택 목록. shortcut: 로그인 대신 사번을 고른다(web/app.py 참고), 운영이면 SSO."""
+    with store.read() as c:
+        emps = rows(c.execute("SELECT employee_id, name, dept FROM employee WHERE company_code=? ORDER BY employee_id", (COMPANY,)))
+        for e in emps:
+            e["sites"] = [r["site_code"] for r in rows(c.execute(
+                "SELECT DISTINCT site_code FROM site_permission WHERE company_code=? AND employee_id=? ORDER BY 1", (COMPANY, e["employee_id"])))]
+        return {"sites": rows(c.execute("SELECT site_code, name FROM site WHERE company_code=? ORDER BY 1", (COMPANY,))), "employees": emps}
 
 
 # ---- 내부 API ----

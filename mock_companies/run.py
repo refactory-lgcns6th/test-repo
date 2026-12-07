@@ -4,7 +4,8 @@
   python -B run.py garam                 가람디스플레이만 (Ven:Fit API 8101, 직원용 8100)
   python -B run.py dodam                 도담푸드만 (Ven:Fit API 8201, 직원용 8200)
   python -B run.py garam.purchase        서비스 하나만 (컨테이너에서 쓰는 방식, 환경변수 MOCK_ERP_SERVICE 로도 지정)
-  python -B run.py --reset               DB를 지우고 시드부터 다시
+  python -B run.py --reset               DB를 지우고 빈 ERP(회사 + 관리자 계정)부터 다시
+  python -B run.py --reset --demo        DB를 지우고 시연 데이터(PR-1042 등, Ven:Fit E2E용)를 넣어 시작
 
 옵션: --host 127.0.0.1  --data <DB 폴더, 기본 ./data>  --port <서비스 하나만 띄울 때>
 """
@@ -50,8 +51,11 @@ def main():
     ap.add_argument("--port", type=int)
     ap.add_argument("--data", default=os.environ.get("MOCK_ERP_DATA", str(HERE / "data")))
     ap.add_argument("--reset", action="store_true", help="대상 서비스의 DB를 지우고 시작")
+    ap.add_argument("--demo", action="store_true", help="새로 만드는 DB에 시연 데이터를 넣는다 (GARAM_SEED=1, DODAM_SEED=1 과 같음)")
     args = ap.parse_args()
 
+    if args.demo:
+        os.environ["GARAM_SEED"] = os.environ["DODAM_SEED"] = "1"
     data = Path(args.data)
     prepare_env(data, "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host)
     if args.target == "all":

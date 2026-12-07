@@ -29,6 +29,7 @@ def start() -> dict:
     if _started:
         return _started
     data = Path(tempfile.mkdtemp(prefix="mock-erp-test-"))
+    os.environ["GARAM_SEED"] = os.environ["DODAM_SEED"] = "1"  # 인수인계서 시나리오는 시연 데이터 위에서 돈다
     ports = {}
     from run import SERVICES
     for name in SERVICES:
