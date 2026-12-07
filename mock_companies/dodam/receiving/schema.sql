@@ -26,3 +26,5 @@ CREATE TABLE stock_in_event (
   PRIMARY KEY (company_code, site_code, order_no, order_line, receipt_no),
   FOREIGN KEY (company_code, site_code, order_no, order_line, receipt_no) REFERENCES receipt(company_code, site_code, order_no, order_line, receipt_no)
 ) STRICT;
+-- 이벤트 아웃박스: 상태 변경과 같은 트랜잭션에 쓰고, 릴레이가 회사 Kafka 로 보낸다 (kit/events.py).
+CREATE TABLE outbox_event (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, topic TEXT NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, published_at TEXT) STRICT;

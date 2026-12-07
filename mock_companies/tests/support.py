@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -46,6 +47,16 @@ def start() -> dict:
                 "garam_web": f"http://127.0.0.1:{ports['garam.web']}/api",
                 "dodam_web": f"http://127.0.0.1:{ports['dodam.web']}/erp", "data": data}
     return _started
+
+
+def eventually(check, timeout: float = 5.0):
+    """이벤트는 비동기로 반영되므로, check() 가 참을 돌려줄 때까지 잠깐 기다린다."""
+    end = time.time() + timeout
+    while not (result := check()):
+        if time.time() > end:
+            raise AssertionError("시간 안에 이벤트가 반영되지 않았습니다")
+        time.sleep(0.05)
+    return result
 
 
 class Client:

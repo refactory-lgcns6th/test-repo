@@ -5,6 +5,8 @@ ARG COMPANY
 ARG SERVICE
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MOCK_ERP_DATA=/data MOCK_ERP_SERVICE=${COMPANY}.${SERVICE}
 WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 COPY kit/ kit/
 COPY run.py .
 COPY ${COMPANY}/__init__.py ${COMPANY}/common.py ${COMPANY}/

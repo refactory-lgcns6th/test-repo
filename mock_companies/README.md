@@ -63,6 +63,25 @@ mock_companies/
 - **재시도에 안전합니다.** 추천 견적 수신·메일 발송 승인은 승인 키로, 재고 반영은 입고 번호로 중복을 막습니다. 같은 키로 다시 보내면 처음 결과를 돌려줍니다.
 - **수량은 1/1000 단위 정수, 금액은 원 단위 정수.** 응답에는 사람이 읽는 수량(`requested`, `remaining` 등)과 정수값(`*_milli`)을 같이 줍니다.
 
+## 서비스 사이 통신: API와 Kafka 이벤트
+
+- **조회·검증은 서비스 API(동기)** 로 합니다. 사용자·권한 확인, 품목·거래처·단가 확인, 입고 전 발주 라인 확인처럼 지금 답이 필요한 일입니다. 서비스마다 `/internal/...` 경로가 있고, 게이트웨이와 직원용 진입점은 이 경로를 막습니다.
+- **이미 일어난 상태 변화는 Kafka 이벤트(비동기)** 로 알립니다. 회사마다 Kafka가 따로 있고(`garam-kafka`, `dodam-kafka`), 토픽 이름에도 회사 접두사가 붙습니다. Ven:Fit은 Kafka에 붙지 않습니다.
+
+| 토픽 | 이벤트 | 보내는 서비스 | 받는 서비스 → 하는 일 |
+| --- | --- | --- | --- |
+| `garam.mail.events` | `MailDispatched` | 메일 (RFQ 메일 첫 발송 성공) | 구매 → RFQ 문서 `draft → sent` |
+| `garam.purchase.events` | `PurchaseOrderAwarded`, `PurchaseOrderCancelled` | 구매 (발주 확정, 취소) | 메일 → 그 문서의 메일을 `closed`로 바꿈(승인·발송·수정 409) |
+| `dodam.receiving.events` | `StockPosted` | 입고 (재고 반영) | 구매 → 발주 라인의 `posted`(재고 반영 수량) 갱신 |
+
+동작 방식(`kit/events.py`):
+
+- 보내는 쪽은 상태를 바꾸는 트랜잭션 안에서 `outbox_event` 테이블에 이벤트를 씁니다(트랜잭셔널 아웃박스).
+- 릴레이가 이 이벤트를 Kafka로 보냅니다. 롤백된 변경은 이벤트도 나가지 않고, Kafka가 잠시 죽어 있어도 이벤트를 잃지 않습니다.
+- 받는 쪽은 `processed_event`에 이벤트 ID를 같은 트랜잭션에서 기록합니다. 그래서 같은 이벤트가 다시 와도 한 번만 반영합니다.
+- `KAFKA_BOOTSTRAP_SERVERS`가 없으면(로컬 `run.py`, 테스트) 같은 프로세스 안의 큐로 보냅니다. 그래서 pip 설치 없이 돕니다. 컨테이너 이미지는 `kafka-python`(`requirements.txt`)을 씁니다.
+- 실패한 이벤트는 성공할 때까지 다시 시도합니다(DLQ 없음, 코드의 `shortcut:` 주석 참고).
+
 ## 가람디스플레이 (B형)
 
 헤더 두 개가 필요합니다: `X-Api-Key: garam-demo-key`, `X-Erp-User: 회사/사업장/로그인`.

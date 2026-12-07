@@ -3,6 +3,7 @@
 #   가람디스플레이  Ven:Fit API http://localhost:8101/api   직원용 http://localhost:8100
 #   도담푸드        Ven:Fit API http://localhost:8201/erp   직원용 http://localhost:8200
 # 서비스마다 이미지가 따로다(Dockerfile 의 COMPANY, SERVICE). 실행할 서비스는 이미지에 들어 있다.
+# 회사마다 Kafka 가 따로 있다(garam-kafka, dodam-kafka). 서비스는 브로커가 늦게 떠도 재시도한다.
 name: mock-erp-companies
 
 x-health: &health
@@ -17,6 +18,7 @@ x-garam: &garam
     GARAM_PURCHASE_URL: http://garam-purchase:8112
     GARAM_MAIL_URL: http://garam-mail:8113
     GARAM_API_KEY: ${GARAM_API_KEY:-garam-demo-key}
+    KAFKA_BOOTSTRAP_SERVERS: garam-kafka:9092
 
 x-dodam: &dodam
   networks: [dodam-net]
@@ -25,8 +27,26 @@ x-dodam: &dodam
     DODAM_PURCHASE_URL: http://dodam-purchase:8212
     DODAM_RECEIVING_URL: http://dodam-receiving:8213
     DODAM_API_TOKEN: ${DODAM_API_TOKEN:-dodam-demo-token}
+    KAFKA_BOOTSTRAP_SERVERS: dodam-kafka:9092
 
 services:
+  garam-kafka:
+    image: apache/kafka:3.9.1
+    networks: [garam-net]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://garam-kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms512m
+    volumes: ["garam-kafka:/var/lib/kafka/data"]
   garam-master:
     <<: *garam
     build: { context: ., args: { COMPANY: garam, SERVICE: master } }
@@ -64,6 +84,23 @@ services:
       garam-purchase: { condition: service_healthy }
       garam-mail: { condition: service_healthy }
 
+  dodam-kafka:
+    image: apache/kafka:3.9.1
+    networks: [dodam-net]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://dodam-kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms512m
+    volumes: ["dodam-kafka:/var/lib/kafka/data"]
   dodam-master:
     <<: *dodam
     build: { context: ., args: { COMPANY: dodam, SERVICE: master } }
@@ -106,6 +143,8 @@ networks:
   dodam-net: {}
 
 volumes:
+  garam-kafka: {}
+  dodam-kafka: {}
   garam-master: {}
   garam-purchase: {}
   garam-mail: {}

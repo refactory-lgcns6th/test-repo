@@ -7,11 +7,22 @@ from datetime import date, datetime
 from pathlib import Path
 
 from dodam.common import COMPANY, PUR_ORD, PUR_REQ, QT_IN, SEED_ENV, authorize, db_env, master
+from kit.events import consume
 from kit.web import App, HttpError, Store, need, one, qty, rows
 
 store = Store(db_env("purchase"), Path(__file__).parent, "dodam-purchase.sqlite3", SEED_ENV)
 app = App("dodam-purchase")
 app.on_startup(store.init)
+
+
+def on_stock_posted(c, event):
+    """입고 서비스가 재고에 반영했다 → 발주 라인별 반영 수량 사본에 기록한다."""
+    d = event["data"]
+    c.execute("INSERT OR IGNORE INTO order_line_receipt VALUES (?,?,?,?,?,?,?)",
+              (COMPANY, d["site"], d["order_no"], d["order_line"], d["receipt_no"], d["qty_milli"], d["posted_at"]))
+
+
+app.on_startup(lambda: consume(store, "dodam-purchase", ["dodam.receiving.events"], {"StockPosted": on_stock_posted}))
 
 
 def now() -> str:
@@ -169,12 +180,15 @@ def order_view(c, site: str, no: str) -> dict:
         raise HttpError(404, "발주를 찾을 수 없습니다.")
     lines = rows(c.execute(
         "SELECT l.line_no, l.source_request, l.source_request_line, r.item_code, l.ordered_qty_milli, l.price_basis, l.price_id, "
+        "(SELECT COALESCE(SUM(x.qty_milli),0) FROM order_line_receipt x WHERE x.company_code=l.company_code AND x.site_code=l.site_code "
+        "AND x.order_no=l.order_no AND x.order_line=l.line_no) AS posted_qty_milli, "
         "l.prior_order_site, l.prior_order_no, l.prior_order_line, l.currency, l.unit_price_minor FROM purchase_order_line l "
         "JOIN approval_request_line r ON r.company_code=l.company_code AND r.site_code=l.site_code AND r.request_no=l.source_request AND r.line_no=l.source_request_line "
         "WHERE l.company_code=? AND l.site_code=? AND l.order_no=? ORDER BY l.line_no", (COMPANY, site, no)))
     total = 0
     for ln in lines:
         ln["ordered"] = qty(ln["ordered_qty_milli"])
+        ln["posted"] = qty(ln["posted_qty_milli"])
         ln["amount_minor"] = (ln["ordered_qty_milli"] * ln["unit_price_minor"] + 500) // 1000
         total += ln["amount_minor"]
         if ln["prior_order_no"]:
