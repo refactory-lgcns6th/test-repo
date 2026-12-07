@@ -6,3 +6,10 @@ __pycache__/
 .cache/
 .venv/
 mock_companies/data/
+# 개인 설정과 OS·편집기 파일
+.claude/settings.local.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
