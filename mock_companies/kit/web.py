@@ -1,0 +1,245 @@
+"""두 mock 회사가 함께 쓰는 아주 작은 HTTP·DB 도구. 표준 라이브러리만 사용한다.
+
+회사끼리 코드를 공유한다는 뜻이 아니라, 같은 오픈소스 프레임워크를 쓰는 것과 같은 위치다.
+업무 규칙과 데이터는 회사 폴더(garam/, dodam/) 안에만 있다.
+"""
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+class HttpError(Exception):
+    def __init__(self, status: int, message: str, **extra):
+        super().__init__(message)
+        self.status, self.message, self.extra = status, message, extra
+
+
+class Request:
+    def __init__(self, method, path, query, headers, body, params):
+        self.method, self.path, self.query, self.headers, self.params = method, path, query, headers, params
+        self._body = body
+
+    @property
+    def json(self) -> dict:
+        if not self._body:
+            return {}
+        try:
+            data = json.loads(self._body)
+        except ValueError:
+            raise HttpError(400, "본문이 올바른 JSON이 아닙니다.")
+        if not isinstance(data, dict):
+            raise HttpError(400, "본문은 JSON 객체여야 합니다.")
+        return data
+
+    def header(self, name: str) -> str | None:
+        return self.headers.get(name)
+
+
+class App:
+    def __init__(self, name: str):
+        self.name = name
+        self.routes: list[tuple[str, re.Pattern, callable]] = []
+        self.startup: list[callable] = []
+        self.route("GET", "/health")(lambda req: {"service": name, "ok": True})
+
+    def route(self, method: str, pattern: str):
+        expr = re.sub(r"\{(\w+):path\}", r"(?P<\1>.*)", pattern)
+        regex = re.compile("^" + re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", expr) + "$")
+
+        def deco(fn):
+            self.routes.append((method, regex, fn))
+            return fn
+        return deco
+
+    def on_startup(self, fn):
+        self.startup.append(fn)
+        return fn
+
+    def dispatch(self, method, raw_path, headers, body):
+        parsed = urllib.parse.urlsplit(raw_path)
+        path = parsed.path.rstrip("/") or "/"
+        query = {k: v[-1] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        allowed = False
+        for m, regex, fn in self.routes:
+            hit = regex.match(path)
+            if not hit:
+                continue
+            allowed = True
+            if m != method:
+                continue
+            params = {k: urllib.parse.unquote(v) for k, v in hit.groupdict().items()}
+            try:
+                out = fn(Request(method, path, query, headers, body, params))
+            except HttpError as e:
+                return e.status, {"error": {"status": e.status, "message": e.message, **e.extra}}
+            except sqlite3.IntegrityError as e:
+                return 409, {"error": {"status": 409, "message": f"데이터 제약 조건 위반: {e}"}}
+            if isinstance(out, tuple):
+                return out
+            return 200, out
+        if allowed:
+            return 405, {"error": {"status": 405, "message": "허용되지 않은 메서드"}}
+        return 404, {"error": {"status": 404, "message": "경로 없음"}}
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = app.name
+
+        def _go(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            status, payload = app.dispatch(self.command, self.path, self.headers, body)
+            if isinstance(payload, (bytes, bytearray)):
+                data, ctype = bytes(payload), self.headers.get("Accept", "application/octet-stream")
+            else:
+                data, ctype = json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8"
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = do_PUT = do_DELETE = _go
+
+        def log_message(self, fmt, *args):
+            if os.environ.get("MOCK_ERP_LOG") == "1":
+                sys.stderr.write(f"[{app.name}] {fmt % args}\n")
+    return Handler
+
+
+def serve(app: App, host: str, port: int, background: bool = False):
+    for fn in app.startup:
+        fn()
+    server = ThreadingHTTPServer((host, port), make_handler(app))
+    server.daemon_threads = True
+    if background:
+        threading.Thread(target=server.serve_forever, name=app.name, daemon=True).start()
+        return server
+    print(f"{app.name} listening on http://{host}:{port}", flush=True)
+    server.serve_forever()
+
+
+def call(base_url: str, method: str, path: str, headers: dict | None = None, body: dict | None = None,
+         timeout: float = 10) -> tuple[int, dict]:
+    """다른 서비스 호출. 연결 실패는 503으로 바꾼다."""
+    data = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
+    req = urllib.request.Request(base_url + path, data=data, method=method, headers=dict(headers or {}))
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return r.status, json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, json.loads(raw)
+        except ValueError:
+            return e.code, {"error": {"status": e.code, "message": raw.decode(errors="replace")}}
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        raise HttpError(503, f"{base_url} 서비스에 연결하지 못했습니다: {e.__class__.__name__}")
+
+
+class Store:
+    """서비스 하나가 소유하는 SQLite DB. 요청마다 연결을 연다."""
+
+    def __init__(self, env_name: str, here: Path, default_file: str, seed_env: str):
+        self.path = os.environ.get(env_name) or str(here / default_file)
+        self.schema = (here / "schema.sql").read_text(encoding="utf-8")
+        seed = here / "seed.sql"
+        self.seed = seed.read_text(encoding="utf-8") if seed.exists() else ""
+        self.seed_env = seed_env
+
+    def connect(self) -> sqlite3.Connection:
+        c = sqlite3.connect(self.path, isolation_level=None, timeout=10, check_same_thread=False)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
+        c.execute("PRAGMA busy_timeout=5000")
+        return c
+
+    def init(self):
+        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        c = self.connect()
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+            if c.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0] == 0:
+                c.executescript(self.schema)
+                if self.seed and os.environ.get(self.seed_env, "1") == "1":
+                    c.executescript(self.seed)
+        finally:
+            c.close()
+
+    @contextmanager
+    def read(self):
+        c = self.connect()
+        try:
+            yield c
+        finally:
+            c.close()
+
+    @contextmanager
+    def write(self):
+        c = self.connect()
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            yield c
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        finally:
+            c.close()
+
+
+def rows(cur) -> list[dict]:
+    return [dict(r) for r in cur.fetchall()]
+
+
+def one(cur) -> dict | None:
+    r = cur.fetchone()
+    return dict(r) if r else None
+
+
+def need(data: dict, *names: str):
+    missing = [n for n in names if data.get(n) in (None, "", []) or (isinstance(data.get(n), str) and not data[n].strip())]
+    if missing:
+        raise HttpError(400, f"필수 항목이 비어 있습니다: {', '.join(missing)}")
+    return [data[n] for n in names]
+
+
+def qty(milli: int | None):
+    """1/1000 단위 정수를 사람이 읽는 수량으로."""
+    if milli is None:
+        return None
+    return milli // 1000 if milli % 1000 == 0 else milli / 1000
+
+
+def make_gateway(name: str, upstreams: dict[str, str], authorize, forward_headers: tuple[str, ...]) -> App:
+    """prefix → 서비스 주소로 넘기는 회사별 게이트웨이. /internal 경로는 막는다."""
+    app = App(name)
+
+    def proxy(req: Request):
+        authorize(req)
+        svc, rest = req.params["svc"], "/" + req.params.get("rest", "")
+        if svc not in upstreams:
+            raise HttpError(404, "알 수 없는 서비스")
+        if rest.startswith("/internal"):
+            raise HttpError(404, "경로 없음")
+        qs = ("?" + urllib.parse.urlencode(req.query)) if req.query else ""
+        headers = {h: req.header(h) for h in forward_headers if req.header(h)}
+        body = req.json if req.method in ("POST", "PUT") else None
+        return call(upstreams[svc], req.method, rest + qs, headers, body)
+
+    for method in ("GET", "POST", "PUT", "DELETE"):
+        app.route(method, "/{prefix}/{svc}/{rest:path}")(proxy)
+    return app
