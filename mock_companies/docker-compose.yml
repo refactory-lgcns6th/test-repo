@@ -1,0 +1,92 @@
+# 서로 다른 두 회사. 회사마다 네트워크를 따로 둬서, 바깥에는 게이트웨이 포트만 열린다.
+#   docker compose up --build
+#   가람디스플레이 http://localhost:8101/api   도담푸드 http://localhost:8201/erp
+name: mock-erp-companies
+
+x-health: &health
+  interval: 5s
+  timeout: 3s
+  retries: 10
+
+x-garam: &garam
+  build: { context: ., args: { COMPANY: garam } }
+  image: mock-erp/garam:dev
+  networks: [garam-net]
+  environment: &garam-env
+    GARAM_MASTER_URL: http://garam-master:8111
+    GARAM_PURCHASE_URL: http://garam-purchase:8112
+    GARAM_MAIL_URL: http://garam-mail:8113
+    GARAM_API_KEY: ${GARAM_API_KEY:-garam-demo-key}
+
+x-dodam: &dodam
+  build: { context: ., args: { COMPANY: dodam } }
+  image: mock-erp/dodam:dev
+  networks: [dodam-net]
+  environment: &dodam-env
+    DODAM_MASTER_URL: http://dodam-master:8211
+    DODAM_PURCHASE_URL: http://dodam-purchase:8212
+    DODAM_RECEIVING_URL: http://dodam-receiving:8213
+    DODAM_API_TOKEN: ${DODAM_API_TOKEN:-dodam-demo-token}
+
+services:
+  garam-master:
+    <<: *garam
+    command: ["python", "-B", "run.py", "garam.master", "--host", "0.0.0.0"]
+    volumes: ["garam-master:/data"]
+    healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8111/health')"] }
+  garam-purchase:
+    <<: *garam
+    command: ["python", "-B", "run.py", "garam.purchase", "--host", "0.0.0.0"]
+    volumes: ["garam-purchase:/data"]
+    depends_on: { garam-master: { condition: service_healthy } }
+    healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8112/health')"] }
+  garam-mail:
+    <<: *garam
+    command: ["python", "-B", "run.py", "garam.mail", "--host", "0.0.0.0"]
+    volumes: ["garam-mail:/data"]
+    depends_on: { garam-purchase: { condition: service_healthy } }
+    healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8113/health')"] }
+  garam-gateway:
+    <<: *garam
+    command: ["python", "-B", "run.py", "garam.gateway", "--host", "0.0.0.0"]
+    ports: ["8101:8101"]
+    depends_on:
+      garam-purchase: { condition: service_healthy }
+      garam-mail: { condition: service_healthy }
+
+  dodam-master:
+    <<: *dodam
+    command: ["python", "-B", "run.py", "dodam.master", "--host", "0.0.0.0"]
+    volumes: ["dodam-master:/data"]
+    healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8211/health')"] }
+  dodam-purchase:
+    <<: *dodam
+    command: ["python", "-B", "run.py", "dodam.purchase", "--host", "0.0.0.0"]
+    volumes: ["dodam-purchase:/data"]
+    depends_on: { dodam-master: { condition: service_healthy } }
+    healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8212/health')"] }
+  dodam-receiving:
+    <<: *dodam
+    command: ["python", "-B", "run.py", "dodam.receiving", "--host", "0.0.0.0"]
+    volumes: ["dodam-receiving:/data"]
+    depends_on: { dodam-purchase: { condition: service_healthy } }
+    healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8213/health')"] }
+  dodam-gateway:
+    <<: *dodam
+    command: ["python", "-B", "run.py", "dodam.gateway", "--host", "0.0.0.0"]
+    ports: ["8201:8201"]
+    depends_on:
+      dodam-purchase: { condition: service_healthy }
+      dodam-receiving: { condition: service_healthy }
+
+networks:
+  garam-net: {}
+  dodam-net: {}
+
+volumes:
+  garam-master: {}
+  garam-purchase: {}
+  garam-mail: {}
+  dodam-master: {}
+  dodam-purchase: {}
+  dodam-receiving: {}
