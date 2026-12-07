@@ -3,6 +3,7 @@
 회사끼리 코드를 공유한다는 뜻이 아니라, 같은 오픈소스 프레임워크를 쓰는 것과 같은 위치다.
 업무 규칙과 데이터는 회사 폴더(garam/, dodam/) 안에만 있다.
 """
+import hashlib
 import json
 import os
 import re
@@ -224,6 +225,11 @@ def need(data: dict, *names: str):
     if missing:
         raise HttpError(400, f"필수 항목이 비어 있습니다: {', '.join(missing)}")
     return [data[n] for n in names]
+
+
+def fingerprint(obj) -> str:
+    """재전송 비교용: 같은 내용이면 같은 값(키 순서 무관)."""
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def constraint_message(e: sqlite3.IntegrityError) -> str:
