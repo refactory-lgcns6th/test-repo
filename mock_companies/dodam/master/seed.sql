@@ -124,3 +124,8 @@ INSERT INTO item_price_version VALUES
  ('D01','P-SCALE-30-V450','SCALE-30','V450','KRW',199500,'2026-01-01',NULL),
  ('D01','P-TRAY-SUS-STD','TRAY-SUS',NULL,'KRW',47000,'2026-01-01',NULL),
  ('D01','P-TRAY-SUS-V460','TRAY-SUS','V460','KRW',44650,'2026-01-01',NULL);
+
+-- 견적요청서(RFQ) 메뉴: 구매 담당은 작성·조회, 결재권자는 조회 (2026-12-07)
+INSERT INTO site_permission VALUES
+ ('D01','IC','E2001','RFQ','create'),('D01','IC','E2001','RFQ','read'),('D01','IC','E2002','RFQ','read'),
+ ('D01','AS','E9001','RFQ','create'),('D01','AS','E9001','RFQ','read'),('D01','AS','E9003','RFQ','read');
