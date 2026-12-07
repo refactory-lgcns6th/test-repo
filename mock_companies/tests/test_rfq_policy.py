@@ -2,6 +2,7 @@
 import unittest
 
 from tests.support import ROOT  # noqa: F401  (sys.path 에 mock_companies 를 넣는다)
+from dodam.purchase import policy as dodam
 from garam.purchase import policy as garam
 from kit.web import HttpError
 
@@ -47,6 +48,10 @@ class PolicyTest(unittest.TestCase):
             garam.check("CAPEX", garam.RESPOND, "line", {"performance_ok": "예", "warranty_period": "1년"})
         with self.assertRaises(HttpError):
             garam.check("SPOT", garam.REQUIRE, "header", {})
+
+    def test_same_table_in_both_companies(self):
+        for name in ("TYPES", "UNIT_LABEL", "COMMON_RESPONSE", "REQUIRE", "RESPOND"):
+            self.assertEqual(getattr(garam, name), getattr(dodam, name), f"가람·도담 정책 표가 다릅니다: {name}")
 
     def test_tax_included_price(self):
         self.assertEqual(garam.excl_tax(110000, 1000), 100000)
