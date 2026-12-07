@@ -7,9 +7,10 @@ Claude Code, Codex, Cursor, GitHub Copilot, Gemini 등 이 저장소에서 일�
 | 폴더 | 무엇 | 담당 | 실행 | 테스트 |
 | --- | --- | --- | --- | --- |
 | `ERP_first/` | 기존 시연 (ERP + 벤핏 Chat·Work 한 서버) | yhi9839 | `python -B ERP_first/server.py` | `python -B -m unittest discover -s ERP_first/tests -v` |
-| `ERP_second/` | 신규 A안 구매 API (`feature/erp-v2`) | kmg8187 | `python -B ERP_second/server.py` | `python -B -m unittest discover -s ERP_second/tests -v` |
+| `ERP_second/` | 나루결 ERP: 신규 A안, 문서 분리형 구매 (한 서버) | kmg8187 | `python -B ERP_second/server.py` | `python -B -m unittest discover -s ERP_second/tests -v` |
 | `mock_companies/` | Ven:Fit이 연결할 고객사 ERP 두 곳의 mock (가람 B안, 도담 K-ERP형). 둘 다 마이크로서비스, 회사마다 Ven:Fit 전용 외부 API(gateway) 하나 | 반정욱 | `python -B mock_companies/run.py` | `cd mock_companies && python -B -m unittest discover -s tests -t . -v` |
 | `docs/law_file/` | 법령 공식 원문 보관본 | ERP_first 법령 기능 | | |
+| `docs/manuals/`, `docs/images/` | ERP별 사용 매뉴얼 PDF·원본, README·매뉴얼 화면과 로고 | 공용 | `python -B docs/manuals/src/build.py` (PDF 다시 만들기) | |
 
 담당이 아닌 폴더는 고치기 전에 사용자에게 먼저 확인합니다.
 

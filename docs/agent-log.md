@@ -119,3 +119,19 @@
 
 - `mock_companies` 자동 테스트 15개가 통과했습니다. 리뷰에서 나온 문제마다 재현 단계를 테스트에 더했습니다(재고 반영 뒤 검사 거절만 테스트 없이 코드로 막았습니다).
 - kind 위에서는 다시 확인하지 않았습니다.
+
+## 2026-12-07 17:18 KST · 마무리 정리: 포트폴리오 README, ERP별 매뉴얼, docs 정리
+
+### 무엇을 했나
+
+- 루트 README를 포트폴리오용으로 새로 썼습니다. 로고 배너, 네 ERP 카드(썸네일), ERP별 화면 갤러리, 구조도, 빠른 시작, 매뉴얼·문서 표가 들어갑니다.
+- 매뉴얼이 없던 ERP_first와 나루결 ERP의 실행·사용 매뉴얼 PDF를 만들고, mock ERP 설명서와 형식을 맞춰 세 권을 `docs/manuals/`에 모았습니다. 원본 HTML·공통 스타일·`build.py`는 `docs/manuals/src/`, 화면 캡처와 로고는 `docs/images/`에 있습니다.
+- `mock_companies/docs/mock-erp-manual.pdf`는 `docs/manuals/`로 옮기고 링크를 고쳤습니다. `AGENTS.md` 표에 나루결 ERP 설명과 `docs/manuals`·`docs/images` 행을 맞췄습니다. 팀원 폴더(`ERP_first/`, `ERP_second/`)는 고치지 않았습니다.
+- PR #9(나루결 ERP)를 읽고 리뷰했습니다. 머지를 막을 버그는 없었고, 사소한 메모 네 가지는 PR 본문에 남겼습니다.
+
+### 검증
+
+- `mock_companies` 테스트 15개, `ERP_second` 테스트 17개가 통과했습니다.
+- `ERP_first` 테스트는 폴더 안에서 돌려 37개 중 35개가 통과했습니다. 2개는 이 Windows 환경에서 임시 SQLite 파일 잠금(정리 단계)과 PDF 견적 텍스트 추출(422)로 오류가 났고, 이 작업은 `ERP_first/` 파일을 바꾸지 않았습니다.
+- 매뉴얼 세 권의 이미지 40장이 모두 열리는 것을 확인했고, 표지와 본문 일부를 눈으로 봤습니다. README의 로컬 링크·이미지 경로 63개와 앵커 9개가 맞는지 스크립트로 확인하고, GitHub markdown API로 렌더링해 배치를 봤습니다.
+- ERP_first의 산업용 스위치 시나리오를 API 키 없이 끝까지 돌려 보지는 않아, 매뉴얼에는 "Chat 없이 진행"으로만 적었습니다.
