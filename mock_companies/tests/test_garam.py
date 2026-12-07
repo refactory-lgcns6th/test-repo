@@ -1,0 +1,116 @@
+"""가람디스플레이(B형): 인수인계서의 첫 공동 작업 확인 기준을 게이트웨이 경유로 재현한다."""
+import unittest
+
+from tests.support import Client, start
+
+
+class GaramFlowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        env = start()
+        api = Client(env["garam"], {"X-Api-Key": "garam-demo-key"})
+        cls.as_ = lambda self, who: (lambda m, p, b=None: api(m, p, b, X_Erp_User=who))
+        cls.raw = api
+
+    def kim(self, *a): return self.as_("C01/IC/kim")(*a)
+    def park(self, *a): return self.as_("C01/IC/park")(*a)
+    def choi(self, *a): return self.as_("C01/IC/choi")(*a)
+
+    def lines(self):
+        st, pr = self.park("GET", "/purchase/purchase-requests/PR-1042")
+        self.assertEqual(st, 200, pr)
+        return {ln["item_code"]: ln for ln in pr["lines"]}, pr
+
+    def test_1_same_request_two_lines(self):
+        lines, pr = self.lines()
+        self.assertEqual(pr["request_key"], "PR-1042")
+        self.assertEqual((lines["VALVE-DN30"]["requested"], lines["GASKET-DN30"]["requested"]), (10, 20))
+        self.assertEqual(len(pr["lines"]), 2)
+        st, mine = self.kim("GET", "/purchase/purchase-requests/PR-1042")
+        self.assertEqual(st, 200, "요청자 본인은 열 수 있다")
+
+    def test_2_scope(self):
+        for who in ("C01/PT/lee", "C02/IC/han"):
+            st, _ = self.raw("GET", "/purchase/purchase-requests/PR-1042", X_Erp_User=who)
+            self.assertEqual(st, 404, who)
+        st, _ = self.raw("GET", "/purchase/purchase-requests/PR-1042", X_Erp_User="C01/IC/park", X_Api_Key="wrong")
+        self.assertEqual(st, 401)
+        st, _ = self.park("GET", "/master/internal/members/C01/IC/park")
+        self.assertEqual(st, 404, "내부 API는 게이트웨이 밖으로 안 나간다")
+
+    def test_3_full_flow_remaining(self):
+        # 검토와 승인은 다른 역할, 다른 기록
+        self.assertEqual(self.choi("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403)
+        st, pr = self.park("POST", "/purchase/purchase-requests/PR-1042/review", {})
+        self.assertEqual((st, pr["status"]["code"]), (200, "20"))
+        self.assertEqual(self.park("POST", "/purchase/purchase-requests/PR-1042/approve", {})[0], 403)
+        st, pr = self.choi("POST", "/purchase/purchase-requests/PR-1042/approve", {})
+        self.assertEqual((pr["review"]["by"], pr["approval"]["by"]), ("park", "choi"))
+
+        # 공급사별 RFQ 문서 두 개
+        st, rfq = self.park("POST", "/purchase/purchase-requests/PR-1042/rfqs", {"suppliers": [{"supplier": "V01"}, {"supplier": "V02"}]})
+        self.assertEqual(st, 201, rfq)
+        docs = {d["supplier"]: d for d in rfq["documents"]}
+        v01, v02 = docs["V01"]["order_id"], docs["V02"]["order_id"]
+
+        # 메일 초안 → 수정 → 낡은 버전 승인 거절 → 승인 → 실패 → 재시도 성공 → 문서 sent
+        st, mail = self.park("POST", "/mail/documents", {"order_id": v01})
+        self.assertEqual(st, 201, mail)
+        self.assertIn("sales@hangyeol.example", mail["recipient"])
+        st, mail2 = self.park("PUT", f"/mail/documents/{mail['id']}", {"body": mail["body"] + "\n급건입니다."})
+        self.assertEqual(mail2["revision"], 2)
+        self.assertEqual(self.park("POST", f"/mail/documents/{mail['id']}/approve", {"approval_key": "m-1", "revision": 1})[0], 409)
+        self.assertEqual(self.park("POST", f"/mail/documents/{mail['id']}/approve", {"approval_key": "m-1", "revision": 2})[0], 200)
+        st, d = self.park("POST", f"/mail/documents/{mail['id']}/dispatch", {"outcome": "failed"})
+        self.assertEqual(d["deliveries"][0]["status"], "failed")
+        st, d = self.park("POST", f"/mail/documents/{mail['id']}/dispatch", {"outcome": "accepted"})
+        st, d = self.park("POST", f"/mail/documents/{mail['id']}/dispatch", {"outcome": "accepted"})
+        self.assertEqual([a["outcome"] for a in d["attempts"]], ["failed", "accepted"], "성공한 수신자는 다시 보내지 않음")
+        self.assertEqual(self.park("GET", f"/purchase/purchase-orders/{v01}")[1]["state"], "sent")
+
+        # 회신 견적 두 건
+        def offer(order, price):
+            st, o = self.park("POST", f"/purchase/purchase-orders/{order}/offers", {
+                "external_number": f"Q-{order}", "valid_till": "2026-12-31",
+                "lines": [{"order_line": 1, "offered_qty": 10, "unit_minor": price, "tax_bp": 1000, "delivery_on": "2026-12-16"},
+                          {"order_line": 2, "offered_qty": 20, "unit_minor": 3000, "tax_bp": 1000, "delivery_on": "2026-12-16"}]})
+            self.assertEqual(st, 201, o)
+            return o["offer_id"]
+        o1, o2 = offer(v01, 120000), offer(v02, 115000)
+
+        # 추천 견적 2건 전송 → 발주 0건
+        body = {"request_key": "PR-1042", "approval_key": "h-1", "selection_reason": "V01 납기 충족, V02 단가 우위", "offer_ids": [o1, o2]}
+        st, h = self.park("POST", "/purchase/quote-handoffs", body)
+        self.assertEqual((st, [x["rank"] for x in h["offers"]]), (201, [1, 2]))
+        st, again = self.park("POST", "/purchase/quote-handoffs", body)
+        self.assertEqual((st, again["replay"]), (200, True), "같은 승인 키는 처음 결과")
+        self.assertEqual(self.park("POST", "/purchase/quote-handoffs", {**body, "offer_ids": [o2]})[0], 409)
+        lines, pr = self.lines()
+        self.assertEqual(sum(ln["ordered"] for ln in lines.values()), 0)
+        self.assertFalse([d for d in pr["documents"] if d["state"] == "purchase"])
+
+        # ERP에서 V01 밸브 6개만 발주 → 잔량 4 / 20, 합계 792,000원
+        st, po = self.park("POST", f"/purchase/purchase-orders/{v01}/award", {"offer_id": o1, "lines": [{"order_line": 1, "qty": 6}]})
+        self.assertEqual(st, 200, po)
+        self.assertEqual(po["total"]["gross_minor"], 792000)
+        self.assertEqual(po["lines"][0]["request_line"], "PR-1042/1")
+        lines, _ = self.lines()
+        self.assertEqual((lines["VALVE-DN30"]["remaining"], lines["GASKET-DN30"]["remaining"]), (4, 20))
+
+        # 잔량 초과 발주는 거절, 취소하면 잔량이 돌아온다
+        st, err = self.park("POST", f"/purchase/purchase-orders/{v02}/award", {"offer_id": o2, "lines": [{"order_line": 1, "qty": 5}]})
+        self.assertEqual(st, 409, err)
+        self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{v01}/cancel", {"reason": "테스트"})[0], 200)
+        lines, _ = self.lines()
+        self.assertEqual(lines["VALVE-DN30"]["remaining"], 10)
+
+    def test_4_create_request_and_history(self):
+        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "예비품", "lines": [{"item_code": "GASKET-DN30", "qty": 5}]})
+        self.assertEqual((st, pr["lines"][0]["requested"]), (201, 5))
+        self.assertEqual(self.kim("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "x", "lines": [{"item_code": "NOPE", "qty": 1}]})[0], 400)
+        st, prices = self.park("GET", "/master/prices?item=VALVE-DN30&on=2026-12-07")
+        self.assertEqual([p["supplier"] for p in prices], ["V02", "V01"])
+
+
+if __name__ == "__main__":
+    unittest.main()
