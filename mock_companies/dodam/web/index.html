@@ -427,6 +427,7 @@ async function rfqForm(s, p) {
   const cand = reqs.flatMap(r => r.lines.filter(l => l.remaining > 0).map(l => ({ r, l, it: l.item_code ? cache.items.find(i => i.item_code === l.item_code) || { name: l.item_code, spec: "" } : { name: l.item_name, spec: l.spec } })));
   if (!cand.length) return `<h2>견적요청서 신규</h2><p class="next">견적요청할 품목이 없습니다. 승인되고 종결되지 않았으며 잔량이 남은 청구품의 품목만 고를 수 있습니다.</p>`;
   const t = s.type ||= "STANDARD", first = s.prefill?.request || cand[0].r.request_no, head = typeFields(p, t, "require", "header"), due = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+  cand.sort((x, y) => (y.r.request_no === first) - (x.r.request_no === first));  // 연 청구품의의 품목이 맨 위
   cache.cand = cand;
   return `<h2>견적요청서 신규</h2><form class="card save" id="rfq-form">
     <label>RFQ 유형 <select name="rfq_type" data-rtype>${Object.entries(p.types).map(([k, l]) => `<option value="${k}" ${k === t ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
