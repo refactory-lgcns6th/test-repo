@@ -5,6 +5,7 @@ Ven:Fit 계약은 그대로다: 기준정보 관리 경로는 게이트웨이에
 import os
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 
 from tests.support import ROOT, Client, start
@@ -21,6 +22,24 @@ class EmptyStartTest(unittest.TestCase):
             with store.read() as c:
                 got = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in counts}
             self.assertEqual(got, counts, company)
+
+
+class StaffScreenAndDemoTest(unittest.TestCase):
+    def test_web_serves_screen_and_demo_has_about_20_rows(self):
+        env = start()
+        for key, title in (("garam_web", "가람디스플레이 ERP"), ("dodam_web", "도담푸드 ERP")):
+            with urllib.request.urlopen(env[key].rsplit("/", 1)[0] + "/", timeout=10) as r:
+                self.assertEqual(r.headers.get_content_type(), "text/html")
+                self.assertIn(f"<title>{title}</title>", r.read().decode("utf-8"))
+        garam, dodam = Client(env["garam_web"], {"X-Erp-User": "C01/HQ/admin"}), Client(env["dodam_web"], {"X-Emp-No": "E0001"})
+        for path in ("/master/admin/items", "/master/admin/suppliers"):
+            self.assertGreaterEqual(len(garam("GET", path)[1]), 20, path)
+        for path in ("/master/sites/HQ/admin/items", "/master/sites/HQ/admin/vendors"):
+            self.assertGreaterEqual(len(dodam("GET", path)[1]), 20, path)
+        st, prs = Client(env["garam_web"], {})("GET", "/purchase/purchase-requests", X_Erp_User="C01/IC/park")
+        self.assertGreaterEqual(len(prs), 15)
+        ic = Client(env["dodam_web"], {})("GET", "/purchase/sites/IC/approval-requests", X_Emp_No="E2001")[1]
+        self.assertGreaterEqual(len(ic), 14)
 
 
 class GaramMasterTest(unittest.TestCase):

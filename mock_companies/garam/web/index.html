@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가람디스플레이 ERP</title>
+<!-- 배치: 왼쪽 목록 + 오른쪽 상세(Dynamics 365 Details Transaction), 상세 머리의 상태 바와 이력(Odoo form header·chatter).
+     진행 안내와 오류의 다음 할 일 표시는 Babaian et al.(2014) 원칙 2·3, 반복 입력 줄이기는 Topi et al.(2005). 근거는 mock_companies/README.md "직원용 화면". -->
+<style>
+  :root { --brand: #1f5f6b; --line: #d6dbe1; --muted: #5b6673; --bg: #f5f6f8; --ok: #1d7a4c; --bad: #b42318; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, "Malgun Gothic", sans-serif; color: #1d2733; background: var(--bg); }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--brand); color: #fff; }
+  header h1 { margin: 0 12px 0 0; font-size: 16px; }
+  header nav button { padding: 4px 12px; border: 1px solid #8fb3ba; border-radius: 4px; background: none; color: #fff; font: inherit; cursor: pointer; }
+  header nav button[aria-current="page"] { background: #fff; color: var(--brand); font-weight: 600; }
+  header label { margin-left: auto; }
+  main { display: grid; grid-template-columns: 330px 1fr; height: calc(100vh - 46px); }
+  aside { overflow: auto; background: #fff; border-right: 1px solid var(--line); }
+  aside .filters { position: sticky; top: 0; display: grid; gap: 6px; padding: 10px; background: #fff; border-bottom: 1px solid var(--line); }
+  aside ul { list-style: none; margin: 0; padding: 0; }
+  aside li button { display: block; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font: inherit; cursor: pointer; }
+  aside li button[aria-current="true"] { background: #e7f1f3; box-shadow: inset 3px 0 var(--brand); }
+  small, .muted { color: var(--muted); }
+  .detail { overflow: auto; padding: 16px 24px 48px; }
+  h2 { margin: 0 0 8px; font-size: 20px; }
+  h3 { margin: 24px 0 8px; font-size: 15px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  .statusbar { display: flex; list-style: none; padding: 0; margin: 8px 0; }
+  .statusbar li { padding: 4px 14px 4px 18px; border: 1px solid var(--line); margin-right: -1px; background: #fff; color: var(--muted); clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%, 8px 50%); }
+  .statusbar li.done { color: #1d2733; }
+  .statusbar li[aria-current="step"] { background: var(--brand); color: #fff; font-weight: 600; }
+  .next { padding: 8px 12px; background: #fff8e6; border-left: 4px solid #e0a100; margin: 8px 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; align-items: center; }
+  button.primary, button.act { padding: 5px 12px; border: 1px solid var(--brand); border-radius: 4px; background: #fff; color: var(--brand); font: inherit; cursor: pointer; }
+  button.primary { background: var(--brand); color: #fff; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #f2b705; outline-offset: 1px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  th, td { padding: 6px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { background: #eef1f4; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr[aria-selected="true"] td { background: #e7f1f3; }
+  td button.link { border: 0; background: none; color: var(--brand); font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+  .badge { display: inline-block; padding: 0 6px; border-radius: 10px; font-size: 12px; background: #eef1f4; }
+  .badge.sent, .badge.queued { background: #e3eefc; } .badge.purchase { background: #ddf3e6; } .badge.cancel, .badge.closed { background: #f3e3e3; }
+  .msg { min-height: 1.5em; margin: 0 0 8px; } .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); font-weight: 600; }
+  ol.history { list-style: none; padding: 0; margin: 0; } ol.history li { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  form.card { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; padding: 12px; background: #fafbfc; border: 1px solid var(--line); margin-top: 8px; }
+  form.card label { display: grid; gap: 2px; } form.card .wide { grid-column: 1 / -1; }
+  form.offer { display: grid; gap: 6px; padding: 8px; background: #fafbfc; border: 1px solid var(--line); margin-top: 6px; }
+  input, select { font: inherit; padding: 3px 6px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>가람디스플레이 ERP</h1>
+  <nav aria-label="업무">
+    <button type="button" data-view="purchase" aria-current="page">구매</button>
+    <button type="button" data-view="master" id="nav-master" hidden>기준정보</button>
+  </nav>
+  <label>로그인 계정 <select id="who"></select></label>
+</header>
+
+<main id="purchase">
+  <aside aria-label="구매요청 목록">
+    <div class="filters">
+      <label>빠른 찾기 <input id="q" type="search" placeholder="요청 번호, 사유, 요청자"></label>
+      <label>상태
+        <select id="status"><option value="">전체</option><option value="10">10 등록</option><option value="20">20 검토 완료</option><option value="30">30 구매 승인</option></select>
+      </label>
+      <div class="actions">
+        <button class="act" id="reload" type="button">새로 고침</button>
+        <button class="primary" id="new-pr" type="button" hidden>구매요청 등록</button>
+      </div>
+    </div>
+    <ul id="list"></ul>
+  </aside>
+  <section class="detail" aria-live="polite">
+    <p class="msg" role="status"></p>
+    <div id="body"></div>
+  </section>
+</main>
+
+<main id="master" hidden>
+  <aside aria-label="기준정보 종류"><ul id="entities"></ul></aside>
+  <section class="detail" aria-live="polite">
+    <p class="msg" role="status"></p>
+    <div id="mbody"></div>
+  </section>
+</main>
+
+<script>
+const STEPS = [["10", "등록"], ["20", "검토 완료"], ["30", "구매 승인"]];
+const DOC = { draft: "초안", sent: "견적요청 발송", purchase: "발주 확정", cancel: "취소" };
+const MAIL = { draft: "초안", queued: "발송 승인됨", closed: "닫힘" };
+const ROLES = { requester: "요청자", buyer: "구매 담당", approver: "구매 승인", admin: "관리자" };
+// 기준정보 화면 정의: [열, 이름, 옵션]. key=키(수정 때 못 바꿈), ref=다른 기준정보에서 고름, milli=1/1000 단위로 저장, opt=비워도 됨
+const MASTER = {
+  plants: ["사업장", [["code", "사업장 코드", { key: 1 }], ["name", "이름"], ["ship_to", "납품 장소"]]],
+  departments: ["부서", [["plant_code", "사업장", { key: 1, ref: "plants" }], ["code", "부서 코드", { key: 1 }], ["name", "이름"]]],
+  members: ["사용자", [["plant_code", "사업장", { key: 1, ref: "plants" }], ["login", "로그인 ID", { key: 1 }], ["name", "이름"],
+    ["dept_code", "부서", { ref: "departments" }], ["role", "역할", { options: ROLES }]]],
+  units: ["단위", [["code", "단위 코드", { key: 1 }], ["label_ko", "표시 이름"]]],
+  items: ["품목", [["code", "품목 코드", { key: 1 }], ["name", "품목명"], ["specification", "규격"], ["uom_code", "단위", { ref: "units" }]]],
+  suppliers: ["거래처", [["code", "거래처 코드", { key: 1 }], ["name", "거래처명"], ["active", "거래 중", { bool: 1, def: true }]]],
+  contacts: ["거래처 담당자", [["vendor", "거래처", { key: 1, ref: "suppliers" }], ["code", "담당자 코드", { key: 1, def: "S1" }], ["name", "이름"], ["email", "이메일", { type: "email" }]]],
+  prices: ["단가", [["vendor", "거래처", { key: 1, ref: "suppliers" }], ["item_code", "품목", { key: 1, ref: "items" }],
+    ["valid_from", "적용 시작일", { key: 1, type: "date", def: () => new Date().toISOString().slice(0, 10) }], ["valid_to", "적용 종료일", { type: "date", opt: 1 }],
+    ["currency", "통화", { key: 1, def: "KRW" }], ["minimum_qty_milli", "최소 주문 수량", { key: 1, milli: 1, def: 1 }],
+    ["unit_minor", "단가(원)", { type: "number" }], ["lead_days", "납기(일)", { type: "number", def: 7 }]]],
+  stock: ["재고 참고", [["plant_code", "사업장", { key: 1, ref: "plants" }], ["item_code", "품목", { key: 1, ref: "items" }], ["qty_milli", "수량", { milli: 1 }]]],
+};
+const ORDER = "사업장 → 부서 → 사용자 → 단위·품목 → 거래처·담당자 → 단가";
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const won = n => (n ?? 0).toLocaleString("ko-KR") + "원";
+const today = () => new Date().toISOString().slice(0, 10);
+let me = {}, accounts = [], current = null, requests = [], view = "purchase", cache = {}, ment = "plants", mrow = null;
+
+async function api(method, path, body) {
+  const r = await fetch("/api" + path, { method, body: body && JSON.stringify(body),
+    headers: { "X-Erp-User": $("#who").value, ...(body ? { "Content-Type": "application/json" } : {}) } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error?.message || `요청 실패 (${r.status})`);
+  return data;
+}
+function say(text, bad) { const m = document.querySelector(`#${view} .msg`); m.textContent = text; m.className = "msg " + (bad ? "bad" : "ok"); }
+const fail = e => say(e.message, true);
+
+// ---------- 계정 ----------
+async function loadAccounts() {
+  accounts = await api("GET", "/master/accounts");
+  const saved = localStorage.getItem("garam-who");
+  $("#who").innerHTML = accounts.map(a => { const v = `${a.company}/${a.plant}/${a.login}`;
+    return `<option value="${esc(v)}">${esc(a.name)} · ${esc(ROLES[a.role] || a.role)} (${esc(a.company_name)} ${esc(a.plant_name)})</option>`; }).join("");
+  if (accounts.some(a => `${a.company}/${a.plant}/${a.login}` === saved)) $("#who").value = saved;
+}
+async function switchAccount() {
+  localStorage.setItem("garam-who", $("#who").value);
+  me = await api("GET", "/master/me");
+  $("#nav-master").hidden = me.role !== "admin";
+  $("#new-pr").hidden = !["requester", "buyer"].includes(me.role);
+  current = null; $("#body").innerHTML = ""; say("");
+  show(me.role === "admin" ? "master" : "purchase");
+}
+function show(v) {
+  view = v;
+  document.querySelectorAll("header nav button").forEach(b => b.setAttribute("aria-current", b.dataset.view === v ? "page" : "false"));
+  $("#purchase").hidden = v !== "purchase"; $("#master").hidden = v !== "master";
+  (v === "master" ? openMaster(ment) : loadList()).catch(fail);
+}
+
+// ---------- 구매요청 ----------
+async function loadList() {
+  const st = $("#status").value;
+  requests = await api("GET", "/purchase/purchase-requests" + (st ? `?status=${st}` : ""));
+  renderList();
+  if (!current && !requests.length) $("#body").innerHTML = emptyGuide();
+}
+function emptyGuide() {
+  if (me.role === "admin") return `<p class="next">관리자 계정입니다. 위의 <b>기준정보</b>에서 ${ORDER} 순서로 등록하면, 그 사용자로 구매 업무를 할 수 있습니다.</p>`;
+  if (["requester", "buyer"].includes(me.role)) return `<p class="next">구매요청이 없습니다. 왼쪽 <b>구매요청 등록</b>으로 시작하세요. Ven:Fit이 등록한 요청도 여기에 나타납니다.</p>`;
+  return `<p class="muted">이 사업장에 구매요청이 없습니다.</p>`;
+}
+function renderList() {
+  const q = $("#q").value.trim().toLowerCase();
+  const rows = requests.filter(r => !q || [r.request_key, r.reason, r.requested_by].join(" ").toLowerCase().includes(q));
+  $("#list").innerHTML = rows.map(r => {
+    const req = r.lines.reduce((a, l) => a + l.requested, 0), rem = r.lines.reduce((a, l) => a + l.remaining, 0);
+    return `<li><button type="button" data-key="${esc(r.request_key)}" aria-current="${r.request_key === current}">
+      <b>${esc(r.request_key)}</b> <span class="badge">${esc(r.status.code)} ${esc(r.status.label)}</span><br>${esc(r.reason)}<br>
+      <small>${esc(r.requested_by)} · 희망 ${esc(r.need_by)} · 잔량 ${rem}/${req}</small></button></li>`;
+  }).join("") || `<li class="muted" style="padding:12px">조회되는 요청이 없습니다.</li>`;
+}
+async function newPR() {
+  current = null; renderList();
+  const items = await api("GET", "/master/items");
+  if (!items.length) { $("#body").innerHTML = `<p class="next">등록된 품목이 없습니다. 관리자에게 품목 등록을 요청하세요.</p>`; return; }
+  const opts = items.map(i => `<option value="${esc(i.code)}">${esc(i.code)} ${esc(i.name)} (${esc(i.specification)}, ${esc(i.uom_label)})</option>`).join("");
+  const line = () => `<fieldset class="wide"><legend>품목</legend><label>품목 <select name="item" required>${opts}</select></label>
+    <label>수량 <input name="qty" type="number" min="0.001" step="any" required></label></fieldset>`;
+  $("#body").innerHTML = `<h2>구매요청 등록</h2><p class="muted">요청자 ${esc(me.name)} · ${esc(me.company_id)}/${esc(me.plant_code)}</p>
+    <form class="card" id="pr-form"><label>희망 입고일 <input name="need_by" type="date" required min="${today()}"></label>
+    <label class="wide">요청 사유 <input name="reason" required maxlength="200"></label>
+    <div class="wide" id="pr-lines">${line()}</div>
+    <div class="wide actions"><button type="button" class="act" id="add-line">품목 추가</button><button class="primary" type="submit">등록</button></div></form>`;
+  $("#add-line").onclick = () => $("#pr-lines").insertAdjacentHTML("beforeend", line());
+  $("#pr-form").onsubmit = e => {
+    e.preventDefault();
+    const f = e.target, lines = [...f.querySelectorAll("fieldset")].map(fs => ({ item_code: fs.querySelector("[name=item]").value, qty: +fs.querySelector("[name=qty]").value }));
+    api("POST", "/purchase/purchase-requests", { need_by: f.need_by.value, reason: f.reason.value, lines, source: "ERP 화면 등록" })
+      .then(async pr => { say(`${pr.request_key}를 등록했습니다. 구매 담당자의 검토를 기다립니다.`); await loadList(); await openPR(pr.request_key); }).catch(fail);
+  };
+}
+
+async function openPR(key) {
+  current = key; renderList();
+  const pr = await api("GET", `/purchase/purchase-requests/${key}`);
+  const isBuyer = me.role === "buyer";
+  const [offers, handoffs, suppliers] = await Promise.all([
+    api("GET", `/purchase/purchase-requests/${key}/offers`),
+    api("GET", `/purchase/quote-handoffs?request_key=${key}`),
+    isBuyer && pr.status.code === "30" ? api("GET", "/master/suppliers") : [],
+  ]);
+  const docs = await Promise.all(pr.documents.map(async d => ({ ...await api("GET", `/purchase/purchase-orders/${d.order_id}`),
+    mails: await api("GET", `/mail/documents?order_id=${d.order_id}`) })));
+  $("#body").innerHTML = header(pr, docs, offers, handoffs, isBuyer, suppliers) + linesTable(pr) + docsSection(docs, isBuyer)
+    + offersSection(offers, docs, isBuyer && pr.lines.some(l => l.remaining > 0)) + handoffSection(handoffs) + historySection(pr);
+}
+function nextStep(pr, docs, offers, handoffs) {
+  const left = pr.lines.reduce((a, l) => a + l.remaining, 0);
+  if (pr.status.code === "10") return "다음 단계: 구매 담당자가 요청을 검토합니다.";
+  if (pr.status.code === "20") return "다음 단계: 구매 승인자가 승인합니다.";
+  if (left === 0) return "모든 품목의 발주가 끝났습니다.";
+  if (!docs.length) return "다음 단계: 공급사를 골라 견적요청(RFQ) 문서를 만듭니다.";
+  if (!offers.offers.length) return "다음 단계: 견적요청 메일을 승인·발송하고, 공급사가 회신한 견적을 등록합니다.";
+  if (!handoffs.length) return "Ven:Fit이 추천 견적을 보내면 아래에 순위대로 표시됩니다. 발주는 구매 담당자가 확정합니다.";
+  return `다음 단계: 추천 견적을 보고 견적 비교에서 발주를 확정합니다. (남은 수량 ${left})`;
+}
+function header(pr, docs, offers, handoffs, isBuyer, suppliers) {
+  const idx = STEPS.findIndex(s => s[0] === pr.status.code);
+  const steps = STEPS.map(([c, l], i) => `<li class="${i < idx ? "done" : ""}" ${i === idx ? 'aria-current="step"' : ""}>${c} ${l}</li>`).join("");
+  let acts = "";
+  if (pr.status.code === "10" && isBuyer) acts = `<button class="primary" data-act="review">검토 완료</button>`;
+  if (pr.status.code === "20" && me.role === "approver") acts = `<button class="primary" data-act="approve">구매 승인</button>`;
+  if (pr.status.code === "30" && isBuyer && pr.lines.some(l => l.remaining > 0))
+    acts = suppliers.some(s => s.active) ? `<fieldset><legend>견적요청(RFQ) 보낼 공급사</legend>${suppliers.filter(s => s.active).map(s =>
+      `<label><input type="checkbox" name="sup" value="${esc(s.code)}"> ${esc(s.code)} ${esc(s.name)}</label> `).join("")}
+      <button class="primary" data-act="rfq">RFQ 문서 만들기</button></fieldset>` : `<p class="next">거래 중인 공급사가 없습니다. 관리자에게 거래처 등록을 요청하세요.</p>`;
+  return `<h2>${esc(pr.request_key)} : ${esc(pr.reason)}</h2>
+    <p class="muted">요청 ${esc(pr.requested_by)} · ${esc(pr.requested_on)} · 희망 입고 ${esc(pr.need_by)} · ${esc(pr.company)}/${esc(pr.plant)}
+    ${pr.review ? ` · 검토 ${esc(pr.review.by)}` : ""}${pr.approval ? ` · 승인 ${esc(pr.approval.by)}` : ""}</p>
+    <ol class="statusbar" aria-label="진행 단계">${steps}</ol>
+    <p class="next">${esc(nextStep(pr, docs, offers, handoffs))}</p><div class="actions">${acts}</div>`;
+}
+function linesTable(pr) {
+  return `<h3>품목</h3><table><thead><tr><th scope="col">#</th><th scope="col">품목</th><th scope="col">규격</th>
+    <th scope="col">요청</th><th scope="col">발주</th><th scope="col">잔량</th></tr></thead><tbody>${pr.lines.map(l => `<tr>
+    <td>${l.line_no}</td><td>${esc(l.item_code)} ${esc(l.item_name)}</td><td>${esc(l.specification)}</td>
+    <td class="num">${l.requested}${esc(l.uom_label)}</td><td class="num">${l.ordered}</td><td class="num"><b>${l.remaining}</b></td></tr>`).join("")}</tbody></table>`;
+}
+function docsSection(docs, isBuyer) {
+  if (!docs.length) return "";
+  return `<h3>견적요청(RFQ) 문서와 메일</h3>` + docs.map(d => {
+    const open = ["draft", "sent"].includes(d.state);
+    const mails = d.mails.map(m => {
+      const sent = m.deliveries.some(x => x.status === "accepted");
+      let btn = "";
+      if (isBuyer && m.state === "draft") btn = `<button class="act" data-act="mail-approve" data-id="${m.id}" data-rev="${m.revision}">발송 승인</button>`;
+      if (isBuyer && m.state === "queued" && !sent) btn = `<button class="act" data-act="mail-send" data-id="${m.id}">발송</button>`;
+      return `<li>메일 #${m.id} <span class="badge ${m.state}">${MAIL[m.state] || m.state}</span> ${sent ? '<span class="badge sent">발송됨</span>' : ""}
+        ${esc(m.recipient)} · ${esc(m.subject)} (rev ${m.revision}) ${btn}</li>`;
+    }).join("");
+    return `<div style="margin-bottom:12px"><b>${esc(d.name)}</b> · 공급사 ${esc(d.supplier)} <span class="badge ${d.state}">${DOC[d.state] || d.state}</span>
+      <ul>${mails || '<li class="muted">메일 없음</li>'}</ul>
+      ${isBuyer && open ? `<div class="actions"><button class="act" data-act="mail-new" data-order="${d.order_id}">견적요청 메일 초안</button></div>
+      <details><summary>공급사 회신 견적 등록</summary><form class="offer" data-order="${d.order_id}">
+        <label>견적 번호 <input name="external_number" required value="Q-${d.order_id}"></label>
+        <label>유효기한 <input name="valid_till" type="date" required min="${today()}"></label>
+        ${d.lines.map(l => `<fieldset><legend>${l.line_no}. ${esc(l.item_code)} (요청 ${l.qty})</legend>
+          <label>수량 <input name="qty_${l.line_no}" type="number" min="0" step="any" value="${l.qty}" required></label>
+          <label>단가(원) <input name="unit_${l.line_no}" type="number" min="0" required></label>
+          <label>납기 <input name="due_${l.line_no}" type="date" required></label></fieldset>`).join("")}
+        <button class="primary" type="submit">회신 견적 저장</button></form></details>` : ""}</div>`;
+  }).join("");
+}
+function offersSection(offers, docs, isBuyer) {
+  if (!offers.offers.length) return "";
+  const stateOf = id => docs.find(d => d.order_id === id)?.state;
+  return `<h3>회신 견적 비교 <small>(문서마다 최신 견적)</small></h3><table><thead><tr><th scope="col">견적</th><th scope="col">공급사</th>
+    <th scope="col">품목별 단가·납기</th><th scope="col">합계(부가세 포함)</th><th scope="col">유효기한</th><th scope="col">발주</th></tr></thead><tbody>${offers.offers.map(o => `<tr>
+    <td>#${o.offer_id} ${esc(o.external_number)} rev${o.revision}</td><td>${esc(o.supplier)}</td>
+    <td>${o.lines.map(l => `${esc(l.item_code)} ${l.offered} × ${won(l.unit_minor)} · ${esc(l.delivery_on)}`).join("<br>")}</td>
+    <td class="num">${won(o.total.gross_minor)}</td><td>${esc(o.valid_till)}</td>
+    <td>${stateOf(o.order_id) === "purchase" ? '<span class="badge purchase">발주 확정</span>'
+      : isBuyer && ["draft", "sent"].includes(stateOf(o.order_id)) ? `<button class="primary" data-act="award" data-order="${o.order_id}" data-offer="${o.offer_id}">이 견적으로 발주 확정</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
+}
+function handoffSection(handoffs) {
+  return `<h3>Ven:Fit 추천 견적 <small>(받기만 합니다. 발주는 ERP에서 담당자가 확정)</small></h3>` + (handoffs.map(h => `
+    <p><b>${esc(h.received_at)}</b> · 보낸 계정 ${esc(h.actor)} · 사유: ${esc(h.selection_reason)}</p>
+    <table><thead><tr><th scope="col">순위</th><th scope="col">공급사</th><th scope="col">견적</th><th scope="col">합계</th></tr></thead><tbody>
+    ${h.offers.map(o => `<tr><td>${o.rank}</td><td>${esc(o.supplier)}</td><td>#${o.offer_id} ${esc(o.external_number)}</td><td class="num">${won(o.total.gross_minor)}</td></tr>`).join("")}
+    </tbody></table>`).join("") || `<p class="muted">아직 받은 추천 견적이 없습니다.</p>`);
+}
+function historySection(pr) {
+  return `<h3>이력</h3><ol class="history">${pr.history.map(h => `<li><small>${esc(h.happened_at)}</small> · <b>${esc(h.actor)}</b>
+    ${h.before_state ? `${esc(h.before_state)} → ` : ""}${esc(h.after_state)} · ${esc(h.reason)}</li>`).join("")}</ol>`;
+}
+async function act(fn, done) {
+  try {
+    await fn(); say(done); await loadList(); await openPR(current);
+    setTimeout(() => openPR(current).catch(() => {}), 800);  // 다른 서비스가 이벤트(Kafka)로 반영하는 결과를 한 번 더 읽는다
+  } catch (e) { fail(e); }
+}
+$("#body").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const k = current, d = b.dataset;
+  const run = {
+    review: () => act(() => api("POST", `/purchase/purchase-requests/${k}/review`, {}), "검토를 마쳤습니다."),
+    approve: () => act(() => api("POST", `/purchase/purchase-requests/${k}/approve`, {}), "구매 승인했습니다."),
+    rfq: () => {
+      const sups = [...document.querySelectorAll("input[name=sup]:checked")].map(i => ({ supplier: i.value }));
+      if (!sups.length) return say("견적요청을 보낼 공급사를 하나 이상 고르세요.", true);
+      act(() => api("POST", `/purchase/purchase-requests/${k}/rfqs`, { suppliers: sups }), `공급사 ${sups.length}곳에 RFQ 문서를 만들었습니다.`);
+    },
+    "mail-new": () => act(() => api("POST", "/mail/documents", { order_id: +d.order }), "견적요청 메일 초안을 만들었습니다. 내용을 확인하고 발송 승인하세요."),
+    "mail-approve": () => act(() => api("POST", `/mail/documents/${d.id}/approve`, { approval_key: crypto.randomUUID(), revision: +d.rev }), "발송을 승인했습니다."),
+    "mail-send": () => act(() => api("POST", `/mail/documents/${d.id}/dispatch`, { outcome: "accepted" }), "메일을 보냈습니다. RFQ 문서가 '견적요청 발송'으로 바뀝니다."),
+    award: () => act(() => api("POST", `/purchase/purchase-orders/${d.order}/award`, { offer_id: +d.offer }), "발주를 확정했습니다. 남은 RFQ 메일은 닫힙니다."),
+  }[d.act];
+  run && run();
+});
+$("#body").addEventListener("submit", e => {
+  if (!e.target.matches("form.offer")) return;
+  e.preventDefault();
+  const f = e.target, v = n => f.elements[n].value;
+  const lines = [...f.querySelectorAll("fieldset")].map((_, i) => i + 1).map(n => ({ order_line: n, offered_qty: +v(`qty_${n}`),
+    unit_minor: +v(`unit_${n}`), tax_bp: 1000, delivery_on: v(`due_${n}`) })).filter(l => l.offered_qty > 0);
+  act(() => api("POST", `/purchase/purchase-orders/${f.dataset.order}/offers`, { external_number: v("external_number"), valid_till: v("valid_till"), lines }),
+    "회신 견적을 저장했습니다.");
+});
+
+// ---------- 기준정보 (관리자) ----------
+const list = ent => api("GET", `/master/admin/${ent}`).then(r => cache[ent] = r);
+const refLabel = (ref, r) => ref === "departments" ? `${r.plant_code} · ${r.code} ${r.name}` : `${r.code} ${r.name ?? r.label_ko ?? ""}`;
+function shown(f, r) {
+  const [col, , o = {}] = f, v = r[col];
+  if (o.bool) return v ? "예" : "아니오";
+  if (o.milli) return v == null ? "" : v / 1000;
+  if (o.options) return o.options[v] || v;
+  return v ?? "";
+}
+async function openMaster(ent, keep) {
+  ment = ent; if (!keep) mrow = null;
+  $("#entities").innerHTML = Object.entries(MASTER).map(([k, [label]]) =>
+    `<li><button type="button" data-ent="${k}" aria-current="${k === ent}">${label}</button></li>`).join("");
+  const [, fields] = MASTER[ent];
+  await Promise.all([list(ent), ...[...new Set(fields.map(f => f[2]?.ref).filter(Boolean))].map(list)]);
+  renderMaster();
+}
+function renderMaster() {
+  const [label, fields] = MASTER[ment], rows = cache[ment], keys = fields.filter(f => f[2]?.key).map(f => f[0]);
+  const sel = mrow && rows.find(r => keys.every(k => r[k] === mrow[k]));
+  const input = f => {
+    const [col, name, o = {}] = f, lock = sel && o.key ? "disabled" : "";
+    const val = sel ? shown(f, sel) : typeof o.def === "function" ? o.def() : o.def ?? "";
+    if (o.bool) return `<label><span>${name}</span><input type="checkbox" name="${col}" ${(sel ? sel[col] : o.def) ? "checked" : ""}></label>`;
+    if (o.ref || o.options) {
+      const opts = o.ref ? cache[o.ref].map(r => [r.code, refLabel(o.ref, r)]) : Object.entries(o.options);
+      const v = sel ? sel[col] : "";
+      return `<label>${name} <select name="${col}" required ${lock}>${opts.length ? "" : `<option value="">먼저 ${MASTER[o.ref][0]}을(를) 등록하세요</option>`}
+        ${opts.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+    }
+    const type = o.milli ? "number" : o.type || "text", step = o.milli ? 'step="any" min="0"' : type === "number" ? 'min="0"' : "";
+    return `<label>${name} <input name="${col}" type="${type}" ${step} value="${esc(val)}" ${o.opt ? "" : "required"} ${lock}></label>`;
+  };
+  $("#mbody").innerHTML = `<h2>기준정보 · ${label}</h2>
+    <p class="next">등록 순서: ${ORDER}. 지난 거래가 참조하므로 지우지 않고, 거래처는 '거래 중'을 끄면 견적요청 대상에서 빠집니다.</p>
+    <table><thead><tr>${fields.map(f => `<th scope="col">${f[1]}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map((r, i) => `<tr aria-selected="${r === sel}">${fields.map((f, j) => `<td class="${f[2]?.milli || f[2]?.type === "number" ? "num" : ""}">${j === 0
+      ? `<button type="button" class="link" data-row="${i}">${esc(shown(f, r))}</button>` : esc(shown(f, r))}</td>`).join("")}</tr>`).join("")
+      || `<tr><td colspan="${fields.length}" class="muted">아직 없습니다. 아래에서 등록하세요.</td></tr>`}</tbody></table>
+    <form class="card" id="m-form"><h3 class="wide" style="margin:0">${sel ? "고치기 (키는 바꿀 수 없음)" : "새로 등록"}</h3>
+    ${fields.map(input).join("")}
+    <div class="wide actions"><button class="primary" type="submit">저장</button>${sel ? '<button type="button" class="act" id="m-new">새로 등록</button>' : ""}</div></form>`;
+  $("#m-new") && ($("#m-new").onclick = () => { mrow = null; renderMaster(); });
+}
+$("#mbody").addEventListener("click", e => { const b = e.target.closest("button[data-row]"); if (b) { mrow = cache[ment][+b.dataset.row]; renderMaster(); } });
+$("#mbody").addEventListener("submit", e => {
+  e.preventDefault();
+  const [label, fields] = MASTER[ment], f = e.target, body = {};
+  for (const [col, , o = {}] of fields) {
+    if (o.key && mrow) { body[col] = mrow[col]; continue; }
+    const el = f.elements[col];
+    body[col] = o.bool ? el.checked : o.milli ? Math.round(+el.value * 1000) : el.type === "number" ? +el.value : el.value || null;
+  }
+  api("PUT", `/master/admin/${ment}`, body).then(async row => {
+    mrow = row; say(`${label}을(를) 저장했습니다.`); await openMaster(ment, true);
+    if (ment === "members") { const who = $("#who").value; await loadAccounts(); $("#who").value = who; }
+  }).catch(fail);
+});
+$("#entities").addEventListener("click", e => { const b = e.target.closest("button[data-ent]"); if (b) { say(""); openMaster(b.dataset.ent).catch(fail); } });
+
+// ---------- 시작 ----------
+$("#list").addEventListener("click", e => { const b = e.target.closest("button[data-key]"); if (b) openPR(b.dataset.key).catch(fail); });
+$("#new-pr").addEventListener("click", () => newPR().catch(fail));
+$("#q").addEventListener("input", renderList);
+$("#status").addEventListener("change", () => loadList().catch(fail));
+$("#reload").addEventListener("click", () => loadList().then(() => current && openPR(current)).catch(fail));
+document.querySelector("header nav").addEventListener("click", e => { const b = e.target.closest("button[data-view]"); if (b) show(b.dataset.view); });
+$("#who").addEventListener("change", () => switchAccount().catch(fail));
+loadAccounts().then(switchAccount).catch(fail);
+</script>
+</body>
+</html>
