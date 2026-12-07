@@ -174,9 +174,11 @@
 - 가람·도담 PR 등록에 요청 키를 더했습니다(가람 `external_id`, 도담 `interface_key`, 둘 다 선택). Ven:Fit이 응답을 못 받고 같은 키로 다시 보내면 PR이 하나 더 생기지 않고 `409`와 처음 번호(`request_key` / `request_no`)를 받습니다. 실제 ERP(Odoo External ID, 국산 ERP 연계 키) 방식을 따랐습니다.
 - 가람 추천 견적 수신(`POST /quote-handoffs`)이 견적 ID(`offer_ids`) 말고 견적 내용(`offers`)도 받습니다. ERP가 견적요청서·공급사별 발송 건·회신 견적을 만들어서, 직원은 [견적 비교]에서 그 견적으로 바로 발주합니다. 발주는 여전히 만들지 않습니다.
 - 도담 추천 견적 접수함은 같은 `handoff_key`로 단가·수량 같은 내용이 달라져도 `200 replay`를 주던 버그를 고쳐 `409`로 거절합니다(가람도 같은 규칙). gateway 허용 목록과 직원 화면은 바꾸지 않았습니다. DB 구조가 바뀌어 `--reset`이 한 번 필요합니다.
+- 루트 README와 mock ERP 매뉴얼(원본 HTML·PDF 6장 Ven:Fit 연결, 4.7, 2장 DB 변경 안내)에 같은 내용을 반영했습니다.
 
 ### 검증
 
 - `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 35개 통과(새 3개: 가람 요청 키, 가람 견적 내용 수신부터 발주까지, 도담 연계 키. 도담 접수함 다른 내용 409 단언 1줄 추가).
 - `run.py --reset --demo --data <임시 폴더>`로 띄워 curl로 확인했습니다: 가람 같은 `external_id` 두 번 → 409·`PR-1044`, `offers` 전송 201 → 같은 내용 200 replay → 단가 변경 409 → 직원 web 비교에 V02 견적 → 발주 330,000원(세 별도), 잔량 0. 도담 접수함 201 → 200 → 409, 같은 `interface_key` 두 번 → 409·처음 품의 번호.
+- 매뉴얼 PDF는 `python -B docs/manuals/src/build.py mock-erp`로 다시 만들고 26쪽 전체를 읽어 새 문단과 표가 들어간 것을 확인했습니다.
 - 직원 화면(브라우저)과 kind 배포는 확인하지 않았습니다. Ven:Fit 쪽 어댑터와의 계약 변경 Issue(수행계획서 §5.4)는 아직 열지 않았습니다.
