@@ -210,9 +210,12 @@ def create_rfqs(req):
             st, ct = master(f"/internal/contacts/{user.company}/{vendor}/{contact}")
             if st != 200 or not ct.get("active"):
                 raise HttpError(400, f"사용할 수 없는 거래처입니다: {vendor}/{contact}")
+            name = f"{group}-{vendor}"  # 같은 공급사에 다시 보내면(취소·부분 발주 뒤) -2, -3 을 붙인다
+            if n := c.execute("SELECT count(*) FROM purchase_order WHERE company_id=? AND (name=? OR name LIKE ?)", (user.company, name, name + "-%")).fetchone()[0]:
+                name += f"-{n + 1}"
             cur = c.execute("INSERT INTO purchase_order(company_id,name,request_id,alternative_group,partner_id,contact_code,plant_code,currency,ship_to,state) "
                             "VALUES (?,?,?,?,?,?,?,?,?,'draft')",
-                            (user.company, f"{group}-{vendor}", pr["id"], group, vendor, contact, user.plant, "KRW", plant["ship_to"]))
+                            (user.company, name, pr["id"], group, vendor, contact, user.plant, "KRW", plant["ship_to"]))
             oid = cur.lastrowid
             for n, ln in enumerate(lines, 1):
                 c.execute("INSERT INTO purchase_order_line(company_id,order_id,line_no,request_id,request_idx,product_code,uom_code,qty_milli) VALUES (?,?,?,?,?,?,?,?)",
@@ -354,6 +357,8 @@ def receive_handoff(req):
     require_role(user, "buyer")
     data = req.json
     key, approval_key, reason, offer_ids = need(data, "request_key", "approval_key", "selection_reason", "offer_ids")
+    if not isinstance(offer_ids, list):
+        raise HttpError(400, "offer_ids 는 견적 ID 배열이어야 합니다.")
     with store.write() as c:
         pr = load_pr(c, user, key)
         if pr["pa_001"] != "30":
@@ -417,6 +422,9 @@ def award(req):
         offer = one(c.execute("SELECT * FROM vendor_offer WHERE company_id=? AND id=? AND order_id=?", (user.company, int(offer_id), o["id"])))
         if not offer:
             raise HttpError(400, "이 문서의 견적이 아닙니다.")
+        latest = c.execute("SELECT MAX(revision) FROM vendor_offer WHERE company_id=? AND order_id=?", (user.company, o["id"])).fetchone()[0]
+        if offer["revision"] < latest:
+            raise HttpError(409, f"rev{offer['revision']} 견적은 rev{latest}로 바뀌었습니다. 최신 견적으로 발주하세요.")
         olines = {r["order_line"]: r for r in rows(c.execute("SELECT * FROM vendor_offer_line WHERE company_id=? AND offer_id=?", (user.company, offer["id"])))}
         wanted = {ln["order_line"]: (ln.get("qty_milli") if ln.get("qty_milli") is not None else int(round(float(ln.get("qty", 0)) * 1000)))
                   for ln in data.get("lines", [])} if data.get("lines") else {k: v["offered_milli"] for k, v in olines.items()}

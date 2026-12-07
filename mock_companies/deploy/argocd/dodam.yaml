@@ -6,7 +6,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/refactory-lgcns6th/test-repo.git
-    targetRevision: feature/mock-erp-companies
+    targetRevision: develop
     path: mock_companies/deploy/k8s/dodam
   destination: {server: https://kubernetes.default.svc, namespace: mock-dodam}
   syncPolicy:

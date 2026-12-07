@@ -20,9 +20,10 @@ app.on_startup(lambda: start_relay(store))
 
 
 def on_order_closed(c, event):
-    """발주가 확정되거나 취소된 문서에는 더 이상 견적요청 메일을 보내지 않는다. 발주서 메일은 그대로 둔다."""
-    c.execute("UPDATE mail_document SET state='closed' WHERE company_id=? AND res_id=? AND template='RFQ' AND state IN ('draft','queued')",
-              (event["data"]["company"], event["data"]["order_id"]))
+    """발주가 확정되면 견적요청 메일을, 취소되면 발주서 메일까지 닫는다(아직 안 보낸 것만)."""
+    closing = ("RFQ", "PO") if event["type"] == "PurchaseOrderCancelled" else ("RFQ",)
+    c.execute(f"UPDATE mail_document SET state='closed' WHERE company_id=? AND res_id=? AND template IN ({','.join('?' * len(closing))}) AND state IN ('draft','queued')",
+              (event["data"]["company"], event["data"]["order_id"], *closing))
 
 
 app.on_startup(lambda: consume(store, "garam-mail", ["garam.purchase.events"],
@@ -31,7 +32,7 @@ app.on_startup(lambda: consume(store, "garam-mail", ["garam.purchase.events"],
 
 def require_open(d: dict):
     if d["state"] == "closed":
-        raise HttpError(409, "발주가 확정되거나 취소되어 닫힌 견적요청 메일입니다. 보낼 수 없습니다.")
+        raise HttpError(409, "발주가 확정되거나 취소되어 닫힌 메일입니다. 보낼 수 없습니다.")
 
 
 def load_doc(c, user, doc_id: str) -> dict:

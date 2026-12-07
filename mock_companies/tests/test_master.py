@@ -8,7 +8,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from tests.support import ROOT, Client, start
+from tests.support import ROOT, Client, later, start
 from kit.web import Store
 
 
@@ -90,7 +90,7 @@ class GaramMasterTest(unittest.TestCase):
             self.assertEqual(self.api(m, p, {} if m == "PUT" else None, X_Erp_User="C01/HQ/admin")[0], 404, f"게이트웨이 밖: {m} {p}")
 
         # 새로 등록한 사람·품목으로 업무가 돈다 (요청 등록은 Ven:Fit 외부 API로)
-        st, pr = self.api("POST", "/purchase/purchase-requests", {"need_by": "2026-12-30", "reason": "펌프 교체", "lines": [{"item_code": "PUMP-50", "qty": 1}]},
+        st, pr = self.api("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "펌프 교체", "lines": [{"item_code": "PUMP-50", "qty": 1}]},
                           X_Erp_User="C01/GS/jung")
         self.assertEqual(st, 201, pr)
         key = pr["request_key"]
@@ -144,6 +144,12 @@ class DodamMasterTest(unittest.TestCase):
         st, po = self.web("POST", "/purchase/sites/GH/purchase-orders", {"vendor_code": "V300", "lines": [
             {"source_request": no, "source_line": 1, "qty": 30, "price_basis": "vendor", "price_id": "P-PK10-V300"}]}, X_Emp_No="E5002")
         self.assertEqual((st, po.get("supply_amount_minor")), (201, 360000), po)
+
+        # 한 사업장 관리자는 다른 사업장의 권한을 줄 수 없다 (그 사업장 관리자나 본사 관리자만)
+        self.assertEqual(self.admin("PUT", "permissions", {"site_code": "GH", "employee_id": "E5002", "menu_code": "MST", "action_code": "manage"})[0], 200)
+        gh = lambda body: self.web("PUT", "/master/sites/GH/admin/permissions", body, X_Emp_No="E5002")
+        self.assertEqual(gh({"site_code": "IC", "employee_id": "E5002", "menu_code": "PUR_ORD", "action_code": "create"})[0], 403)
+        self.assertEqual(gh({"site_code": "GH", "employee_id": "E5001", "menu_code": "PUR_REQ", "action_code": "read"})[0], 200)
 
         # 권한 회수
         self.assertEqual(self.admin("DELETE", "permissions", q="?site_code=GH&employee_id=E5001&menu_code=PUR_REQ&action_code=create")[0], 200)

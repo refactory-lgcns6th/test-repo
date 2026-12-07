@@ -8,18 +8,13 @@ from tests.support import eventually
 from kit import events
 from kit.web import Store
 
-SCHEMA = """
-CREATE TABLE outbox_event (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, topic TEXT NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, published_at TEXT) STRICT;
-CREATE TABLE processed_event (id TEXT PRIMARY KEY, processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;
-CREATE TABLE counter (n INTEGER NOT NULL) STRICT;
-INSERT INTO counter VALUES (0);
-"""
+SCHEMA = Path(__file__).parent / "fixtures" / "events_schema.sql"
 
 
 class EventsTest(unittest.TestCase):
     def setUp(self):
         here = Path(tempfile.mkdtemp(prefix="mock-erp-events-"))
-        (here / "schema.sql").write_text(SCHEMA, encoding="utf-8")
+        (here / "schema.sql").write_text(SCHEMA.read_text(encoding="utf-8"), encoding="utf-8")
         self.store = Store("UNUSED_DB_ENV", here, "t.sqlite3", "UNUSED_SEED_ENV")
         self.store.init()
 

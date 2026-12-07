@@ -10,6 +10,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,11 @@ def start() -> dict:
                 "garam_web": f"http://127.0.0.1:{ports['garam.web']}/api",
                 "dodam_web": f"http://127.0.0.1:{ports['dodam.web']}/erp", "data": data}
     return _started
+
+
+def later(days: int = 21) -> str:
+    """오늘부터 며칠 뒤. 희망 입고일은 요청일(오늘) 이후여야 해서 날짜를 고정하지 않는다."""
+    return (date.today() + timedelta(days=days)).isoformat()
 
 
 def eventually(check, timeout: float = 5.0):

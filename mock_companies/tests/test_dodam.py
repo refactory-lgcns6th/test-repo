@@ -106,6 +106,8 @@ class DodamFlowTest(unittest.TestCase):
         st, s = self.as_("E3001", "GET", f"/receiving/sites/IC/orders/{no}/lines/1/status")
         self.assertEqual((s["not_arrived"], s["posted"], s["rejected"], s["inspection_required"]), (2, 3, 1, True))
 
+        # 입고가 있는 발주는 취소할 수 없다(취소하면 같은 수량을 또 발주할 수 있게 됨) → 종결로 끝낸다
+        self.assertEqual(self.buyer("POST", f"/purchase/sites/IC/purchase-orders/{no}/cancel", {})[0], 409)
         # 발주 종결 뒤 입고 불가, 이력에는 남음
         self.assertEqual(self.buyer("POST", f"/purchase/sites/IC/purchase-orders/{no}/close", {"reason": "잔량 2개 다음 달 재발주"})[0], 200)
         self.assertEqual(self.as_("E3001", "POST", "/receiving/sites/IC/receipts", {"order_no": no, "order_line": 1, "qty": 1})[0], 409)
