@@ -11,8 +11,8 @@
 
 | 회사 (가상) | ERP 모델 | Ven:Fit 외부 API | 직원용 | 서비스 |
 | --- | --- | --- | --- | --- |
-| **가람디스플레이** `garam/` | 신규 B안 (Odoo 참고, 상태 전환형) | `http://127.0.0.1:8101/api` | 화면 [`http://127.0.0.1:8100`](http://127.0.0.1:8100), API `/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
-| **도담푸드** `dodam/` | K-ERP 참고 모델 (청구품의 → 발주 → 입고·검사·재고) | `http://127.0.0.1:8201/erp` | 화면 [`http://127.0.0.1:8200`](http://127.0.0.1:8200), API `/erp` | 기준정보 8211 · 구매 8212 · 입고 8213 |
+| **가람디스플레이** `garam/` | 신규 B안 (Odoo 참고, 상태 전환형). 구매요청·견적요청서는 Ven:Fit 가상 고객사 양식·정책 | `http://127.0.0.1:8101/api` | 화면 [`http://127.0.0.1:8100`](http://127.0.0.1:8100), API `/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
+| **도담푸드** `dodam/` | K-ERP 참고 모델 (청구품의 → 견적요청 → 발주 → 입고·검사·재고) | `http://127.0.0.1:8201/erp` | 화면 [`http://127.0.0.1:8200`](http://127.0.0.1:8200), API `/erp` | 기준정보 8211 · 구매 8212 · 입고 8213 |
 
 회사·거래처·사업자번호·이메일은 모두 가상 데이터입니다. 처음 데이터는 아래 "처음 데이터와 기준정보"를 보세요. ERP_first(기존 시연), ERP_second(A안)와는 독립적으로 동작합니다.
 
@@ -25,7 +25,7 @@ python -B mock_companies\run.py --reset
 python -B mock_companies\run.py --reset --demo
 ```
 
-첫 줄은 빈 ERP(회사 + 관리자 계정)로, 둘째 줄은 시연 데이터(PR-1042 등)를 넣어 시작합니다. DB 구조가 바뀐 뒤에는 한 번 `--reset`으로 띄워야 합니다(가장 최근: 가람 발주의 확정 일시 칸, 빈 ERP의 메일 템플릿). Ven:Fit E2E는 둘째 줄로 띄웁니다. `--reset`은 DB를 지우고 다시 만들고, `--demo`는 DB를 새로 만들 때만 시연 데이터를 넣습니다. 이어서 실행할 때는 `--reset`을 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
+첫 줄은 빈 ERP(회사 + 관리자 계정)로, 둘째 줄은 시연 데이터(PR-1042 등)를 넣어 시작합니다. DB 구조가 바뀐 뒤에는 한 번 `--reset`으로 띄워야 합니다. 마이그레이션 도구가 없어서, 예전 DB로 띄우면 새 칸이 없어 오류가 납니다. 가장 최근 변경은 2026-12-07의 구매요청 양식 항목, 견적요청서, 승인 이력, 첨부입니다. kind로 띄웠다면 클러스터를 지우고 다시 띄워 PVC를 비웁니다(`kind delete cluster --name mock-erp` 뒤 `.\deploy\local-up.ps1 -Demo`). Ven:Fit E2E는 둘째 줄로 띄웁니다. 시연 데이터를 다시 넣어야 하니 Ven:Fit 쪽 E2E 데이터도 새로 받습니다. `--reset`은 DB를 지우고 다시 만들고, `--demo`는 DB를 새로 만들 때만 시연 데이터를 넣습니다. 이어서 실행할 때는 `--reset`을 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
 
 테스트는 서비스 10개를 빈 포트에 띄워 시나리오를 돌립니다. 벤핏이 하는 단계는 Ven:Fit 외부 API로, ERP 담당자가 하는 단계는 직원용 진입점으로 부릅니다.
 
@@ -85,9 +85,10 @@ kind delete cluster --name mock-erp
 - 이 경로들은 Ven:Fit 외부 API 허용 목록에 없어서 게이트웨이에서 404입니다.
 - 시연 데이터(`seed.sql`)는 `--demo`나 `GARAM_SEED=1`, `DODAM_SEED=1`일 때만 들어갑니다. 테스트는 시연 데이터를 켜고 돕니다.
 - 시연 데이터는 목록마다 20건 안팎입니다.
-  - 가람: 품목 20, 거래처 20(1곳은 거래 중지), 단가 40, 구매요청 21(10·20·30 상태)
+  - 가람: 품목 22, 거래처 20(1곳은 거래 중지), 단가 40, 구매요청 22(10·20·30 상태), 견적요청서 1
   - 도담: 품목 20, 거래처 20, 청구품의 20(작성·상신·승인·반려·종결), 발주 6, 입고 9(검사 대기·재고 반영)
   - 인수인계서 시나리오(PR-1042, QP20261201001)는 그대로 들어 있습니다.
+  - 가상 고객사 구매요청서 예시(가람 아산 제1공장 `PR-1043`, 공압 부품 3품목 중 1개는 미등록 자재)와 RFQ 작성 정책 §9 예시(`RFQ-20261207-001`, 일반 물품 견적)가 들어 있습니다.
 
 ## 직원용 화면
 
@@ -100,9 +101,10 @@ kind delete cluster --name mock-erp
 
 | | 가람디스플레이 | 도담푸드 |
 | --- | --- | --- |
+| 구매요청·견적요청 항목 | Ven:Fit 가상 고객사 구매요청서 양식(문서유형, 제목, 요청 부서, 구매 담당 조직, 품목별 납기·설비, 2단계 승인, 첨부)과 견적요청서(RFQ) 작성 정책(유형 4종, 유형별 필수·선택·조건부 항목, 부분 견적·대체품). 정책 표는 `purchase/policy.py` | 같은 양식과 정책. 결재는 K-ERP처럼 한 번이고 결재이력을 남깁니다 |
 | 근거 | Odoo 18 구매 앱 공식 문서: [Requests for quotation](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/rfq.html), [Call for tenders](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/calls_for_tenders.html) | 뉴젠 K-ERP 공개 제안서: p.17 구매 흐름, p.19 공통 화면, p.48 그리드, p.51 종결관리 |
 | 배치 | 위 메뉴 막대, 이동 경로 + 신규 + 검색, 목록(견적요청은 보낼 것·회신 대기 타일), 폼(머리 작업 버튼 + 오른쪽 상태 막대, 시트, 탭, 오른쪽 변경 기록) | 왼쪽 트리 메뉴, 열린 화면 탭 + 툴바(조회·신규·저장·인쇄·닫기), 회사·사업장·사원 줄과 화면 기능 버튼, 조회조건, 왼쪽 목록 + 오른쪽 상세 탭, 아래 안내 줄 |
-| 업무 | 구매요청 등록 → 검토 → 승인 → 공급사별 견적요청 → 이메일로 보내기 → 회신 견적 등록·비교 → 이 견적으로 발주. 견적 없이 발주 확정, 발주서 이메일·인쇄, 취소, Ven:Fit 추천 보기 | 청구품의등록·상신 → 청구품의승인(승인·반려) → 발주등록(단가 이력에서 선택) → 발주서 출력, 종결처리 → 입고처리(입고의뢰·입고 → 검사 → 재고 반영). 추천견적접수에서 바로 발주 작성 |
+| 업무 | 구매요청 등록 → 1차 승인(요청 부서 팀장) → 2차 승인(구매팀) → 견적요청서 작성(유형별 항목, 여러 PR 품목) → 공급사 추가 → 이메일로 보내기 → 회신 견적 등록(부분·대체품·유형별 응답) → 품목별 비교 → 이 견적으로 발주(미등록 자재는 자재코드 지정). 견적 없이 발주 확정, 발주서 이메일·인쇄, 취소, Ven:Fit 추천 보기 | 청구품의등록·상신 → 청구품의승인(결재 의견, 승인·반려) → 견적요청등록(발송 처리) → 견적접수비교(응답 등록, 이 견적으로 발주) 또는 발주등록(단가 이력에서 선택) → 발주서 출력, 종결처리 → 입고처리(입고의뢰·입고 → 검사 → 재고 반영). 추천견적접수에서 바로 발주 작성 |
 | 기준정보 | 사업장, 부서, 사용자(역할), 단위, 품목, 거래처, 거래처 담당자, 단가, 재고 참고 | 사업장, 사원, 권한(부여·회수), 품목, 거래처, 단가, 구매단계설정(새 버전) |
 
 실제 ERP에 있어서 더한 기능:
@@ -182,8 +184,13 @@ mock_companies/
 | 계정 | 역할 | 용도 |
 | --- | --- | --- |
 | `C01/IC/kim` | requester | 인천 설비팀. 본인 요청만 보임 |
-| `C01/IC/park` | buyer | 인천 구매. 검토, RFQ, 견적, 추천 견적 수신, 발주 |
-| `C01/IC/choi` | approver | 인천 구매 승인 |
+| `C01/IC/jung` · `ahn` · `oh` | approver | 인천 설비팀·생산팀·품질팀 팀장. 자기 부서 요청의 1차 승인 |
+| `C01/IC/park` | buyer | 인천 구매. 견적요청서, 회신 견적, 추천 견적 수신, 발주 |
+| `C01/IC/choi` | approver | 인천 구매팀. 2차 승인 |
+| `C01/PT/moon` · `seo` | approver | 평택 설비팀 1차 승인 · 평택 구매팀 2차 승인 |
+| `C01/AS/M12345` | requester | 아산 제1공장 설비보전팀 김민준. `PR-1043` 요청자 |
+| `C01/AS/M10021` · `P10007` | approver | 아산 설비보전팀 1차 승인(이성민) · 아산 구매팀 `P100` 2차 승인(박지현) |
+| `C01/AS/P10031` | buyer | 아산 구매팀 박민수. `RFQ-20261207-001` 담당 |
 | `C01/PT/lee` | buyer | 다른 사업장 (평택). 인천 요청이 안 보여야 함 |
 | `C02/IC/han` | buyer | 다른 회사 (가람소재). 인천 요청이 안 보여야 함 |
 
@@ -191,17 +198,23 @@ mock_companies/
 
 시드 구매요청 `PR-1042`: 버터플라이 밸브 DN30 10개 + 가스켓 DN30 20개, 상태 `10 등록`.
 
+1차 승인은 PR의 요청 부서 승인자만, 2차 승인은 사업장의 구매 담당 조직(기준정보 사업장의 `purchasing_dept`, 기본 `PUR`) 승인자만 할 수 있습니다. 다른 부서 승인자는 403입니다.
+
 | 작업 | 경로 (`/api` 뒤) |
 | --- | --- |
 | 구매요청 목록·상세 (품목별 요청·발주·잔량) | `GET /purchase/purchase-requests`, `GET /purchase/purchase-requests/PR-1042` |
-| 구매요청 등록 | `POST /purchase/purchase-requests` `{need_by, reason, lines:[{item_code, qty}]}` |
-| 검토 (buyer) / 승인 (approver) | `POST /purchase/purchase-requests/{key}/review`, `/approve` |
-| 공급사별 RFQ 문서 생성 | `POST /purchase/purchase-requests/{key}/rfqs` `{suppliers:[{supplier:"V01"}, {supplier:"V02"}]}` |
+| 구매요청 등록 | `POST /purchase/purchase-requests` `{need_by, reason, lines:[{item_code, qty}]}`. 선택: `title`, `doc_type`, `remark`, `attachments`, 품목별 `need_by`·`equipment`·`note`, 미등록 자재는 `item_name`·`specification`·`uom` |
+| 1차 승인 / 2차 승인 (approver) | `POST /purchase/purchase-requests/{key}/review`, `/approve` `{comment}` |
+| 작성 정책 (유형별 항목 표) | `GET /purchase/rfq-policy` |
+| 견적요청서 작성·목록·상세 | `POST /purchase/rfqs` `{rfq_type, title, due_at, lines:[{request_key, request_line, qty, ...}], attrs, suppliers}`, `GET /purchase/rfqs`, `GET /purchase/rfqs/{id}` |
+| 공급사 추가 (공급사별 발송 건) | `POST /purchase/rfqs/{id}/suppliers` `{suppliers:[{supplier:"V01"}]}` |
+| 일반 물품 견적요청 바로 만들기 | `POST /purchase/purchase-requests/{key}/rfqs` `{suppliers:[{supplier:"V01"}, {supplier:"V02"}]}` (예전 경로 그대로, PR 전 품목) |
+| 첨부 내려받기 | `GET /purchase/attachments/{id}` |
 | 견적요청·발주 목록 | `GET /purchase/purchase-orders?state=draft,sent` (`state`는 `draft`·`sent`·`purchase`·`cancel`을 쉼표로) |
 | 메일 초안 → 수정 → 승인 → 발송 | `POST /mail/documents {order_id, template}` (`RFQ` 기본, 발주서는 `PO`), `PUT /mail/documents/{id}`, `POST .../approve {approval_key, revision}`, `POST .../dispatch {outcome}` |
 | 회신 견적 등록 / 비교 | `POST /purchase/purchase-orders/{id}/offers`, `GET /purchase/purchase-requests/{key}/offers` |
 | **추천 견적 수신** (발주 안 만듦) | `POST /purchase/quote-handoffs` `{request_key, approval_key, selection_reason, offer_ids:[1순위, 2순위]}` |
-| 회신 견적으로 발주 (ERP 구매 담당자) / 취소 | `POST /purchase/purchase-orders/{id}/award {offer_id, lines:[{order_line, qty}]}`, `/cancel` |
+| 회신 견적으로 발주 (ERP 구매 담당자) / 취소 | `POST /purchase/purchase-orders/{id}/award {offer_id, lines:[{order_line, qty, item_code}]}`, `/cancel`. 미등록 자재 줄은 `item_code`가 없으면 409 |
 | 견적 없이 발주 확정 (단가표) | `POST /purchase/purchase-orders/{id}/confirm` |
 | 기준정보·발주 이력 | `GET /master/items`, `/master/suppliers`, `/master/prices?item=&on=`, `GET /purchase/purchase-history?item=` |
 
@@ -218,11 +231,11 @@ curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0
 | 사번 | 인천(IC) 권한 |
 | --- | --- |
 | `E1001` 생산팀 | 청구품의 등록·조회 |
-| `E2001` 구매팀 | 청구품의 조회, 발주 등록·조회·종결, 추천 견적 접수, 기준정보 조회 |
-| `E2002` 구매 승인 | 청구품의 승인·반려·종결 |
+| `E2001` 구매팀 | 청구품의 조회, 견적요청 등록·조회, 발주 등록·조회·종결, 추천 견적 접수, 기준정보 조회 |
+| `E2002` 구매 승인 | 청구품의 승인·반려·종결, 견적요청 조회 |
 | `E3001` 자재팀 | 입고의뢰·입고·재고 반영 |
 | `E3002` 품질팀 | 입고검사 |
-| `E9001` 안성 구매 | 인천 권한 없음 (안성 AS 사업장만) |
+| `E9001` 안성 구매 | 인천 권한 없음 (안성 AS 사업장만, 안성 견적요청 등록 포함) |
 
 아래 경로는 직원용(8200)에서 모두 열리고, Ven:Fit 외부 API(8201)에서는 [대응표](docs/venfit-integration.md) 경로만 열립니다.
 
@@ -233,7 +246,10 @@ curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0
 | 청구품의 목록·상세 (요청·발주·잔량) | `GET /purchase/sites/IC/approval-requests`, `.../approval-requests/{no}` |
 | 청구품의 등록·상신·승인·반려·종결 | `POST /purchase/sites/IC/approval-requests`, `.../{no}/submit`, `/approve`, `/reject`, `/close {reason}` |
 | **추천 견적 접수** (발주 안 만듦) | `POST /purchase/sites/IC/quote-inbox` `{handoff_key, request_no, selection_reason, offers:[...]}` |
-| 발주 (단가 출처 `item`·`vendor`·`last_item`·`last_vendor`) | `POST /purchase/sites/IC/purchase-orders`, `GET .../purchase-orders/{no}`, `/cancel`, `/close` |
+| 작성 정책 · 견적요청서 작성·목록·상세 | `GET /purchase/sites/IC/rfq-policy`, `POST /purchase/sites/IC/rfqs` `{rfq_type, title, due_at, lines:[{source_request, source_line, qty, ...}], attrs, vendors}`, `GET .../rfqs`, `.../rfqs/{no}` |
+| 거래처 추가 · 발송 처리 · 응답 등록 | `POST .../rfqs/{no}/vendors`, `.../vendors/{v}/sent`, `.../vendors/{v}/responses` `{quote_no, valid_till, lines:[{line_no, offered_qty, unit_price_minor, delivery_on}]}` (다시 보내면 다음 회차) |
+| 발주 (단가 출처 `item`·`vendor`·`last_item`·`last_vendor`·`quote`) | `POST /purchase/sites/IC/purchase-orders`, `GET .../purchase-orders/{no}`, `/cancel`, `/close`. `quote`는 `quote_response`·`quote_line`을 주고 같은 거래처·최신 회차·유효기한 안·같은 품의 품목·응답 수량 이하만 받습니다. 미등록 품목 줄은 `item_code`를 같이 줍니다 |
+| 첨부 내려받기 | `GET /purchase/sites/IC/attachments/{id}` |
 | 입고의뢰·입고·검사·재고 반영 | `POST /receiving/sites/IC/advices`, `/receipts`, `/receipts/{po}/{line}/{gr}/inspection`, `.../post` |
 | 발주 라인 단계별 수량 | `GET /receiving/sites/IC/orders/{po}/lines/{line}/status` |
 | 기준정보·발주 이력 | `GET /master/sites/IC/items`, `/vendors`, `/prices?item=&on=`, `/me`, `GET /purchase/sites/IC/purchase-history` |
@@ -247,6 +263,7 @@ K-ERP 참고 DDL이 막지 못하던 규칙을 앱에서 강제합니다: 과입
 ## 원본 모델과 다른 점
 
 - **가람:** 메일·첨부는 메일 서비스, `code_detail`(구매요청 상태 코드)은 구매 서비스로 옮겼습니다. 사람 이름 칸(`member.name`)과 견적 수신 시각, 발주 확정자 칸, 발주 확정 일시 칸(`purchase_order.confirmed_at`)을 더했습니다.
+- **가람·도담 공통 (2026-12-07):** 가상 고객사 구매요청서 양식과 RFQ 작성 정책을 따르려고 구매요청 칸(문서유형, 제목, 부서, 구매 담당 조직, 비고, 품목별 납기·설비·비고, 미등록 자재)과 `attachment`, 견적요청서(`rfq`, `rfq_line`, `rfq_attr`), 응답 유형별 항목 테이블을 더했습니다. 가람은 공급사별 `purchase_order`를 발송 건으로 그대로 쓰고 `rfq_id`로 견적요청서에 잇습니다. 도담은 `rfq_vendor`(발송 처리), `rfq_response`(회차)와 결재이력 `approval_request_event`를 더했습니다.
 - **도담:** K-ERP 참고 모델에는 견적 테이블이 없어서, 벤핏의 15번 단계(추천 견적 전송)가 들어갈 자리로 `quote_inbox`(+`quote_inbox_line`)를 더했습니다. 접수만 하고 발주는 만들지 않습니다. 사번 이름을 보여 주려고 `employee`도 더했습니다. 이 둘은 벤핏 쪽과 합의가 필요한 **임시 설계**입니다.
 - 실제 SMTP 발송, 운영 인증(SSO), 운영 배포는 범위 밖입니다. API 키·토큰은 시연용 고정값이며 환경변수(`GARAM_API_KEY`, `DODAM_API_TOKEN`)로 바꿀 수 있습니다.
 

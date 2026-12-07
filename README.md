@@ -25,17 +25,17 @@
 <table>
 <tr>
 <td width="50%" valign="top">
-<a href="docs/images/garam/g03-pr-compare.png"><img src="docs/images/garam/g03-pr-compare.png" alt="가람디스플레이 견적 비교"></a>
+<a href="docs/images/garam/g03-rfq-compare.png"><img src="docs/images/garam/g03-rfq-compare.png" alt="가람디스플레이 견적 비교"></a>
 <h3>가람디스플레이</h3>
 <b>mock 고객사 ERP · Odoo 18형 구매</b><br>
-구매요청 → 공급사별 견적요청 → 견적 비교 → 발주. 마이크로서비스 5개, 회사 전용 Kafka.<br>
+구매요청 → 2단계 승인 → 견적요청서(유형 4종) → 공급사별 발송·견적 비교 → 발주. 마이크로서비스 5개, 회사 전용 Kafka.<br>
 <sub>직원 화면 <code>:8100</code> · Ven:Fit API <code>:8101/api</code> · <a href="mock_companies/README.md#가람디스플레이-b형">mock_companies</a></sub>
 </td>
 <td width="50%" valign="top">
 <a href="docs/images/dodam/d02-req.png"><img src="docs/images/dodam/d02-req.png" alt="도담푸드 청구품의등록"></a>
 <h3>도담푸드</h3>
 <b>mock 고객사 ERP · K-ERP형 구매·입고</b><br>
-청구품의 → 결재 → 발주 → 입고·검사·재고 반영. 사번 × 사업장 × 메뉴 × 행위 권한.<br>
+청구품의 → 결재 → 견적요청·비교 → 발주 → 입고·검사·재고 반영. 사번 × 사업장 × 메뉴 × 행위 권한.<br>
 <sub>직원 화면 <code>:8200</code> · Ven:Fit API <code>:8201/erp</code> · <a href="mock_companies/README.md#도담푸드-k-erp형">mock_companies</a></sub>
 </td>
 </tr>
