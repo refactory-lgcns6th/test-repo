@@ -27,15 +27,22 @@
   .navbar nav button { padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--on-shell-2); cursor: pointer; }
   .navbar nav button:hover { color: var(--on-shell); }
   .navbar nav button[aria-current="page"] { border-bottom-color: var(--on-shell); color: var(--on-shell); font-weight: 600; }
-  .who { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--on-shell-2); font-size: 13px; }
+  .who { margin-left: 16px; display: flex; align-items: center; gap: 8px; color: var(--on-shell-2); font-size: 13px; }
   .who select { min-height: 30px; border-color: transparent; background: rgba(255, 255, 255, .1); color: var(--on-shell); }
   .who option { color: var(--ink); }
+  .ctx { margin-left: auto; color: var(--on-shell-2); font-size: 13px; }
+  .avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9999px; background: var(--p); color: #fff; font-size: 13px; font-weight: 600; }
   .cp { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 56px; padding: 10px 24px; background: #fff; border-bottom: 1px solid var(--line); }
   .crumbs { display: flex; gap: 6px; align-items: baseline; font-size: 18px; font-weight: 600; }
   .crumbs button { border: 0; padding: 0; background: none; color: var(--link); font-size: 14px; font-weight: 400; cursor: pointer; }
   .crumbs .sep { color: var(--muted); }
-  .search { margin-left: auto; display: flex; gap: 8px; }
+  /* 필터 줄: 라벨이 위에 붙은 필드를 한 줄로 (Fiori 목록 보고서의 필터 바) */
+  .search { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; }
+  .search:empty { display: none; }
+  .search label { display: grid; gap: 2px; color: var(--muted); font-size: 12px; font-weight: 500; }
   .search input { width: 280px; }
+  .tbar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+  .tbar h2 { margin: 0 auto 0 0; font-size: 16px; font-weight: 600; } .tbar h2 small { color: var(--muted); font-weight: 400; }
   .btn { min-height: 36px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 4px; background: #fff; color: var(--p); cursor: pointer; white-space: nowrap; }
   .btn:hover { background: var(--hover); }
   .btn.primary { border-color: var(--p); background: var(--p); color: #fff; font-weight: 600; }
@@ -63,7 +70,14 @@
   .tiles button[aria-pressed="true"] { border-color: var(--p); box-shadow: inset 0 -3px 0 var(--p); color: var(--p); }
   .tiles b { display: block; color: var(--ink); font-size: 24px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
   .form { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
-  .fhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  /* 오브젝트 페이지 머리: 제목 + 오른쪽 동작, 아래에 핵심 값과 진행 단계 */
+  .ohead { margin: -16px -24px 16px; padding: 16px 24px; background: #fff; border-bottom: 1px solid var(--line); }
+  .ohead-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+  .ohead-top > div:first-child { margin-right: auto; } .ohead h1 { margin: 2px 0 0; }
+  .ohead-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 12px 40px; align-items: end; margin-top: 16px; }
+  .facts > div { display: grid; gap: 2px; } .facts span { color: var(--muted); font-size: 12px; font-weight: 500; } .facts b { font-weight: 500; }
+  .facts .statusbar { margin-left: auto; }
   /* 진행 단계: 번호 원 + 이름을 선으로 잇는다 */
   .statusbar { display: flex; margin: 0 0 0 auto; padding: 0; list-style: none; counter-reset: st; }
   .statusbar li { display: flex; align-items: center; gap: 6px; padding: 0 0 0 28px; color: var(--muted); font-size: 13px; counter-increment: st; position: relative; }
@@ -118,10 +132,10 @@
   #toast p.bad { border-left-color: var(--bad); font-weight: 600; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-  @media (max-width: 1024px) { .form { grid-template-columns: 1fr; } .navbar { overflow-x: auto; } }
+  @media (max-width: 1024px) { .form { grid-template-columns: 1fr; } .navbar { overflow-x: auto; } .ctx { display: none; } }
   @media print {
-    .navbar, .cp, .fhead, .chatter, [role="tablist"], #toast, .alert, .noprint { display: none !important; }
-    body { background: #fff; } main { padding: 0; } .form { display: block; } .sheet { border: 0; }
+    .navbar, .cp, .chatter, [role="tablist"], #toast, .alert, .noprint { display: none !important; }
+    body { background: #fff; } main { padding: 0; } .ohead { margin: 0 0 12px; padding: 0; border: 0; } .ohead-acts { display: none; } .form { display: block; } .sheet { border: 0; }
     [role="tabpanel"] { display: none !important; } [role="tabpanel"].print { display: block !important; }
   }
 </style>
@@ -130,7 +144,9 @@
 <header class="navbar">
   <span class="app"><i aria-hidden="true">VDF</i>구매 ERP</span>
   <nav aria-label="메뉴" id="menu"></nav>
+  <span class="ctx" id="ctx"></span>
   <label class="who">로그인 계정 <select id="who"></select></label>
+  <span class="avatar" id="avatar" aria-hidden="true"></span>
 </header>
 <div class="cp"><div class="crumbs" id="crumbs"></div><div id="cp-acts"></div><div class="search" id="cp-search"></div></div>
 <main id="main" aria-live="polite"></main>
@@ -201,10 +217,11 @@ const listTable = (cols, rows, attr) => `<table class="list"><thead><tr>${cols.m
   <tbody>${rows.map(r => `<tr ${attr(r)} tabindex="0">${cols.map(c => `<td class="${c[2] || ""}">${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 const table = (cols, rows) => `<table><thead><tr>${cols.map(c => `<th scope="col" class="${c[2] || ""}">${c[0]}</th>`).join("")}</tr></thead>
   <tbody>${rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ""}">${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-function fhead(acts, steps, cur) {
-  return `<div class="fhead">${acts.join("")}<ol class="statusbar" aria-label="진행 단계">${steps.map(([c, l]) =>
-    `<li ${c === cur ? 'aria-current="step"' : ""}>${l}</li>`).join("")}</ol></div>`;
-}
+const steps = (list, cur) => `<ol class="statusbar" aria-label="진행 단계">${list.map(([c, l]) => `<li ${c === cur ? 'aria-current="step"' : ""}>${l}</li>`).join("")}</ol>`;
+// 오브젝트 페이지 머리. facts = [[이름, 값 HTML]], list 가 있으면 진행 단계를 오른쪽에
+const ohead = (kind, title, acts, facts, list, cur) => `<header class="ohead"><div class="ohead-top"><div><div class="kind">${kind}</div><h1>${title}</h1></div>
+  <div class="ohead-acts">${acts.join("")}</div></div><div class="facts">${facts.map(([k, x]) => `<div><span>${k}</span><b>${x}</b></div>`).join("")}${list ? steps(list, cur) : ""}</div></header>`;
+const tbar = (title, n, acts = "") => `<div class="tbar"><h2>${title} <small>(${n})</small></h2>${acts}</div>`;
 function tabs(list, v) {  // 노트북 탭. 첫 탭(품목)은 인쇄에 나온다
   const at = v.tab ?? 0;
   return `<div role="tablist">${list.map(([l], i) => `<button type="button" role="tab" id="t${i}" aria-controls="p${i}" aria-selected="${i === at}" data-tab="${i}">${l}</button>`).join("")}</div>`
@@ -225,6 +242,8 @@ async function loadAccounts() {
 async function switchAccount() {
   localStorage.setItem("vdf-who", $("#who").value);
   me = await api("GET", "/master/me");
+  $("#ctx").textContent = `${$("#who").selectedOptions[0].text.match(/\((.*)\)$/)?.[1] || ""}`;  // 회사·사업장
+  $("#avatar").textContent = (me.name || me.login).slice(0, 1);
   const menus = me.role === "admin" ? ["cfg"] : me.role === "requester" ? ["pr"] : ["pr", "rfq", "po"];
   $("#menu").innerHTML = menus.map(m => `<button type="button" data-menu="${m}">${MENUS[m]}</button>`).join("");
   say(""); go({ menu: menus[0] });
@@ -244,8 +263,8 @@ async function render() {
   $("#crumbs").innerHTML = trail.map((x, i) => { const label = esc(x.label || MENUS[x.menu]);
     return i === trail.length - 1 ? `<span>${label}</span>` : `<button type="button" data-crumb="${i}">${label}</button><span class="sep">/</span>`; }).join("");
 }
-function searchBox(v, placeholder, extra = "") {
-  $("#cp-search").innerHTML = `${extra}<input id="q" type="search" aria-label="검색" placeholder="${placeholder}" value="${esc(v.q || "")}">`;
+function searchBox(v, placeholder, extra = "") {  // extra: 라벨 붙은 필터 필드들, data-f 로 v 의 어느 값인지 정한다
+  $("#cp-search").innerHTML = `<label>검색 <input id="q" data-f="q" type="search" placeholder="${placeholder}" value="${esc(v.q || "")}"></label>${extra}`;
 }
 async function act(fn, done) {
   try {
@@ -256,15 +275,16 @@ async function act(fn, done) {
 
 // ---------- 구매요청 ----------
 async function prList(v) {
-  if (["requester", "buyer"].includes(me.role)) $("#cp-acts").innerHTML = btn("new-pr", "신규", 1);
-  searchBox(v, "번호, 제목, 요청자", `<select id="f-status" aria-label="상태"><option value="">모든 상태</option>${PR_STEPS.map(([c, l]) =>
-    `<option value="${c}" ${v.status === c ? "selected" : ""}>${l}</option>`).join("")}</select>`);
-  const rows = (await api("GET", "/purchase/purchase-requests" + (v.status ? `?status=${v.status}` : ""))).filter(r => match(v.q, r.request_key, r.title, r.reason, r.requested_by));
-  $("#main").innerHTML = rows.length ? listTable([["번호", r => `<b>${esc(r.request_key)}</b>`], ["요청 제목", r => esc(r.title)], ["문서유형", r => esc(r.doc_type.code)],
+  const all = await api("GET", "/purchase/purchase-requests" + (v.status ? `?status=${v.status}` : ""));
+  const rows = all.filter(r => (!v.dept || r.dept === v.dept) && match(v.q, r.request_key, r.title, r.reason, r.requested_by));
+  const opt = (k, list) => list.map(([c, l]) => `<option value="${esc(c)}" ${v[k] === c ? "selected" : ""}>${esc(l)}</option>`).join("");
+  searchBox(v, "번호, 제목, 요청자", `<label>상태 <select data-f="status"><option value="">전체</option>${opt("status", PR_STEPS)}</select></label>
+    <label>요청 부서 <select data-f="dept"><option value="">전체</option>${opt("dept", [...new Map(all.map(r => [r.dept, deptName(r.plant, r.dept)]))])}</select></label>`);
+  $("#main").innerHTML = tbar("구매요청", rows.length, ["requester", "buyer"].includes(me.role) ? btn("new-pr", "신규", 1) : "") + (rows.length ? listTable([["번호", r => `<b>${esc(r.request_key)}</b>`], ["요청 제목", r => esc(r.title)], ["문서유형", r => esc(r.doc_type.code)],
     ["요청 부서", r => esc(deptName(r.plant, r.dept))], ["요청자", r => esc(pname(r.plant, r.requested_by))], ["필요 납기", r => esc(r.need_by)],
     ["잔량 / 요청", r => `${sum(r.lines, "remaining")} / ${sum(r.lines, "requested")}`, "num"],
     ["상태", r => `<span class="badge s${r.status.code}">${esc(r.status.label)}</span>`]], rows, r => `data-pr="${esc(r.request_key)}"`)
-    : empty(["requester", "buyer"].includes(me.role) ? "구매요청이 없습니다. <b>신규</b>로 시작하세요. Ven:Fit이 등록한 요청도 여기에 나타납니다." : "이 사업장에 구매요청이 없습니다.");
+    : empty(["requester", "buyer"].includes(me.role) ? "구매요청이 없습니다. <b>신규</b>로 시작하세요. Ven:Fit이 등록한 요청도 여기에 나타납니다." : "이 사업장에 구매요청이 없습니다."));
 }
 function nextStep(pr, offers, handoffs) {
   const left = sum(pr.lines, "remaining");
@@ -286,11 +306,11 @@ async function prForm(v) {
   if (pr.status.code === "20" && lead && me.dept_code === pr.purchasing_dept) acts.push(btn("approve", "2차 승인", 1));
   if (pr.status.code === "30" && isBuyer && open) acts.push(btn("new-rfq", "견적요청서 작성", !pr.rfqs.length));
   const stateOf = id => docs.find(d => d.order_id === id)?.state;
-  $("#main").innerHTML = `<div class="form"><div>${fhead(acts, PR_STEPS, pr.status.code)}<div class="sheet">
-    <div class="kind">구매요청서</div><h1>${esc(pr.request_key)}</h1><p class="alert">${esc(nextStep(pr, offers, handoffs))}</p>
+  $("#main").innerHTML = ohead(`구매요청서 · ${esc(pr.request_key)}`, esc(pr.title), acts, [["요청자", esc(pname(pr.plant, pr.requested_by))], ["요청 부서", esc(deptName(pr.plant, pr.dept))],
+      ["필요 납기(최종)", esc(pr.need_by)], ["잔량 / 요청", `${sum(pr.lines, "remaining")} / ${sum(pr.lines, "requested")}`]], PR_STEPS, pr.status.code)
+    + `<div class="form"><div><div class="sheet"><p class="alert">${esc(nextStep(pr, offers, handoffs))}</p>
     ${grp([["문서유형", `${esc(pr.doc_type.code)} (${esc(pr.doc_type.label)})`], ["요청 제목", esc(pr.title)], ["구매 목적", esc(pr.reason)],
-      ["요청 부서", esc(deptName(pr.plant, pr.dept))], ["사업장", esc(plantName(pr.plant))], ["요청자", esc(pname(pr.plant, pr.requested_by))],
-      ["구매 담당 조직", `${esc(deptName(pr.plant, pr.purchasing_dept))} (${esc(pr.purchasing_dept)})`], ["요청일", esc(pr.requested_on)], ["필요 납기(최종)", esc(pr.need_by)]])}
+      ["사업장", esc(plantName(pr.plant))], ["구매 담당 조직", `${esc(deptName(pr.plant, pr.purchasing_dept))} (${esc(pr.purchasing_dept)})`], ["요청일", esc(pr.requested_on)]])}
     ${tabs([
       ["구매 요청 품목", table([["품목 번호", l => l.line_no], ["자재코드", l => l.item_code ? esc(l.item_code) : '<span class="badge">미등록</span>', "nw"], ["품목명", l => esc(l.item_name)],
         ["규격", l => esc(l.specification)], ["수량", l => l.requested, "num"], ["단위", l => esc(l.uom)], ["요구 납기", l => esc(l.need_by), "nw"], ["대상 설비", l => esc(l.equipment)],
@@ -337,13 +357,12 @@ async function newPR(v) {
 
 // ---------- 견적요청서(RFQ) ----------
 async function rfqList(v) {
-  if (me.role === "buyer") $("#cp-acts").innerHTML = btn("new-rfq", "신규", 1);
   const all = await api("GET", "/purchase/rfqs"), has = (r, s) => r.suppliers.some(x => x.state === s);
   const rows = all.filter(r => (!v.state || has(r, v.state)) && match(v.q, r.name, r.title, ...r.request_keys, ...r.suppliers.map(s => s.supplier)));
   searchBox(v, "번호, 제목, 구매요청, 공급사");
   $("#main").innerHTML = `<div class="tiles" role="group" aria-label="발송 현황">${[["draft", "보낼 견적요청"], ["sent", "회신 대기"]].map(([s, l]) =>
     `<button type="button" data-tile="${s}" aria-pressed="${v.state === s}"><b>${all.filter(r => has(r, s)).length}</b>${l}</button>`).join("")}</div>`
-    + (rows.length ? listTable([["번호", r => `<b>${esc(r.name)}</b>${r.urgent ? ' <span class="badge urgent">긴급</span>' : ""}`], ["유형", r => esc(r.type_label)], ["제목", r => esc(r.title)],
+    + tbar("견적요청서", rows.length, me.role === "buyer" ? btn("new-rfq", "신규", 1) : "") + (rows.length ? listTable([["번호", r => `<b>${esc(r.name)}</b>${r.urgent ? ' <span class="badge urgent">긴급</span>' : ""}`], ["유형", r => esc(r.type_label)], ["제목", r => esc(r.title)],
       ["구매요청", r => esc(r.request_keys.join(", "))], ["제출 기한", r => esc(r.due_at)],
       ["공급사", r => r.suppliers.map(s => `${esc(s.supplier)} <span class="badge ${s.state}">${DOC[s.state]}</span>`).join(" ") || '<span class="muted">아직 없음</span>']], rows, r => `data-rfq="${r.id}"`)
       : empty("견적요청서가 없습니다. 2차 승인까지 끝난 구매요청에서 [견적요청서 작성]으로 만듭니다."));
@@ -414,9 +433,10 @@ async function rfqForm(v) {
     ${isBuyer ? `<tr><th scope="row"></th>${offers.map(s => `<td>${["draft", "sent"].includes(s.state) ? btn("award", "이 견적으로 발주", 0, `data-order="${s.order_id}" data-offer="${s.offer.offer_id}"`)
       : `<span class="badge ${s.state}">${DOC[s.state]}</span>`}</td>`).join("")}</tr>` : ""}</tbody></table>`
     : `<p class="muted">아직 회신 견적이 없습니다. 공급사별 발송 건을 열어 회신 견적을 등록합니다.</p>`;
-  $("#main").innerHTML = `<div>${isBuyer ? `<div class="fhead">${btn("add-sup", "공급사 추가", !r.suppliers.length)}</div>` : ""}<div class="sheet">
-    <div class="kind">견적요청서 · ${esc(r.type_label)}${r.urgent ? ' <span class="badge urgent">긴급</span>' : ""}</div><h1>${esc(r.name)}</h1>
-    ${grp([["RFQ 제목", esc(r.title)], ["구매 담당자", esc(r.contact)], ["요청일", esc(r.requested_on)], ["견적 제출 기한", esc(r.due_at)], ["통화", esc(r.currency)],
+  $("#main").innerHTML = ohead(`견적요청서 · ${esc(r.name)}${r.urgent ? ' <span class="badge urgent">긴급</span>' : ""}`, esc(r.title), isBuyer ? [btn("add-sup", "공급사 추가", !r.suppliers.length)] : [],
+      [["유형", esc(r.type_label)], ["견적 제출 기한", esc(r.due_at)], ["공급사", `${r.suppliers.length}곳`], ["회신", `${offers.length}건`]])
+    + `<div><div class="sheet">
+    ${grp([["구매 담당자", esc(r.contact)], ["요청일", esc(r.requested_on)], ["통화", esc(r.currency)],
       ["지급 조건", esc(r.payment_terms) || "-"], ["요구 견적 유효기간", r.valid_days ? `견적 제출일로부터 ${r.valid_days}일 이상` : "-"], ["납품 조건", esc(r.delivery_terms) || "-"],
       ["부분 견적", r.partial_ok ? "허용" : "불가"], ["구매요청 (내부)", r.request_keys.map(k => `<button type="button" class="link" data-pr="${esc(k)}">${esc(k)}</button>`).join(", ")]])}
     ${Object.keys(r.attrs).length ? `<p class="alert">${at(r.attrs)}</p>` : ""}
@@ -439,10 +459,10 @@ async function rfqForm(v) {
 async function orderList(v) {
   const rows = (await api("GET", "/purchase/purchase-orders?state=purchase")).filter(o => match(v.q, o.name, o.supplier, ...o.request_keys));
   searchBox(v, "번호, 공급사, 구매요청");
-  $("#main").innerHTML = rows.length ? listTable([["번호", o => `<b>${esc(o.name)}</b>`], ["공급사", o => esc(o.supplier)], ["구매요청", o => esc(o.request_keys.join(", "))],
+  $("#main").innerHTML = tbar("발주", rows.length) + (rows.length ? listTable([["번호", o => `<b>${esc(o.name)}</b>`], ["공급사", o => esc(o.supplier)], ["구매요청", o => esc(o.request_keys.join(", "))],
     ["확정 일시", o => esc(o.confirmed_at || o.award?.awarded_at)], ["합계", o => o.total.gross_minor ? won(o.total.gross_minor) : "", "num"],
     ["상태", o => `<span class="badge ${o.state}">${DOC[o.state]}</span>`]], rows, o => `data-order="${o.order_id}"`)
-    : empty("확정된 발주가 없습니다.");
+    : empty("확정된 발주가 없습니다."));
 }
 async function orderForm(v) {
   const o = await api("GET", `/purchase/purchase-orders/${v.order}`), isBuyer = me.role === "buyer", live = ["draft", "sent"].includes(o.state);
@@ -453,8 +473,9 @@ async function orderForm(v) {
   const acts = !isBuyer ? [] : live ? [btn("mail", "이메일로 보내기", o.state === "draft", 'data-tpl="RFQ"'), btn("confirm", "발주 확정", o.state === "sent"), btn("cancel", "취소")]
     : o.state === "purchase" ? [btn("mail", "발주서 이메일 보내기", 1, 'data-tpl="PO"'), btn("print", "발주서 인쇄"), btn("cancel", "취소")] : [];
   const priced = o.lines.some(l => l.unit_minor != null);
-  $("#main").innerHTML = `<div class="form"><div>${fhead(acts, o.state === "cancel" ? [["cancel", "취소"]] : DOC_STEPS, o.state)}<div class="sheet">
-    <div class="kind">${o.state === "purchase" ? "발주" : "견적요청 발송 건"}</div><h1>${esc(o.name)}</h1>
+  $("#main").innerHTML = ohead(o.state === "purchase" ? "발주" : "견적요청 발송 건", esc(o.name), acts, [["공급사", esc(o.supplier)], ["견적요청서", esc(r.name)],
+      ["합계", priced ? won(o.total.gross_minor) : "-"]], o.state === "cancel" ? [["cancel", "취소"]] : DOC_STEPS, o.state)
+    + `<div class="form"><div><div class="sheet">
     ${grp([["공급사", `${esc(o.supplier)} <small>담당 ${esc(o.contact)}</small>`], ["견적요청서", `<button type="button" class="link" data-rfq="${r.id}">${esc(r.name)}</button> <small>${esc(r.type_label)}</small>`],
       ["통화", esc(o.currency)], o.state === "purchase" ? ["확정 일시", esc(o.confirmed_at || o.award?.awarded_at)] : ["견적 제출 기한", esc(r.due_at)],
       ["확정 근거", o.award ? `회신 견적 #${o.award.offer_id}` : o.state === "purchase" ? "거래처 단가표" : "-"]])}
@@ -587,7 +608,7 @@ async function cfgView(v) {
 // ---------- 이벤트 ----------
 $("#menu").addEventListener("click", e => { const b = e.target.closest("button[data-menu]"); if (b) { say(""); go({ menu: b.dataset.menu }); } });
 $("#crumbs").addEventListener("click", e => { const b = e.target.closest("button[data-crumb]"); if (b) { trail = trail.slice(0, +b.dataset.crumb + 1); render(); } });
-$("#cp-search").addEventListener("change", e => { const v = trail.at(-1); if (e.target.id === "q") v.q = e.target.value; else v.status = e.target.value; render(); });
+$("#cp-search").addEventListener("change", e => { const v = trail.at(-1); v[e.target.dataset.f] = e.target.value; render(); });
 $("#who").addEventListener("change", () => switchAccount().catch(fail));
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("tr[tabindex]")) e.target.click(); });
 document.addEventListener("change", e => {
