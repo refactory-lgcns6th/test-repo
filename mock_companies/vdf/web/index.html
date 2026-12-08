@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VDF디스플레이 ERP</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><rect width='22' height='22' rx='4' fill='%23212226'/><rect x='4' y='4' width='6' height='6' rx='1' fill='%23B0124F'/><rect x='12' y='4' width='6' height='6' rx='1' fill='%23fff'/><rect x='4' y='12' width='6' height='6' rx='1' fill='%23fff'/><rect x='12' y='12' width='6' height='6' rx='1' fill='%23fff'/></svg>">
 <!-- 배치: SAP Fiori 업무 화면(셸 바, 목록 보고서, 오브젝트 페이지 머리·진행 단계·아이콘 탭 바·오른쪽 기록)을 따른다.
      구매요청서·견적요청서의 항목과 순서는 Ven:Fit 가상 고객사 PR 양식과 RFQ 작성 정책(purchase/policy.py)을 따른다.
      SAP·IBM 제품 이름·로고와 SAP 전용 서체·색은 쓰지 않는다(IBM Plex Sans KR은 OFL 공개 서체). 색·서체는 아래 :root 변수 기준. -->
@@ -23,7 +24,8 @@
   .navbar { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 16px; background: var(--shell); color: var(--on-shell); }
   .navbar :focus-visible { outline-color: var(--on-shell); }
   .app { display: flex; align-items: center; gap: 10px; margin-right: 24px; font-size: 15px; font-weight: 600; }
-  .app i { display: grid; place-items: center; height: 26px; padding: 0 7px; border: 1.5px solid var(--on-shell); border-radius: 4px; font-style: normal; font-weight: 600; font-size: 12px; letter-spacing: .06em; }
+  .app b { font-size: 16px; font-weight: 600; letter-spacing: .04em; }  /* 임시 로고: 2×2 화소 중 한 칸만 마젠타 */
+  .app small { padding-left: 10px; border-left: 1px solid #5A5B61; color: var(--on-shell-2); font-size: 15px; font-weight: 400; }
   .navbar nav { display: flex; gap: 2px; align-self: stretch; }
   .navbar nav button { padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--on-shell-2); cursor: pointer; }
   .navbar nav button:hover { color: var(--on-shell); }
@@ -148,7 +150,7 @@
 </head>
 <body>
 <header class="navbar">
-  <span class="app"><i aria-hidden="true">VDF</i>구매 ERP</span>
+  <span class="app"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="#B0124F"/><rect x="12" width="10" height="10" rx="1.5" fill="#fff"/><rect y="12" width="10" height="10" rx="1.5" fill="#fff"/><rect x="12" y="12" width="10" height="10" rx="1.5" fill="#fff"/></svg><b>VDF</b><small>ERP</small></span>
   <nav aria-label="메뉴" id="menu"></nav>
   <span class="ctx" id="ctx"></span>
   <label class="who">로그인 계정 <select id="who"></select></label>
