@@ -65,6 +65,7 @@
   .badge::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
   .badge.draft, .badge.s10 { color: var(--warn); } .badge.s20, .badge.sent, .badge.queued { color: var(--info); }
   .badge.purchase, .badge.s30, .badge.accepted { color: var(--ok); } .badge.urgent { color: var(--bad); }
+  .badge.live { color: var(--p); font-weight: 600; animation: live 2.4s ease-in-out infinite; }  /* 진행 중인 문서: 상세의 진행 단계와 같은 마젠타 깜빡임 */
   .tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   .tiles button { width: 176px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); text-align: left; cursor: pointer; }
   .tiles button:hover { border-color: var(--line-2); }
@@ -162,6 +163,9 @@
 const MENUS = { pr: "구매요청", rfq: "견적요청", po: "발주", cfg: "기준정보" };
 const PR_STEPS = [["10", "등록"], ["20", "1차 승인(팀장)"], ["30", "2차 승인(구매팀)"]];
 const PR_FLOW = [...PR_STEPS, ["done", "발주 완료"]];  // 화면의 진행 단계: 2차 승인 뒤 잔량이 0 이 되면 발주 완료
+const prStep = pr => pr.status.code === "30" && pr.lines.every(l => l.remaining === 0) ? "done" : pr.status.code;
+const prBadge = pr => { const st = prStep(pr); return `<span class="badge s${pr.status.code}${st === "done" ? "" : " live"}">${esc(Object.fromEntries(PR_FLOW)[st])}</span>`; };
+const docBadge = st => `<span class="badge ${st}${["draft", "sent"].includes(st) ? " live" : ""}">${DOC[st]}</span>`;  // 발송 전·발송됨은 진행 중
 const DOC_STEPS = [["draft", "발송 전"], ["sent", "발송됨"], ["purchase", "발주"]];  // 견적요청서를 공급사 한 곳에 보내는 발송 건
 const DOC = { draft: "발송 전", sent: "발송됨", purchase: "발주", cancel: "취소" };
 const MAIL = { draft: "초안", queued: "발송 승인", closed: "닫힘" };
@@ -290,7 +294,7 @@ async function prList(v) {
   $("#main").innerHTML = tbar("구매요청", rows.length, ["requester", "buyer"].includes(me.role) ? btn("new-pr", "신규", 1) : "") + (rows.length ? listTable([["번호", r => `<b>${esc(r.request_key)}</b>`], ["요청 제목", r => esc(r.title)], ["문서유형", r => esc(r.doc_type.code)],
     ["요청 부서", r => esc(deptName(r.plant, r.dept))], ["요청자", r => esc(pname(r.plant, r.requested_by))], ["필요 납기", r => esc(r.need_by)],
     ["잔량 / 요청", r => `${sum(r.lines, "remaining")} / ${sum(r.lines, "requested")}`, "num"],
-    ["상태", r => `<span class="badge s${r.status.code}">${esc(r.status.label)}</span>`]], rows, r => `data-pr="${esc(r.request_key)}"`)
+    ["상태", prBadge]], rows, r => `data-pr="${esc(r.request_key)}"`)
     : empty(["requester", "buyer"].includes(me.role) ? "구매요청이 없습니다. <b>신규</b>로 시작하세요. Ven:Fit이 등록한 요청도 여기에 나타납니다." : "이 사업장에 구매요청이 없습니다."));
 }
 function nextStep(pr, offers, handoffs) {
@@ -313,7 +317,7 @@ async function prForm(v) {
   if (pr.status.code === "20" && lead && me.dept_code === pr.purchasing_dept) acts.push(btn("approve", "2차 승인", 1));
   if (pr.status.code === "30" && isBuyer && open) acts.push(btn("new-rfq", "견적요청서 작성", !pr.rfqs.length));
   const stateOf = id => docs.find(d => d.order_id === id)?.state;
-  const step = pr.status.code === "30" && !open ? "done" : pr.status.code;
+  const step = prStep(pr);
   $("#main").innerHTML = ohead(`구매요청서 · ${esc(pr.request_key)}`, esc(pr.title), acts, [["요청자", esc(pname(pr.plant, pr.requested_by))], ["요청 부서", esc(deptName(pr.plant, pr.dept))],
       ["필요 납기(최종)", esc(pr.need_by)], ["잔량 / 요청", `${sum(pr.lines, "remaining")} / ${sum(pr.lines, "requested")}`]], PR_FLOW, step)
     + `<div class="form"><div><div class="sheet"><p class="alert">${esc(nextStep(pr, offers, handoffs))}</p>
@@ -325,7 +329,7 @@ async function prForm(v) {
         ["비고", l => esc(l.note)], ["발주", l => l.ordered, "num"], ["잔량", l => `<b>${l.remaining}</b>`, "num"]], pr.lines)],
       [`견적요청서 (${pr.rfqs.length})`, pr.rfqs.length ? listTable([["번호", r => `<b>${esc(r.name)}</b>`], ["유형", r => esc(p.types[r.rfq_type])], ["제목", r => esc(r.title)],
         ["제출 기한", r => esc(r.due_at)]], pr.rfqs, r => `data-rfq="${r.id}"`)
-        + `<p class="muted">공급사별 발송 건 ${docs.length}개 ${docs.map(d => `${esc(d.supplier)} <span class="badge ${d.state}">${DOC[d.state]}</span>`).join(" ")}</p>`
+        + `<p class="muted">공급사별 발송 건 ${docs.length}개 ${docs.map(d => `${esc(d.supplier)} ${docBadge(d.state)}`).join(" ")}</p>`
         : `<p class="muted">아직 견적요청서가 없습니다.</p>`],
       [`견적 비교 (${offers.offers.length})`, offers.offers.length ? table([["견적", o => `${esc(o.external_number)} <small>rev${o.revision} · ${esc(o.rfq)}</small>`], ["공급사", o => esc(o.supplier)],
         ["품목별 단가 · 납기 (이 요청 품목만)", offerCell], ["합계(부가세 포함)", o => won(o.total.gross_minor), "num"], ["유효기한", o => esc(o.valid_till)],
@@ -372,7 +376,7 @@ async function rfqList(v) {
     `<button type="button" data-tile="${s}" aria-pressed="${v.state === s}"><b>${all.filter(r => has(r, s)).length}</b>${l}</button>`).join("")}</div>`
     + tbar("견적요청서", rows.length, me.role === "buyer" ? btn("new-rfq", "신규", 1) : "") + (rows.length ? listTable([["번호", r => `<b>${esc(r.name)}</b>${r.urgent ? ' <span class="badge urgent">긴급</span>' : ""}`], ["유형", r => esc(r.type_label)], ["제목", r => esc(r.title)],
       ["구매요청", r => esc(r.request_keys.join(", "))], ["제출 기한", r => esc(r.due_at)],
-      ["공급사", r => r.suppliers.map(s => `${esc(s.supplier)} <span class="badge ${s.state}">${DOC[s.state]}</span>`).join(" ") || '<span class="muted">아직 없음</span>']], rows, r => `data-rfq="${r.id}"`)
+      ["공급사", r => r.suppliers.map(s => `${esc(s.supplier)} ${docBadge(s.state)}`).join(" ") || '<span class="muted">아직 없음</span>']], rows, r => `data-rfq="${r.id}"`)
       : empty("견적요청서가 없습니다. 2차 승인까지 끝난 구매요청에서 [견적요청서 작성]으로 만듭니다."));
 }
 // 유형별 항목 칸(정책 §7·§8.2). R 필수, O 선택, - 안 보임. C 는 입력이면 '해당 시 필수'(적으면 그 요구가 있다는 뜻), 응답이면 RFQ 의 기준 항목이 있을 때 필수
@@ -439,7 +443,7 @@ async function rfqForm(v) {
     <tr><th scope="row">조건</th>${offers.map(s => `<td><small>유효 ${esc(s.offer.valid_till)}${s.offer.payment_terms ? ` · ${esc(s.offer.payment_terms)}` : ""}${s.offer.tax_included ? " · 세금 포함 단가로 받음" : ""}</small>`
       + (s.offer.meets ? "" : `<br><span class="badge urgent">요구조건 미충족</span> ${esc(s.offer.exceptions)}`) + (Object.keys(s.offer.attrs).length ? `<br><small>${at(s.offer.attrs)}</small>` : "") + "</td>").join("")}</tr>
     ${isBuyer ? `<tr><th scope="row"></th>${offers.map(s => `<td>${["draft", "sent"].includes(s.state) ? btn("award", "이 견적으로 발주", 0, `data-order="${s.order_id}" data-offer="${s.offer.offer_id}"`)
-      : `<span class="badge ${s.state}">${DOC[s.state]}</span>`}</td>`).join("")}</tr>` : ""}</tbody></table>`
+      : docBadge(s.state)}</td>`).join("")}</tr>` : ""}</tbody></table>`
     : `<p class="muted">아직 회신 견적이 없습니다. 공급사별 발송 건을 열어 회신 견적을 등록합니다.</p>`;
   $("#main").innerHTML = ohead(`견적요청서 · ${esc(r.name)}${r.urgent ? ' <span class="badge urgent">긴급</span>' : ""}`, esc(r.title), isBuyer ? [btn("add-sup", "공급사 추가", !r.suppliers.length)] : [],
       [["유형", esc(r.type_label)], ["견적 제출 기한", esc(r.due_at)], ["공급사", `${r.suppliers.length}곳`], ["회신", `${offers.length}건`]])
@@ -453,7 +457,7 @@ async function rfqForm(v) {
         ["규격", l => esc(l.specification)], ["제조사 · 모델", l => esc([l.maker, l.model_no].filter(Boolean).join(" · "))], ["수량", l => l.qty, "num"], ["단위", l => esc(l.uom_code)],
         ["요구 납기", l => esc(l.need_by), "nw"], ["납품 장소", l => esc(l.ship_to)], ["대체품", l => l.substitute_ok ? "허용" : "불가"],
         ["품목별 요구사항", l => [l.quality && `품질: ${esc(l.quality)}`, esc(l.note), at(l.attrs)].filter(Boolean).join("<br>")], ["구매요청 줄 (내부)", l => esc(l.request_line)]], r.lines)],
-      [`공급사 (${r.suppliers.length})`, r.suppliers.length ? listTable([["발송 건", s => `<b>${esc(s.name)}</b>`], ["공급사", s => esc(s.supplier)], ["상태", s => `<span class="badge ${s.state}">${DOC[s.state]}</span>`],
+      [`공급사 (${r.suppliers.length})`, r.suppliers.length ? listTable([["발송 건", s => `<b>${esc(s.name)}</b>`], ["공급사", s => esc(s.supplier)], ["상태", s => docBadge(s.state)],
         ["회신", s => s.offer ? `${esc(s.offer.external_number)} rev${s.offer.revision} · ${won(s.offer.total.gross_minor)}` : '<span class="muted">대기</span>']], r.suppliers, s => `data-order="${s.order_id}"`)
         + '<p class="muted">발송 건을 열어 이메일로 보내고 회신 견적을 등록합니다. 발송 대상과 상태는 견적요청서 내용과 따로 관리합니다.</p>'
         : '<p class="muted">아직 발송 대상 공급사가 없습니다. [공급사 추가]로 고릅니다.</p>'],
@@ -469,7 +473,7 @@ async function orderList(v) {
   searchBox(v, "번호, 공급사, 구매요청");
   $("#main").innerHTML = tbar("발주", rows.length) + (rows.length ? listTable([["번호", o => `<b>${esc(o.name)}</b>`], ["공급사", o => esc(o.supplier)], ["구매요청", o => esc(o.request_keys.join(", "))],
     ["확정 일시", o => esc(o.confirmed_at || o.award?.awarded_at)], ["합계", o => o.total.gross_minor ? won(o.total.gross_minor) : "", "num"],
-    ["상태", o => `<span class="badge ${o.state}">${DOC[o.state]}</span>`]], rows, o => `data-order="${o.order_id}"`)
+    ["상태", o => docBadge(o.state)]], rows, o => `data-order="${o.order_id}"`)
     : empty("확정된 발주가 없습니다."));
 }
 async function orderForm(v) {
@@ -499,7 +503,7 @@ async function orderForm(v) {
         ["", x => isBuyer && live ? btn("award", "이 견적으로 발주", 0, `data-order="${o.order_id}" data-offer="${x.offer_id}"`) : ""]], mine)
         : `<p class="muted">공급사가 회신한 견적이 없습니다.</p>`) + (isBuyer && live ? offerForm(o, r, p) : "")],
       [`같은 견적요청의 다른 공급사 (${alts.length})`, alts.length ? listTable([["발송 건", d => `<b>${esc(d.name)}</b>`], ["공급사", d => esc(d.supplier)],
-        ["상태", d => `<span class="badge ${d.state}">${DOC[d.state]}</span>`]], alts, d => `data-order="${d.order_id}"`)
+        ["상태", d => docBadge(d.state)]], alts, d => `data-order="${d.order_id}"`)
         + `<p class="muted">공급사별 회신 비교는 견적요청서의 [견적 비교] 탭에서 합니다.</p>` : `<p class="muted">다른 공급사가 없습니다.</p>`],
     ], v)}</div></div>${chatter(mails.map(mailItem).join(""), o.history, ongoing(DOC_STEPS, o.state) && o.state !== "cancel")}</div>`;
 }
