@@ -108,7 +108,7 @@ python -B mock_companies\run.py vdf.purchase</pre>
   <table>
     <tr><th style="width:20%">옵션</th><th>뜻</th></tr>
     <tr><td><code>--reset</code></td><td>대상 서비스의 DB를 지우고 새로 만듭니다. 이어서 쓰려면 빼고 실행합니다.</td></tr>
-    <tr><td><code>--demo</code></td><td>DB를 새로 만들 때만 시연 데이터를 넣습니다 (VDF 구매요청 22건·견적요청서 1건, 도담 청구품의 20건 등).</td></tr>
+    <tr><td><code>--demo</code></td><td>DB를 새로 만들 때만 시연 데이터를 넣습니다 (VDF 석 달 치 구매요청 44건·견적요청서 39건·발주 46건, 도담 청구품의 20건 등).</td></tr>
     <tr><td><code>--host</code></td><td>기본 <code>127.0.0.1</code>. kind 클러스터가 같은 포트를 쓰고 있으면 <code>--host 127.0.0.2</code>로 띄우고 <code>http://127.0.0.2:8100</code>으로 엽니다.</td></tr>
     <tr><td><code>--data</code></td><td>DB 폴더. 기본 <code>mock_companies\data\</code> (서비스마다 SQLite 파일 하나, 커밋하지 않음).</td></tr>
   </table>
@@ -242,7 +242,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 
 <section>
   <figure><div class="crop" style="aspect-ratio:1440/650"><img src="../../images/vdf/g14-award-code.png" alt="미등록 자재 지정 창"></div><figcaption><b>그림 4-10</b> 발주 확정 · 미등록 자재 지정. 기준정보의 자재코드를 골라야 발주됩니다(발주·구매 이력에는 자재코드가 필요).</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/vdf/g07-po-award.png" alt="회신 견적으로 확정한 발주"></div><figcaption><b>그림 4-11</b> V14 견적으로 발주한 결과. 30번은 MAT-009012로 지정되었고, 확정 근거 “회신 견적 #1”, 합계 3,861,000원.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/vdf/g07-po-award.png" alt="회신 견적으로 확정한 발주"></div><figcaption><b>그림 4-11</b> V14 견적으로 발주한 결과. 30번은 MAT-500110으로 지정되었고, 확정 근거 “회신 견적 #41”, 합계 3,861,000원.</figcaption></figure>
 </section>
 
 <section>

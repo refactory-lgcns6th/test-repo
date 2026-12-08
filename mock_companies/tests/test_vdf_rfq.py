@@ -38,13 +38,13 @@ class VdfRfqTest(unittest.TestCase):
     def test_demo_pr_and_rfq_from_policy_example(self):
         st, pr = self.buyer("GET", "/purchase/purchase-requests/PR-1043")
         self.assertEqual(st, 200, pr)
-        self.assertEqual((pr["title"], pr["doc_type"]["label"], pr["dept"], pr["purchasing_dept"]), ("생산라인 공압 시스템 유지보수 부품 구매", "설비 유지보수 자재", "MNT", "P100"))
+        self.assertEqual((pr["title"], pr["doc_type"]["label"], pr["dept"], pr["purchasing_dept"]), ("TFE 증착기 정기 보전 부품 구매", "설비 유지보수 자재", "MNT", "P100"))
         self.assertEqual([(ln["line_no"], ln["item_code"], ln["need_by"]) for ln in pr["lines"]],
-                         [(10, "MAT-001234", "2026-12-24"), (20, "MAT-005678", "2026-12-24"), (30, None, "2026-12-28")])
-        self.assertEqual(pr["lines"][2]["item_name"], "디지털 압력센서", "미등록 자재는 적힌 품목명")
+                         [(10, "MAT-100110", "2026-12-24"), (20, "MAT-300106", "2026-12-24"), (30, None, "2026-12-28")])
+        self.assertEqual(pr["lines"][2]["item_name"], "피라니 진공 게이지", "미등록 자재는 적힌 품목명")
         self.assertEqual([(a["step"], a["by"], a["comment"]) for a in pr["approvals"]],
                          [("1차 승인(팀장)", "M10021", "요청 내용 확인, 승인합니다."), ("2차 승인(구매팀)", "P10007", "구매 진행 가능")])
-        self.assertEqual([f["filename"] for f in pr["attachments"]], ["공압시스템_부품사양서.pdf", "생산라인A_위치도.png"])
+        self.assertEqual([f["filename"] for f in pr["attachments"]], ["TFE증착기_PM부품사양서.pdf", "TFE라인A_설비배치도.png"])
         self.assertEqual([r["name"] for r in pr["rfqs"]], ["RFQ-20261207-001"])
         st, r = self.buyer("GET", f"/purchase/rfqs/{pr['rfqs'][0]['id']}")
         self.assertEqual((r["type_label"], r["partial_ok"], r["valid_days"], r["request_keys"]), ("일반 물품 견적", True, 30, ["PR-1043"]))
@@ -54,16 +54,16 @@ class VdfRfqTest(unittest.TestCase):
         self.assertEqual(self.web("GET", f"/purchase/attachments/{pr['attachments'][0]['id']}", X_Erp_User="C01/IC/park")[0], 404, "다른 사업장은 못 연다")
 
     def test_pr_form_fields_and_two_step_approval(self):
-        pr = self.new_pr([{"item_code": "MAT-001234", "qty": 2, "line_no": 10, "need_by": later(10), "equipment": "생산라인 A"},
-                          {"item_name": "디지털 압력센서", "specification": "0~1MPa, DC 24V", "uom": "EA", "qty": 1, "line_no": 20}],
-                         title="공압 부품", doc_type="ZCON", remark="급하지 않음",
+        pr = self.new_pr([{"item_code": "MAT-100110", "qty": 2, "line_no": 10, "need_by": later(10), "equipment": "TFE 증착기 A"},
+                          {"item_name": "피라니 진공 게이지", "specification": "5×10⁻⁴~1,000 Torr, DC 24V", "uom": "EA", "qty": 1, "line_no": 20}],
+                         title="증착기 PM 부품", doc_type="ZCON", remark="급하지 않음",
                          attachments=[{"filename": "사양.txt", "mime_type": "text/plain", "content_base64": base64.b64encode(b"spec").decode()}])
         key = pr["request_key"]
-        self.assertEqual((pr["doc_type"]["code"], pr["lines"][1]["item_code"], pr["lines"][0]["equipment"]), ("ZCON", None, "생산라인 A"))
+        self.assertEqual((pr["doc_type"]["code"], pr["lines"][1]["item_code"], pr["lines"][0]["equipment"]), ("ZCON", None, "TFE 증착기 A"))
         big = base64.b64encode(b"0" * (4 * 1024 * 1024 + 1)).decode()
         for body, status in (({"attachments": [{"filename": "큰.bin", "mime_type": "application/octet-stream", "content_base64": big}]}, 413),
                              ({"doc_type": "ZZZZ"}, 400)):
-            st, _ = self.api("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "x", "lines": [{"item_code": "MAT-001234", "qty": 1}], **body},
+            st, _ = self.api("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "x", "lines": [{"item_code": "MAT-100110", "qty": 1}], **body},
                              X_Erp_User="C01/AS/M12345")
             self.assertEqual(st, status, body)
         self.assertEqual(self.api("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "x", "lines": [{"item_name": "규격 없음", "qty": 1}]},
@@ -77,8 +77,8 @@ class VdfRfqTest(unittest.TestCase):
         self.assertEqual([a["comment"] for a in got["approvals"]], ["확인했습니다", "2차 승인(구매팀)"])
 
     def test_pr_and_rfq_are_many_to_many(self):
-        a = self.approved_pr([{"item_code": "MAT-001234", "qty": 4, "line_no": 10}, {"item_code": "MAT-005678", "qty": 2, "line_no": 20}])
-        b = self.approved_pr([{"item_code": "MAT-001234", "qty": 3, "line_no": 10}])
+        a = self.approved_pr([{"item_code": "MAT-100110", "qty": 4, "line_no": 10}, {"item_code": "MAT-300106", "qty": 2, "line_no": 20}])
+        b = self.approved_pr([{"item_code": "MAT-100110", "qty": 3, "line_no": 10}])
         x = self.rfq({"rfq_type": "STANDARD", "lines": [{"request_key": a, "request_line": 10}, {"request_key": b, "request_line": 10}],
                       "suppliers": [{"supplier": "V14"}]})  # 두 PR → RFQ 하나
         y = self.rfq({"rfq_type": "STANDARD", "lines": [{"request_key": a, "request_line": 20}], "suppliers": [{"supplier": "V16"}]})  # PR 하나 → RFQ 둘
@@ -113,13 +113,13 @@ class VdfRfqTest(unittest.TestCase):
         self.assertEqual((rem(a), rem(b)), ([0, 2], [0]))
 
     def test_responses_partial_substitute_and_unregistered_award(self):
-        key = self.approved_pr([{"item_code": "MAT-001234", "qty": 2, "line_no": 10},
-                                {"item_name": "디지털 압력센서", "specification": "0~1MPa, DC 24V, 4~20mA", "uom": "EA", "qty": 1, "line_no": 20}])
+        key = self.approved_pr([{"item_code": "MAT-100110", "qty": 2, "line_no": 10},
+                                {"item_name": "피라니 진공 게이지", "specification": "5×10⁻⁴~1,000 Torr, DC 24V, 0~10V", "uom": "EA", "qty": 1, "line_no": 20}])
         r = self.rfq({"rfq_type": "STANDARD", "partial_ok": False, "suppliers": [{"supplier": "V07"}],
                       "lines": [{"request_key": key, "request_line": 10, "substitute_ok": False}, {"request_key": key, "request_line": 20}]})
         doc = r["documents"][0]["order_id"]
         ln10 = {"order_line": 10, "offered_qty": 2, "unit_minor": 110000, "delivery_on": later(14)}
-        ln20 = {"order_line": 20, "offered_qty": 1, "unit_minor": 55000, "delivery_on": later(14), "is_substitute": True, "offered_product": "압력센서 PS-100", "maker": "가상센서"}
+        ln20 = {"order_line": 20, "offered_qty": 1, "unit_minor": 55000, "delivery_on": later(14), "is_substitute": True, "offered_product": "피라니 게이지 PG-100", "maker": "가상센서"}
         post = lambda body: self.buyer("POST", f"/purchase/purchase-orders/{doc}/offers", {"external_number": "Q-7", "valid_till": later(30), **body})
         self.assertEqual(post({"lines": [ln20]})[0], 409, "부분 견적 불가")
         self.assertEqual(post({"lines": [{**ln10, "is_substitute": True, "offered_product": "다른 실린더"}, ln20]})[0], 409, "대체품 불가 품목")
@@ -132,14 +132,14 @@ class VdfRfqTest(unittest.TestCase):
         st, err = award({})
         self.assertEqual(st, 409, err)
         self.assertIn("미등록 자재", err["error"]["message"])
-        self.assertEqual(self.web("PUT", "/master/admin/items", {"code": "MAT-009012", "name": "디지털 압력센서", "specification": "0~1MPa, DC 24V, 4~20mA", "uom_code": "EA"},
+        self.assertEqual(self.web("PUT", "/master/admin/items", {"code": "MAT-500110", "name": "피라니 진공 게이지", "specification": "5×10⁻⁴~1,000 Torr, DC 24V, 0~10V", "uom_code": "EA"},
                                   X_Erp_User="C01/HQ/admin")[0], 200)
-        st, po = award({"lines": [{"order_line": 10}, {"order_line": 20, "item_code": "MAT-009012"}]})
-        self.assertEqual((st, [ln["item_code"] for ln in po.get("lines", [])]), (200, ["MAT-001234", "MAT-009012"]), po)
-        self.assertIn("MAT-009012", [h["item_code"] for h in self.api("GET", "/purchase/purchase-history?supplier=V07", X_Erp_User="C01/AS/P10031")[1]])
+        st, po = award({"lines": [{"order_line": 10}, {"order_line": 20, "item_code": "MAT-500110"}]})
+        self.assertEqual((st, [ln["item_code"] for ln in po.get("lines", [])]), (200, ["MAT-100110", "MAT-500110"]), po)
+        self.assertIn("MAT-500110", [h["item_code"] for h in self.api("GET", "/purchase/purchase-history?supplier=V07", X_Erp_User="C01/AS/P10031")[1]])
 
     def test_capex_requirements_and_responses(self):
-        key = self.approved_pr([{"item_code": "MAT-001234", "qty": 1, "line_no": 10}])
+        key = self.approved_pr([{"item_code": "MAT-100110", "qty": 1, "line_no": 10}])
         line = {"request_key": key, "request_line": 10, "attrs": {"tech_spec": "사양서 참조"}, "applies": ["install"]}
         head = {"rfq_type": "CAPEX", "attrs": {"warranty": "2년", "acceptance": "시운전 후 검수", "cost_breakdown": True}}
         st, err = self.buyer("POST", "/purchase/rfqs", {**head, "title": "t", "due_at": later(3), "attrs": {"warranty": "2년"}, "lines": [line]})
@@ -159,7 +159,7 @@ class VdfRfqTest(unittest.TestCase):
     def test_rfq_mail_body_follows_policy_and_hides_pr_link(self):
         st, mail = self.api("POST", "/mail/documents", {"order_id": 1}, X_Erp_User="C01/AS/P10031")
         self.assertEqual(st, 201, mail)
-        for text in ("RFQ-20261207-001 (일반 물품 견적)", "견적 제출 기한: 2026-12-10 18:00", "구매기업: VDF디스플레이", "30. 디지털 압력센서",
+        for text in ("RFQ-20261207-001 (일반 물품 견적)", "견적 제출 기한: 2026-12-10 18:00", "구매기업: VDF디스플레이", "30. 피라니 진공 게이지",
                      "[회신 항목]", "- 배송비 및 부가가치세 포함 여부 명시"):
             self.assertIn(text, mail["body"])
         self.assertNotIn("PR-", mail["body"], "PR 연결은 공급사에게 보이지 않는다")
