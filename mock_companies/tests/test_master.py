@@ -68,6 +68,7 @@ class GaramMasterTest(unittest.TestCase):
             ("members", {"plant_code": "GS", "login": "jung", "dept_code": "MNT", "role": "requester", "name": "정보전"}),
             ("members", {"plant_code": "GS", "login": "yoon", "dept_code": "PUR", "role": "buyer", "name": "윤구매"}),
             ("members", {"plant_code": "GS", "login": "oh", "dept_code": "PUR", "role": "approver", "name": "오승인"}),
+            ("members", {"plant_code": "GS", "login": "ko", "dept_code": "MNT", "role": "approver", "name": "고보전"}),
             ("units", {"code": "SET", "label_ko": "세트"}),
             ("items", {"code": "PUMP-50", "name": "원심 펌프", "specification": "50A", "uom_code": "SET"}),
             ("suppliers", {"code": "V09", "name": "새한펌프", "active": True}),
@@ -94,7 +95,7 @@ class GaramMasterTest(unittest.TestCase):
                           X_Erp_User="C01/GS/jung")
         self.assertEqual(st, 201, pr)
         key = pr["request_key"]
-        self.assertEqual(self.web("POST", f"/purchase/purchase-requests/{key}/review", {}, X_Erp_User="C01/GS/yoon")[0], 200)
+        self.assertEqual(self.web("POST", f"/purchase/purchase-requests/{key}/review", {}, X_Erp_User="C01/GS/ko")[0], 200, "1차 승인: 보전팀 팀장")
         st, pr = self.web("POST", f"/purchase/purchase-requests/{key}/approve", {}, X_Erp_User="C01/GS/oh")
         self.assertEqual((st, pr["status"]["code"], pr["lines"][0]["uom_label"]), (200, "30", "세트"))
         st, prices = self.api("GET", "/master/prices?item=PUMP-50", X_Erp_User="C01/GS/yoon")
