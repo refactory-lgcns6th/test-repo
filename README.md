@@ -25,17 +25,17 @@
 <table>
 <tr>
 <td width="50%" valign="top">
-<a href="docs/images/garam/g03-pr-compare.png"><img src="docs/images/garam/g03-pr-compare.png" alt="가람디스플레이 견적 비교"></a>
+<a href="docs/images/garam/g03-rfq-compare.png"><img src="docs/images/garam/g03-rfq-compare.png" alt="가람디스플레이 견적 비교"></a>
 <h3>가람디스플레이</h3>
 <b>mock 고객사 ERP · Odoo 18형 구매</b><br>
-구매요청 → 공급사별 견적요청 → 견적 비교 → 발주. 마이크로서비스 5개, 회사 전용 Kafka.<br>
+구매요청 → 2단계 승인 → 견적요청서(유형 4종) → 공급사별 발송·견적 비교 → 발주. 마이크로서비스 5개, 회사 전용 Kafka.<br>
 <sub>직원 화면 <code>:8100</code> · Ven:Fit API <code>:8101/api</code> · <a href="mock_companies/README.md#가람디스플레이-b형">mock_companies</a></sub>
 </td>
 <td width="50%" valign="top">
 <a href="docs/images/dodam/d02-req.png"><img src="docs/images/dodam/d02-req.png" alt="도담푸드 청구품의등록"></a>
 <h3>도담푸드</h3>
 <b>mock 고객사 ERP · K-ERP형 구매·입고</b><br>
-청구품의 → 결재 → 발주 → 입고·검사·재고 반영. 사번 × 사업장 × 메뉴 × 행위 권한.<br>
+청구품의 → 결재 → 견적요청·비교 → 발주 → 입고·검사·재고 반영. 사번 × 사업장 × 메뉴 × 행위 권한.<br>
 <sub>직원 화면 <code>:8200</code> · Ven:Fit API <code>:8201/erp</code> · <a href="mock_companies/README.md#도담푸드-k-erp형">mock_companies</a></sub>
 </td>
 </tr>
@@ -60,7 +60,7 @@
 ## 무엇을 만들었나
 
 - **Ven:Fit이 붙을 고객사 ERP를 진짜처럼.** 가람(Odoo 18형)과 도담(K-ERP형)은 서로 모르는 두 회사입니다. DB, Kafka, 네트워크, 인증이 모두 따로이고, 직원 화면은 실제 ERP 화면 배치를 따릅니다.
-- **Ven:Fit 전용 외부 API 하나.** 회사마다 gateway가 허용 목록에 있는 경로만 엽니다. Ven:Fit이 쓰는 곳은 **PR 등록**과 **추천 견적 전송** 두 곳뿐이고, 승인·발주 확정·입고는 회사 직원이 합니다.
+- **Ven:Fit 전용 외부 API 하나.** 회사마다 gateway가 허용 목록에 있는 경로만 엽니다. Ven:Fit이 쓰는 곳은 **PR 등록**과 **추천 견적 전송** 두 곳뿐이고, 승인·발주 확정·입고는 회사 직원이 합니다. 응답을 못 받고 다시 보내도 요청 키로 한 번만 처리되고, 가람은 견적 내용을 받아 회신 견적으로 기록합니다(수행계획서 v1.0, 실제 ERP 방식 기준).
 - **마이크로서비스와 이벤트.** 서비스 10개(회사마다 기준정보·구매·메일/입고·gateway·web)가 각자 DB를 갖고, 조회는 내부 API로, 상태 변화는 트랜잭셔널 아웃박스를 거친 Kafka 이벤트로 알립니다. 같은 이벤트가 두 번 와도 한 번만 반영합니다.
 - **GitOps 배포.** kind 클러스터에 Argo CD가 회사별 네임스페이스로 배포하고, NetworkPolicy로 회사끼리 막습니다. 로컬에서는 `pip install` 없이 표준 라이브러리만으로 같은 주소에 뜹니다.
 - **업무 규칙은 서버가 지킵니다.** 잔량 초과 발주, 입고된 발주의 취소(이중 구매), 재고 중복 반영, 수정 전 견적으로 발주, 다른 사업장 권한 부여 같은 실수를 막고, 각각 자동 테스트로 재현합니다.
