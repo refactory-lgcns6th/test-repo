@@ -11,11 +11,11 @@ INSERT INTO site_permission VALUES
  ('D01','IC','E3001','RCV','create'),('D01','IC','E3001','RCV','read'),('D01','IC','E3001','RCV','post'),('D01','IC','E3001','PUR_ORD','read'),
  ('D01','IC','E3002','QC','create'),('D01','IC','E3002','RCV','read'),
  ('D01','AS','E9001','PUR_REQ','read'),('D01','AS','E9001','PUR_ORD','create'),('D01','AS','E9001','PUR_ORD','read'),('D01','AS','E9001','MST','read');
-INSERT INTO item VALUES
+INSERT INTO item(company_code,item_code,name,spec,uom_code) VALUES
  ('D01','SV-50','위생 버터플라이 밸브','50A, SUS316L, 클램프형','EA'),
  ('D01','FG-50','페룰 가스켓','50A, EPDM','EA'),
  ('D01','CL-50','헤룰 클램프','50A, SUS304','EA');
-INSERT INTO vendor VALUES ('D01','V100','한맥위생','000-00-00001'),('D01','V200','청솔기계','000-00-00002');
+INSERT INTO vendor(company_code,vendor_code,name,biz_no) VALUES ('D01','V100','한맥위생','000-00-00001'),('D01','V200','청솔기계','000-00-00002');
 INSERT INTO item_price_version VALUES
  ('D01','P-SV50-STD','SV-50',NULL,'KRW',98000,'2026-01-01',NULL),
  ('D01','P-SV50-V100-25','SV-50','V100','KRW',90000,'2025-01-01','2026-01-01'),
@@ -52,7 +52,7 @@ INSERT INTO site_permission VALUES
  ('D01','AS','E9004','PUR_ORD','read'),
  ('D01','AS','E9001','QT_IN','read'),
  ('D01','AS','E9001','RCV','read');
-INSERT INTO item VALUES
+INSERT INTO item(company_code,item_code,name,spec,uom_code) VALUES
  ('D01','PK-FILM-500','포장 필름','PE, 500mm x 1000m','RL'),
  ('D01','BOX-A4','골판지 박스','A형, 400x300x250','EA'),
  ('D01','LBL-100','라벨 용지','100x70mm, 1000매','RL'),
@@ -70,7 +70,7 @@ INSERT INTO item VALUES
  ('D01','OIL-H1','식품용 윤활유','H1 등급, 400g','EA'),
  ('D01','SCALE-30','전자저울','30kg, 1g','EA'),
  ('D01','TRAY-SUS','스테인리스 트레이','600x400','EA');
-INSERT INTO vendor VALUES
+INSERT INTO vendor(company_code,vendor_code,name,biz_no) VALUES
  ('D01','V300','동해포장','000-00-00301'),
  ('D01','V310','새솔패키지','000-00-00302'),
  ('D01','V320','라벨원','000-00-00303'),
@@ -129,3 +129,9 @@ INSERT INTO item_price_version VALUES
 INSERT INTO site_permission VALUES
  ('D01','IC','E2001','RFQ','create'),('D01','IC','E2001','RFQ','read'),('D01','IC','E2002','RFQ','read'),
  ('D01','AS','E9001','RFQ','create'),('D01','AS','E9001','RFQ','read'),('D01','AS','E9003','RFQ','read');
+
+-- 포장 단위·입수량과 거래처 사용여부(2026-12-08, 수행계획서 v1.0 §3.4). V470 은 거래를 멈춘 거래처(단가·발주 없음).
+UPDATE item SET pack_uom_code='BX', pack_qty_milli=50000 WHERE company_code='D01' AND item_code='FG-50';
+UPDATE item SET pack_uom_code='BX', pack_qty_milli=20000 WHERE company_code='D01' AND item_code='CL-50';
+UPDATE item SET pack_uom_code='BX', pack_qty_milli=100000 WHERE company_code='D01' AND item_code='GSK-TR-25';
+UPDATE vendor SET use_yn='N' WHERE company_code='D01' AND vendor_code='V470';

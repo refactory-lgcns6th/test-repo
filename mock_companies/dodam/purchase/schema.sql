@@ -154,7 +154,8 @@ CREATE TABLE purchase_order_line (
 CREATE TABLE quote_inbox (
   company_code TEXT NOT NULL, site_code TEXT NOT NULL, handoff_key TEXT NOT NULL, request_no TEXT NOT NULL,
   sender_emp TEXT NOT NULL, selection_reason TEXT NOT NULL, content_hash TEXT, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (company_code, handoff_key),
+  receipt_no TEXT NOT NULL, -- ERP 접수번호 QI+날짜+순번, 품의번호처럼 사업장마다 매김 (2026-12-08, 수행계획서 v1.0 FR-15)
+  PRIMARY KEY (company_code, handoff_key), UNIQUE (company_code, site_code, receipt_no),
   FOREIGN KEY (company_code, site_code, request_no) REFERENCES approval_request(company_code, site_code, request_no)
 ) STRICT;
 CREATE TABLE quote_inbox_line (

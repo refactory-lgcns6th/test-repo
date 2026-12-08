@@ -33,8 +33,8 @@ ADMIN = {
     "sites": ("site", ("site_code",), ("name",)),
     "employees": ("employee", ("employee_id",), ("name", "dept")),
     "permissions": ("site_permission", ("site_code", "employee_id", "menu_code", "action_code"), ()),
-    "items": ("item", ("item_code",), ("name", "spec", "uom_code")),
-    "vendors": ("vendor", ("vendor_code",), ("name", "biz_no")),
+    "items": ("item", ("item_code",), ("name", "spec", "uom_code", "pack_uom_code", "pack_qty_milli")),
+    "vendors": ("vendor", ("vendor_code",), ("name", "biz_no", "use_yn")),
     "prices": ("item_price_version", ("price_id",), ("item_code", "vendor_code", "currency", "unit_price_minor", "valid_from", "valid_to")),
     "policies": ("purchase_stage_policy", ("site_code", "policy_version"), ("advice_required", "inspection_required")),
 }
@@ -179,14 +179,14 @@ def me(req):
 def items(req):
     _guard(req)
     with store.read() as c:
-        return rows(c.execute("SELECT item_code, name, spec, uom_code FROM item WHERE company_code=? ORDER BY item_code", (COMPANY,)))
+        return rows(c.execute("SELECT item_code, name, spec, uom_code, pack_uom_code, pack_qty_milli FROM item WHERE company_code=? ORDER BY item_code", (COMPANY,)))
 
 
 @app.route("GET", "/sites/{site}/vendors")
 def vendors(req):
     _guard(req)
     with store.read() as c:
-        return rows(c.execute("SELECT vendor_code, name, biz_no FROM vendor WHERE company_code=? ORDER BY vendor_code", (COMPANY,)))
+        return rows(c.execute("SELECT vendor_code, name, biz_no, use_yn FROM vendor WHERE company_code=? ORDER BY vendor_code", (COMPANY,)))
 
 
 @app.route("GET", "/sites/{site}/prices")

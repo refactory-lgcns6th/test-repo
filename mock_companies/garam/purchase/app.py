@@ -244,6 +244,8 @@ def list_pr(req):
         sql += " AND requested_by=?"; args.append(user.login)
     if req.query.get("status"):
         sql += " AND pa_001=?"; args.append(req.query["status"])
+    if req.query.get("external_id"):  # 등록 응답을 못 받았을 때 보낸 쪽 요청 키로 먼저 찾는다(수행계획서 v1.0 E.6)
+        sql += " AND external_id=?"; args.append(req.query["external_id"])
     with store.read() as c:
         return [pr_view(c, user, pr, detail=False) for pr in rows(c.execute(sql + " ORDER BY id DESC", args))]
 
@@ -711,8 +713,10 @@ def receive_handoff(req):
             latest = c.execute("SELECT MAX(revision) FROM vendor_offer WHERE company_id=? AND order_id=?", (user.company, ov["order_id"])).fetchone()[0]
             if ov["revision"] != latest or ov["state"] == "cancel":
                 raise HttpError(409, f"최신 견적이 아니거나 취소된 문서입니다: {oid}")
-        c.execute("INSERT INTO quote_handoff(company_id,plant_code,approval_key,request_key,actor,selection_reason,content_hash) VALUES (?,?,?,?,?,?,?)",
-                  (user.company, user.plant, approval_key, pr_key(pr["id"]), user.login, reason, sent))
+        day = f"QH-{date.today():%Y%m%d}-"  # 견적요청서 번호(RFQ-…)와 같은 방식: 그날 몇 번째인가
+        n = c.execute("SELECT count(*) FROM quote_handoff WHERE company_id=? AND receipt_no LIKE ?", (user.company, day + "%")).fetchone()[0]
+        c.execute("INSERT INTO quote_handoff(company_id,plant_code,approval_key,request_key,actor,selection_reason,content_hash,receipt_no) VALUES (?,?,?,?,?,?,?,?)",
+                  (user.company, user.plant, approval_key, pr_key(pr["id"]), user.login, reason, sent, f"{day}{n + 1:03d}"))
         c.executemany("INSERT INTO quote_handoff_offer VALUES (?,?,?,?)", [(user.company, approval_key, oid, i) for i, oid in enumerate(wanted, 1)])
         audit(c, user, "quote_handoff", approval_key, None, "received", f"{pr_key(pr['id'])} 추천 견적 {len(wanted)}건 수신")
         return 201, handoff_view(c, user.company, approval_key, replay=False)
@@ -737,7 +741,7 @@ def record_handoff_offers(c, user: User, pr: dict, offers: list) -> list[int]:
 def handoff_view(c, company: str, approval_key: str, replay: bool) -> dict:
     h = one(c.execute("SELECT * FROM quote_handoff WHERE company_id=? AND approval_key=?", (company, approval_key)))
     offers = rows(c.execute("SELECT native_offer_key, rank FROM quote_handoff_offer WHERE company_id=? AND approval_key=? ORDER BY rank", (company, approval_key)))
-    return {"approval_key": approval_key, "request_key": h["request_key"], "actor": h["actor"], "selection_reason": h["selection_reason"],
+    return {"receipt_no": h["receipt_no"], "approval_key": approval_key, "request_key": h["request_key"], "actor": h["actor"], "selection_reason": h["selection_reason"],
             "received_at": h["created_at"], "replay": replay,
             "offers": [{"rank": o["rank"], **offer_view(c, company, int(o["native_offer_key"]), pr_id(h["request_key"]))} for o in offers]}
 

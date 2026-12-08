@@ -129,7 +129,7 @@ const SCREENS = { reqReg: ["청구품의등록", "PUR_REQ", "read"], reqApv: ["�
   rfqCmp: ["견적접수비교", "RFQ", "read"], ordReg: ["발주등록", "PUR_ORD", "read"], inbox: ["추천견적접수", "QT_IN", "read"], rcv: ["입고처리", "RCV", "read"] };
 const DOC_TYPES = { ZMNT: "설비 유지보수 자재", ZCON: "일반 소모품", ZCAP: "설비·자산", ZDEV: "신규 개발 부품" };
 const BASIS = { item: "공통 단가", vendor: "거래처 단가", last_item: "직전 품목", last_vendor: "직전 거래처", quote: "견적" };
-// 기준정보: [이름, 열 목록, 방식]. 열 옵션 key=키, ref=다른 기준정보에서 고름, opt=비워도 됨, bool=예/아니오
+// 기준정보: [이름, 열 목록, 방식]. 열 옵션 key=키, ref=다른 기준정보에서 고름, opt=비워도 됨, bool=예/아니오, milli=1/1000 단위로 저장
 // 방식: grant=고치지 않고 부여·회수만(권한), append=고치지 않고 새 버전만(구매단계설정)
 const MASTER = {
   sites: ["사업장", [["site_code", "사업장코드", { key: 1 }], ["name", "사업장명"]]],
@@ -138,8 +138,10 @@ const MASTER = {
   employees: ["사원", [["employee_id", "사번", { key: 1 }], ["name", "성명"], ["dept", "부서"]]],
   permissions: ["권한", [["site_code", "사업장", { key: 1, ref: "sites" }], ["employee_id", "사번", { key: 1, ref: "employees" }],
     ["menu_code", "메뉴", { key: 1, options: MENUS }], ["action_code", "행위", { key: 1, options: ACTIONS }]], "grant"],
-  items: ["품목", [["item_code", "품목코드", { key: 1 }], ["name", "품명"], ["spec", "규격", { opt: 1 }], ["uom_code", "단위", { def: "EA" }]]],
-  vendors: ["거래처", [["vendor_code", "거래처코드", { key: 1 }], ["name", "거래처명"], ["biz_no", "사업자번호", { opt: 1 }]]],
+  items: ["품목", [["item_code", "품목코드", { key: 1 }], ["name", "품명"], ["spec", "규격", { opt: 1 }], ["uom_code", "단위", { def: "EA" }],
+    ["pack_uom_code", "포장단위(비우면 낱개)", { opt: 1 }], ["pack_qty_milli", "입수량", { milli: 1, opt: 1 }]]],
+  vendors: ["거래처", [["vendor_code", "거래처코드", { key: 1 }], ["name", "거래처명"], ["biz_no", "사업자번호", { opt: 1 }],
+    ["use_yn", "사용여부", { options: { Y: "사용", N: "거래중지" } }]]],
   prices: ["단가", [["price_id", "단가ID", { key: 1 }], ["item_code", "품목", { ref: "items" }], ["vendor_code", "거래처", { ref: "vendors", opt: 1 }],
     ["currency", "통화", { def: "KRW" }], ["unit_price_minor", "단가(원)", { type: "number" }], ["valid_from", "시작일", { type: "date", def: () => today() }],
     ["valid_to", "종료일", { type: "date", opt: 1 }]]],
@@ -576,7 +578,7 @@ async function scrRcv(id) {
 const list = ent => api("GET", `/master${S()}/admin/${ent}`).then(r => cache[ent] = r);
 const keysOf = ent => MASTER[ent][1].filter(f => f[2]?.key).map(f => f[0]);
 const rowKey = (ent, r) => keysOf(ent).map(k => r[k]).join("|");
-function shown(f, r) { const [col, , o = {}] = f, v = r[col]; return o.bool ? (v ? "예" : "아니오") : o.options ? `${o.options[v] || v}` : v ?? ""; }
+function shown(f, r) { const [col, , o = {}] = f, v = r[col]; return o.bool ? (v ? "예" : "아니오") : o.milli ? (v == null ? "" : v / 1000) : o.options ? `${o.options[v] || v}` : v ?? ""; }
 async function scrMaster(ent) {
   const s = S_("m-" + ent), [label, flds, mode] = MASTER[ent];
   await Promise.all([list(ent), ...[...new Set(flds.map(f => f[2]?.ref).filter(Boolean))].map(list)]);
@@ -590,8 +592,8 @@ async function scrMaster(ent) {
         ${!opts.length && !o.opt ? `<option value="">먼저 ${MASTER[o.ref][0]}을(를) 등록하세요</option>` : ""}
         ${opts.map(([k, t]) => `<option value="${esc(k)}" ${sel && sel[col] === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
     }
-    const val = sel ? sel[col] ?? "" : typeof o.def === "function" ? o.def() : o.def ?? "";
-    return `<label>${name} <input name="${col}" type="${o.type || "text"}" ${o.type === "number" ? 'min="0"' : ""} value="${esc(val)}" ${o.opt ? "" : "required"} ${lock}
+    const val = sel ? (o.milli ? shown(f, sel) : sel[col] ?? "") : typeof o.def === "function" ? o.def() : o.def ?? "";
+    return `<label>${name} <input name="${col}" type="${o.milli ? "number" : o.type || "text"}" ${o.milli ? 'step="any" min="0"' : o.type === "number" ? 'min="0"' : ""} value="${esc(val)}" ${o.opt ? "" : "required"} ${lock}
       ${col === "policy_version" ? 'placeholder="비우면 다음 버전"' : ""}></label>`;
   };
   const note = mode === "grant" ? "권한은 사업장 × 사번 × 메뉴 × 행위로 줍니다. 고치지 않고 부여하거나 회수합니다."
@@ -776,7 +778,7 @@ document.addEventListener("submit", e => {
     for (const [col, , o = {}] of flds) {
       if (o.key && sel) { body[col] = sel[col]; continue; }
       const el = f.elements[col];
-      body[col] = o.bool ? el.checked : o.type === "number" ? (el.value === "" ? null : +el.value) : el.value || null;
+      body[col] = o.bool ? el.checked : o.milli ? (el.value === "" ? null : Math.round(+el.value * 1000)) : o.type === "number" ? (el.value === "" ? null : +el.value) : el.value || null;
     }
     if (ent === "policies" && body.policy_version == null)
       body.policy_version = Math.max(0, ...cache.policies.filter(p => p.site_code === body.site_code).map(p => p.policy_version)) + 1;

@@ -11,7 +11,7 @@ INSERT INTO member VALUES
  ('C02','IC','han','PUR','buyer','한소재');
 INSERT INTO supplier VALUES ('C01','V01','한결제어',1),('C01','V02','가온유체기술',1),('C02','V01','소재상사',1);
 INSERT INTO contact VALUES ('C01','V01','S1','한결 영업','sales@hangyeol.example'),('C01','V02','S1','가온 영업','quote@gaon.example'),('C02','V01','S1','소재 영업','sales@sojae.example');
-INSERT INTO item VALUES
+INSERT INTO item(company_id,code,name,specification,uom_code) VALUES
  ('C01','VALVE-DN30','버터플라이 밸브','DN30, SUS304, 웨이퍼형','EA'),
  ('C01','GASKET-DN30','가스켓','DN30, EPDM','EA'),
  ('C02','VALVE-DN30','버터플라이 밸브','DN30','EA');
@@ -37,7 +37,7 @@ INSERT INTO member VALUES
  ('C01','IC','yoo','PUR','buyer','유구매'),
  ('C01','PT','kwon','FAC','requester','권설비'),
  ('C01','PT','seo','PUR','approver','서승인');
-INSERT INTO item VALUES
+INSERT INTO item(company_id,code,name,specification,uom_code) VALUES
  ('C01','BEARING-6205','볼베어링','6205ZZ, 25x52x15','EA'),
  ('C01','MOTOR-0.75K','유도전동기','0.75kW, 4P, 380V','EA'),
  ('C01','FILTER-HEPA','HEPA 필터','610x610x150, H13','EA'),
@@ -158,6 +158,10 @@ INSERT INTO member VALUES
  ('C01','AS','M10021','MNT','approver','이성민'),
  ('C01','AS','P10007','P100','approver','박지현'),
  ('C01','AS','P10031','P100','buyer','박민수');
-INSERT INTO item VALUES
+INSERT INTO item(company_id,code,name,specification,uom_code) VALUES
  ('C01','MAT-001234','공압 실린더','CDQ2B32-100DZ (복동형, Ø32 × 100mm)','EA'),
  ('C01','MAT-005678','솔레노이드 밸브','SY5120-5LZ-01 (5포트, DC 24V)','EA');
+
+-- 포장 정보(2026-12-08, 수행계획서 v1.0 §3.4): 박스로 사는 품목. 나머지는 낱개.
+UPDATE item SET pack_uom_code='BOX', pack_qty_milli=10000 WHERE company_id='C01' AND code IN ('GASKET-DN30','BEARING-6205');
+UPDATE item SET pack_uom_code='BOX', pack_qty_milli=20000 WHERE company_id='C01' AND code='RELAY-24V';

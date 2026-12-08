@@ -206,6 +206,8 @@ def list_requests(req):
         sql += " AND approval_state=?"; args.append(req.query["state"])
     if req.query.get("open") == "1":
         sql += " AND closed_at IS NULL"
+    if req.query.get("interface_key"):  # 등록 응답을 못 받았을 때 연계 키로 먼저 찾는다(수행계획서 v1.0 E.6)
+        sql += " AND interface_key=?"; args.append(req.query["interface_key"])
     with store.read() as c:
         return [request_view(c, r, detail=False) for r in rows(c.execute(sql + " ORDER BY request_no DESC", args))]
 
@@ -796,8 +798,9 @@ def receive_quotes(req):
             raise HttpError(409, "승인되고 종결되지 않은 청구품의만 견적을 접수할 수 있습니다.")
         req_lines = {x["line_no"]: x for x in rows(c.execute(
             "SELECT * FROM approval_request_line WHERE company_code=? AND site_code=? AND request_no=?", (COMPANY, site, no)))}
-        c.execute("INSERT INTO quote_inbox(company_code,site_code,handoff_key,request_no,sender_emp,selection_reason,content_hash) VALUES (?,?,?,?,?,?,?)",
-                  (COMPANY, site, key, no, emp, reason, sent))
+        receipt = next_no(c, "quote_inbox", "receipt_no", "QI", site, date.today().isoformat())
+        c.execute("INSERT INTO quote_inbox(company_code,site_code,handoff_key,request_no,sender_emp,selection_reason,content_hash,receipt_no) VALUES (?,?,?,?,?,?,?,?)",
+                  (COMPANY, site, key, no, emp, reason, sent, receipt))
         for i, off in enumerate(offers, 1):
             rank = int(off.get("rank") or i)
             for ln in off.get("lines", []):
@@ -818,7 +821,7 @@ def inbox_view(c, key: str, replay: bool) -> dict:
         o = offers.setdefault(ln["rank"], {"rank": ln["rank"], "vendor_code": ln["vendor_code"], "vendor_name": ln["vendor_name"], "source_ref": ln["source_ref"], "lines": []})
         o["lines"].append({"request_line": ln["request_line"], "item_code": ln["item_code"], "offered": qty(ln["offered_qty_milli"]),
                            "unit_price_minor": ln["unit_price_minor"], "delivery_on": ln["delivery_on"]})
-    return {"handoff_key": key, "site": h["site_code"], "request_no": h["request_no"], "sender_emp": h["sender_emp"],
+    return {"receipt_no": h["receipt_no"], "handoff_key": key, "site": h["site_code"], "request_no": h["request_no"], "sender_emp": h["sender_emp"],
             "selection_reason": h["selection_reason"], "received_at": h["received_at"], "replay": replay, "offers": list(offers.values())}
 
 
@@ -836,10 +839,15 @@ def list_inbox(req):
 
 @app.route("GET", "/sites/{site}/purchase-history")
 def history(req):
-    """발주 이력과 확정 단가. 벤핏이 직전 단가·기존 거래처 실적을 볼 때 쓴다."""
+    """발주 이력과 확정 단가. 벤핏이 직전 단가·기존 거래처 실적을 볼 때 쓴다.
+    납기 실적(수행계획서 v1.0 §3.4)은 입고 반영 수량(received)과 마지막 입고 반영일(last_received_at, 아직 없으면 null).
+    SAP 발주 이력의 입고 전기일과 같은 자리이고, 입고 서비스가 알려 온 사본(order_line_receipt)에서 읽는다."""
     site = req.params["site"]
     authorize(req, PUR_ORD, "read")
-    sql = ("SELECT h.order_no, h.vendor_code, h.ordered_on, r.item_code, l.ordered_qty_milli, l.price_basis, l.unit_price_minor, l.currency "
+    rcv = ("FROM order_line_receipt x WHERE x.company_code=l.company_code AND x.site_code=l.site_code "
+           "AND x.order_no=l.order_no AND x.order_line=l.line_no")
+    sql = ("SELECT h.order_no, h.vendor_code, h.ordered_on, r.item_code, l.ordered_qty_milli, l.price_basis, l.unit_price_minor, l.currency, "
+           f"(SELECT COALESCE(SUM(x.qty_milli),0) {rcv}) AS received_qty_milli, (SELECT MAX(x.posted_at) {rcv}) AS last_received_at "
            "FROM purchase_order_line l JOIN purchase_order h ON h.company_code=l.company_code AND h.site_code=l.site_code AND h.order_no=l.order_no "
            "JOIN approval_request_line r ON r.company_code=l.company_code AND r.site_code=l.site_code AND r.request_no=l.source_request AND r.line_no=l.source_request_line "
            "WHERE h.company_code=? AND h.site_code=? AND h.order_state='issued'")
@@ -851,5 +859,5 @@ def history(req):
     with store.read() as c:
         out = rows(c.execute(sql + " ORDER BY h.ordered_on DESC, h.order_no DESC", args))
     for r in out:
-        r["ordered"] = qty(r["ordered_qty_milli"])
+        r["ordered"], r["received"] = qty(r["ordered_qty_milli"]), qty(r["received_qty_milli"])
     return out

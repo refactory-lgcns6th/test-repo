@@ -130,7 +130,8 @@ const MASTER = {
   members: ["사용자", [["plant_code", "사업장", { key: 1, ref: "plants" }], ["login", "로그인 ID", { key: 1 }], ["name", "이름"],
     ["dept_code", "부서", { ref: "departments" }], ["role", "역할", { options: ROLES }]]],
   units: ["단위", [["code", "단위 코드", { key: 1 }], ["label_ko", "표시 이름"]]],
-  items: ["품목", [["code", "품목 코드", { key: 1 }], ["name", "품목명"], ["specification", "규격"], ["uom_code", "단위", { ref: "units" }]]],
+  items: ["품목", [["code", "품목 코드", { key: 1 }], ["name", "품목명"], ["specification", "규격"], ["uom_code", "단위", { ref: "units" }],
+    ["pack_uom_code", "포장 단위(단위 코드, 비우면 낱개)", { opt: 1 }], ["pack_qty_milli", "포장당 수량", { milli: 1, opt: 1 }]]],
   suppliers: ["거래처", [["code", "거래처 코드", { key: 1 }], ["name", "거래처명"], ["active", "거래 중", { bool: 1, def: true }]]],
   contacts: ["거래처 담당자", [["vendor", "거래처", { key: 1, ref: "suppliers" }], ["code", "담당자 코드", { key: 1, def: "S1" }], ["name", "이름"], ["email", "이메일", { type: "email" }]]],
   prices: ["거래처 단가표", [["vendor", "거래처", { key: 1, ref: "suppliers" }], ["item_code", "품목", { key: 1, ref: "items" }],
@@ -677,7 +678,7 @@ document.addEventListener("submit", e => {
     for (const [col, , o = {}] of fields) {
       if (o.key && v.row) { body[col] = v.row[col]; continue; }
       const el = f.elements[col];
-      body[col] = o.bool ? el.checked : o.milli ? Math.round(+el.value * 1000) : el.type === "number" ? +el.value : el.value || null;
+      body[col] = o.bool ? el.checked : o.milli ? (o.opt && el.value === "" ? null : Math.round(+el.value * 1000)) : el.type === "number" ? +el.value : el.value || null;
     }
     api("PUT", `/master/admin/${v.ent}`, body).then(async row => {
       v.row = row; say(`${label}을(를) 저장했습니다.`); await render();
