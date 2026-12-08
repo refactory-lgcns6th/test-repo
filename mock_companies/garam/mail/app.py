@@ -3,7 +3,7 @@
 실제 SMTP 발송은 하지 않는다. dispatch 의 outcome 으로 성공·실패를 흉내 낸다.
 첫 발송이 성공하면 MailDispatched 이벤트로 구매 서비스에 알린다(RFQ 문서 draft → sent).
 구매 서비스가 발주 확정·취소를 알려 오면(PurchaseOrderAwarded/Confirmed/Cancelled) 그 문서의 견적요청(RFQ) 메일을 closed 로 닫는다.
-발주서(PO) 메일은 발주가 확정된 문서에만 쓴다(Odoo 18 'Send PO by Email').
+발주서(PO) 메일은 발주가 확정된 문서에만 쓴다. 견적요청 본문({rfq})은 구매 서비스가 RFQ 작성 정책대로 만들어 준다.
 """
 import base64
 import uuid
@@ -95,10 +95,11 @@ def create_draft(req):
         tpl = one(c.execute("SELECT * FROM mail_template WHERE company_id=? AND id=?", (user.company, template_id)))
         if not tpl:
             raise HttpError(400, f"메일 템플릿 없음: {template_id}")
-        lines = "\n".join(f"- {ln['item_code']} {qty(ln['qty_milli'])}{ln['uom_code']}"
+        lines = "\n".join(f"- {ln['item_code'] or ln['item_name']} {qty(ln['qty_milli'])}{ln['uom_code']}"
                           + (f" × {ln['unit_minor']:,}원, 납기 {ln['delivery_on']}" if ln["unit_minor"] is not None else "")
                           for ln in order["lines"] if ln["qty_milli"] > 0)
-        fill = {"name": order["name"], "vendor_name": contact.get("vendor_name", order["supplier"]), "lines": lines, "ship_to": plant.get("ship_to", "")}
+        fill = {"name": order["name"], "vendor_name": contact.get("vendor_name", order["supplier"]), "lines": lines, "ship_to": plant.get("ship_to", ""),
+                "rfq": order.get("rfq_text", "")}
         subject = data.get("subject") or tpl["subject"].format(**fill)
         body = data.get("body") or tpl["body"].format(**fill)
         cur = c.execute("INSERT INTO mail_document(company_id,res_id,author,plant_code,template,subject,body,attachment_id,recipient) VALUES (?,?,?,?,?,?,?,?,?)",

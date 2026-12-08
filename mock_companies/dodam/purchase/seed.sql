@@ -1,7 +1,8 @@
 -- 인천 생산팀이 올린 청구품의 (승인 완료): 위생 밸브 10개 + 페룰 가스켓 20개
-INSERT INTO approval_request(company_code,site_code,request_no,requested_by,requested_on,need_by,reason,approval_state,approved_by,approved_at)
- VALUES ('D01','IC','QP20261201001','E1001','2026-12-01','2026-12-18','CIP 라인 밸브 교체','approved','E2002','2026-12-01 14:00:00');
-INSERT INTO approval_request_line VALUES ('D01','IC','QP20261201001',1,'SV-50',10000),('D01','IC','QP20261201001',2,'FG-50',20000);
+INSERT INTO approval_request(company_code,site_code,request_no,requested_by,requested_on,need_by,reason,approval_state,approved_by,approved_at,title,doc_type,dept,remark)
+ VALUES ('D01','IC','QP20261201001','E1001','2026-12-01','2026-12-18','CIP 라인 밸브 교체','approved','E2002','2026-12-01 14:00:00',
+         'CIP 라인 위생 밸브·가스켓 교체','ZMNT','생산팀','기존 사양과 같은 품목으로 교체');
+INSERT INTO approval_request_line(company_code,site_code,request_no,line_no,item_code,requested_qty_milli) VALUES ('D01','IC','QP20261201001',1,'SV-50',10000),('D01','IC','QP20261201001',2,'FG-50',20000);
 
 -- ===== 시연 데이터 추가분: 목록마다 20건 안팎 =====
 INSERT INTO approval_request(company_code,site_code,request_no,requested_by,requested_on,need_by,reason,approval_state,approved_by,approved_at,closed_at,closed_by,closure_reason) VALUES
@@ -24,7 +25,7 @@ INSERT INTO approval_request(company_code,site_code,request_no,requested_by,requ
  ('D01','IC','QP20261124001','E1001','2026-11-24','2026-12-06','재고 부족 알림','rejected',NULL,NULL,NULL,NULL,NULL),
  ('D01','IC','QP20261125001','E1002','2026-11-25','2026-12-07','정기 예비품 보충','approved','E2002','2026-11-26 11:00:00','2026-12-04 17:00:00','E2002','사양 변경으로 남은 수량 취소'),
  ('D01','IC','QP20261127001','E1001','2026-11-27','2026-12-09','라인 정지 대비 안전재고','draft',NULL,NULL,NULL,NULL,NULL);
-INSERT INTO approval_request_line VALUES
+INSERT INTO approval_request_line(company_code,site_code,request_no,line_no,item_code,requested_qty_milli) VALUES
  ('D01','IC','QP20261103001',1,'PK-FILM-500',3000),
  ('D01','IC','QP20261104001',1,'LBL-100',6000),
  ('D01','IC','QP20261104001',2,'GLV-NIT-M',7000),
@@ -60,7 +61,7 @@ INSERT INTO purchase_order(company_code,site_code,order_no,vendor_code,policy_ve
  ('D01','IC','PO20261117001','V310',1,'2026-11-17','E2001','issued',NULL,NULL,NULL),
  ('D01','IC','PO20261122001','V390',1,'2026-11-22','E2001','issued',NULL,NULL,NULL),
  ('D01','AS','PO20261125001','V430',1,'2026-11-25','E9001','issued',NULL,NULL,NULL);
-INSERT INTO purchase_order_line VALUES
+INSERT INTO purchase_order_line(company_code,site_code,order_no,line_no,source_request,source_request_line,ordered_qty_milli,price_basis,price_id,prior_order_site,prior_order_no,prior_order_line,currency,unit_price_minor) VALUES
  ('D01','IC','PO20261105001',1,'QP20261103001',1,1500,'vendor','P-PK-FILM-500-V300',NULL,NULL,NULL,'KRW',81700),
  ('D01','IC','PO20261110001',1,'QP20261108001',1,7500,'vendor','P-HOSE-FD-25-V380',NULL,NULL,NULL,'KRW',128250),
  ('D01','IC','PO20261113001',1,'QP20261111001',1,3000,'vendor','P-BRG-6204-V420',NULL,NULL,NULL,'KRW',6460),
@@ -78,3 +79,16 @@ INSERT INTO order_line_receipt VALUES
  ('D01','IC','PO20261122001',2,'GR20261125007',6500,'2026-11-26 09:00:00'),
  ('D01','AS','PO20261125001',1,'GR20261128008',3000,'2026-11-29 09:00:00'),
  ('D01','AS','PO20261125001',2,'GR20261128009',4000,'2026-11-29 09:00:00');
+
+-- 결재 이력: 시드 품의마다 작성 → 상신 → 승인·반려 → 종결 순서로 채운다
+INSERT INTO approval_request_event(company_code,site_code,request_no,seq,action,emp,happened_at,comment)
+ SELECT company_code, site_code, request_no, 1, 'create', requested_by, requested_on || ' 09:00:00', '' FROM approval_request;
+INSERT INTO approval_request_event(company_code,site_code,request_no,seq,action,emp,happened_at,comment)
+ SELECT company_code, site_code, request_no, 2, 'submit', requested_by, requested_on || ' 09:10:00', '' FROM approval_request WHERE approval_state <> 'draft';
+INSERT INTO approval_request_event(company_code,site_code,request_no,seq,action,emp,happened_at,comment)
+ SELECT company_code, site_code, request_no, 3, 'approve', approved_by, approved_at, '' FROM approval_request WHERE approval_state = 'approved';
+INSERT INTO approval_request_event(company_code,site_code,request_no,seq,action,emp,happened_at,comment)
+ SELECT company_code, site_code, request_no, 3, 'reject', CASE site_code WHEN 'AS' THEN 'E9003' ELSE 'E2002' END, requested_on || ' 15:00:00', '수량 재검토 필요'
+ FROM approval_request WHERE approval_state = 'rejected';
+INSERT INTO approval_request_event(company_code,site_code,request_no,seq,action,emp,happened_at,comment)
+ SELECT company_code, site_code, request_no, 4, 'close', closed_by, closed_at, closure_reason FROM approval_request WHERE closed_at IS NOT NULL;

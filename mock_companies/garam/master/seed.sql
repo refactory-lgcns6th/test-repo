@@ -1,7 +1,7 @@
 -- 가상 데이터. 실제 회사·거래처와 관계없음.
 -- C01 회사와 EA 단위는 bootstrap.sql 에 있다.
 INSERT INTO company VALUES ('C02','가람소재','KRW');
-INSERT INTO plant VALUES ('C01','IC','인천','인천 1공장 자재창고'),('C01','PT','평택','평택 공장 자재창고'),('C02','IC','인천','가람소재 인천 창고');
+INSERT INTO plant(company_id,code,name,ship_to) VALUES ('C01','IC','인천','인천 1공장 자재창고'),('C01','PT','평택','평택 공장 자재창고'),('C02','IC','인천','가람소재 인천 창고');
 INSERT INTO department VALUES ('C01','IC','FAC','설비팀'),('C01','IC','PUR','구매팀'),('C01','PT','PUR','구매팀'),('C02','IC','PUR','구매팀');
 INSERT INTO member VALUES
  ('C01','IC','kim','FAC','requester','김설비'),
@@ -11,7 +11,7 @@ INSERT INTO member VALUES
  ('C02','IC','han','PUR','buyer','한소재');
 INSERT INTO supplier VALUES ('C01','V01','한결제어',1),('C01','V02','가온유체기술',1),('C02','V01','소재상사',1);
 INSERT INTO contact VALUES ('C01','V01','S1','한결 영업','sales@hangyeol.example'),('C01','V02','S1','가온 영업','quote@gaon.example'),('C02','V01','S1','소재 영업','sales@sojae.example');
-INSERT INTO item VALUES
+INSERT INTO item(company_id,code,name,specification,uom_code) VALUES
  ('C01','VALVE-DN30','버터플라이 밸브','DN30, SUS304, 웨이퍼형','EA'),
  ('C01','GASKET-DN30','가스켓','DN30, EPDM','EA'),
  ('C02','VALVE-DN30','버터플라이 밸브','DN30','EA');
@@ -37,7 +37,7 @@ INSERT INTO member VALUES
  ('C01','IC','yoo','PUR','buyer','유구매'),
  ('C01','PT','kwon','FAC','requester','권설비'),
  ('C01','PT','seo','PUR','approver','서승인');
-INSERT INTO item VALUES
+INSERT INTO item(company_id,code,name,specification,uom_code) VALUES
  ('C01','BEARING-6205','볼베어링','6205ZZ, 25x52x15','EA'),
  ('C01','MOTOR-0.75K','유도전동기','0.75kW, 4P, 380V','EA'),
  ('C01','FILTER-HEPA','HEPA 필터','610x610x150, H13','EA'),
@@ -142,3 +142,26 @@ INSERT INTO stock_hint VALUES
  ('C01','IC','GLOVE-NIT',10000),
  ('C01','IC','TAPE-KAPTON',4000),
  ('C01','IC','OIL-ISO68',11000);
+
+-- ===== 1차 승인자: 요청 부서 팀장 (2차 승인은 사업장 구매팀 승인자 choi, seo) =====
+INSERT INTO member VALUES
+ ('C01','IC','jung','FAC','approver','정설비'),
+ ('C01','IC','ahn','PRD','approver','안생산'),
+ ('C01','IC','oh','QA','approver','오품질'),
+ ('C01','PT','moon','FAC','approver','문설비');
+
+-- ===== Ven:Fit 가상 고객사 PR 양식 예시: 아산 제1공장 설비보전팀의 공압 부품 구매 (2026-12-07) =====
+INSERT INTO plant(company_id,code,name,ship_to,purchasing_dept) VALUES ('C01','AS','아산 제1공장','아산 제1공장 자재창고','P100');
+INSERT INTO department VALUES ('C01','AS','MNT','설비보전팀'),('C01','AS','P100','구매팀');
+INSERT INTO member VALUES
+ ('C01','AS','M12345','MNT','requester','김민준'),
+ ('C01','AS','M10021','MNT','approver','이성민'),
+ ('C01','AS','P10007','P100','approver','박지현'),
+ ('C01','AS','P10031','P100','buyer','박민수');
+INSERT INTO item(company_id,code,name,specification,uom_code) VALUES
+ ('C01','MAT-001234','공압 실린더','CDQ2B32-100DZ (복동형, Ø32 × 100mm)','EA'),
+ ('C01','MAT-005678','솔레노이드 밸브','SY5120-5LZ-01 (5포트, DC 24V)','EA');
+
+-- 포장 정보(2026-12-08, 수행계획서 v1.0 §3.4): 박스로 사는 품목. 나머지는 낱개.
+UPDATE item SET pack_uom_code='BOX', pack_qty_milli=10000 WHERE company_id='C01' AND code IN ('GASKET-DN30','BEARING-6205');
+UPDATE item SET pack_uom_code='BOX', pack_qty_milli=20000 WHERE company_id='C01' AND code='RELAY-24V';
