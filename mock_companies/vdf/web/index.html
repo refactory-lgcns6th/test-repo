@@ -140,7 +140,8 @@
   #toast p.bad { border-left-color: var(--bad); font-weight: 600; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-  @media (max-width: 1024px) { .form { grid-template-columns: 1fr; } .navbar { overflow-x: auto; } .ctx { display: none; } }
+  @media (max-width: 1024px) { .form { grid-template-columns: 1fr; } .navbar { overflow-x: auto; } .ctx { display: none; }
+    .app { margin-right: 16px; } .navbar nav button { padding: 0 12px; } .who { margin-left: auto; white-space: nowrap; } .who select { max-width: 160px; } }
   @media print {
     .navbar, .cp, .chatter, [role="tablist"], #toast, .alert, .noprint { display: none !important; }
     body { background: #fff; } main { padding: 0; } .ohead { margin: 0 0 12px; padding: 0; border: 0; } .ohead-acts { display: none; } .form { display: block; } .sheet { border: 0; }
