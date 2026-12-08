@@ -6,11 +6,11 @@
 <title>VDF디스플레이 ERP</title>
 <!-- 배치: SAP Fiori 업무 화면(셸 바, 목록 보고서, 오브젝트 페이지 머리·진행 단계·아이콘 탭 바·오른쪽 기록)을 따른다.
      구매요청서·견적요청서의 항목과 순서는 Ven:Fit 가상 고객사 PR 양식과 RFQ 작성 정책(purchase/policy.py)을 따른다.
-     SAP·IBM 제품 이름·로고와 SAP 전용 서체·색은 쓰지 않는다(IBM Plex Sans KR은 OFL 공개 서체). 색·서체·규칙은 저장소 루트 DESIGN.md(OMD) 기준. -->
+     SAP·IBM 제품 이름·로고와 SAP 전용 서체·색은 쓰지 않는다(IBM Plex Sans KR은 OFL 공개 서체). 색·서체는 아래 :root 변수 기준. -->
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
 <style>
-  /* DESIGN.md 토큰: --p brand, --p-l brand-soft, --line border, --muted text-secondary, --bg page, --ok positive, --bad negative, --info information */
+  /* 색 변수: --p brand, --p-l brand-soft, --line border, --muted text-secondary, --bg page, --ok positive, --bad negative, --info information */
   :root { --shell: #212226; --on-shell: #FFFFFF; --on-shell-2: #C9C9CF; --p: #B0124F; --p-h: #8C0E3F; --p-l: #FBEAF0; --link: #B0124F; --info: #2F5FA8;
     --ink: #1B2433; --line: #D9DDE3; --line-2: #A9B1BC; --hover: #F0F2F5; --muted: #556070; --bg: #F5F6F7; --ok: #1E7A3C; --warn: #A3520A; --bad: #B3261E; }
   * { box-sizing: border-box; }
@@ -60,7 +60,7 @@
   table.list tbody tr:last-child td { border-bottom: 0; }
   table.list tbody tr { cursor: pointer; }
   table.list tbody tr:hover td { background: var(--hover); }
-  /* 상태: 색 칠한 상자 대신 점 + 색 글자 (DESIGN.md object-status) */
+  /* 상태: 색 칠한 상자 대신 점 + 색 글자 (Fiori object status 방식) */
   .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; white-space: nowrap; color: var(--muted); }
   .badge::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
   .badge.draft, .badge.s10 { color: var(--warn); } .badge.s20, .badge.sent, .badge.queued { color: var(--info); }
