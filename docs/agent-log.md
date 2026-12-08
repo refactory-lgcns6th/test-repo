@@ -288,3 +288,14 @@
 ### 검증
 
 - 문서만 바꿔 자동 테스트는 돌리지 않았습니다.
+
+## 2026-12-08 15:00 KST · 에이전트 설정 파일과 별도 PR 양식 삭제 (#21)
+
+### 무엇을 했나
+
+- 사용자 요청으로 에이전트 설정 파일(`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/copilot-instructions.md`, `DESIGN.md`, `.omd/`, `.cursor/`, `docs/design/`)과 저장소 전용 PR 양식(`.github/pull_request_template.md`, `docs/BRANCH_RULES.md`)을 지웠습니다. 이제 이슈·PR은 org `.github` 레포 템플릿을 따릅니다.
+- 지운 파일을 가리키던 README·docs 안내·매뉴얼 문구와 VDF 직원 화면 주석을 고치고 매뉴얼 PDF를 다시 만들었습니다.
+
+### 검증
+
+- `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과.
