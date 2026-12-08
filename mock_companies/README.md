@@ -11,7 +11,7 @@
 
 | 회사 (가상) | ERP 모델 | Ven:Fit 외부 API | 직원용 | 서비스 |
 | --- | --- | --- | --- | --- |
-| **가람디스플레이** `garam/` | 신규 B안 (Odoo 참고, 상태 전환형). 구매요청·견적요청서는 Ven:Fit 가상 고객사 양식·정책 | `http://127.0.0.1:8101/api` | 화면 [`http://127.0.0.1:8100`](http://127.0.0.1:8100), API `/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
+| **VDF디스플레이** `vdf/` | 신규 B안 (Odoo 참고, 상태 전환형). 구매요청·견적요청서는 Ven:Fit 가상 고객사 양식·정책 | `http://127.0.0.1:8101/api` | 화면 [`http://127.0.0.1:8100`](http://127.0.0.1:8100), API `/api` | 기준정보 8111 · 구매 8112 · 메일 8113 |
 | **도담푸드** `dodam/` | K-ERP 참고 모델 (청구품의 → 견적요청 → 발주 → 입고·검사·재고) | `http://127.0.0.1:8201/erp` | 화면 [`http://127.0.0.1:8200`](http://127.0.0.1:8200), API `/erp` | 기준정보 8211 · 구매 8212 · 입고 8213 |
 
 회사·거래처·사업자번호·이메일은 모두 가상 데이터입니다. 처음 데이터는 아래 "처음 데이터와 기준정보"를 보세요. ERP_first(기존 시연), ERP_second(A안)와는 독립적으로 동작합니다.
@@ -25,7 +25,7 @@ python -B mock_companies\run.py --reset
 python -B mock_companies\run.py --reset --demo
 ```
 
-첫 줄은 빈 ERP(회사 + 관리자 계정)로, 둘째 줄은 시연 데이터(PR-1042 등)를 넣어 시작합니다. DB 구조가 바뀐 뒤에는 한 번 `--reset`으로 띄워야 합니다. 마이그레이션 도구가 없어서, 예전 DB로 띄우면 새 칸이 없어 오류가 납니다. 가장 최근 변경은 2026-12-08의 수행계획서 v1.0 §3.4 응답 항목입니다: 품목 포장 정보(`item.pack_uom_code`·`pack_qty_milli`), 도담 거래처 사용여부(`vendor.use_yn`), 추천 견적 ERP 접수번호(가람 `quote_handoff.receipt_no`, 도담 `quote_inbox.receipt_no`). 그 앞은 같은 날의 Ven:Fit 요청 키(가람 `purchase_request.external_id`, 도담 `approval_request.interface_key`)와 추천 견적 재전송 비교 칸(`content_hash`)입니다. kind로 띄웠다면 클러스터를 지우고 다시 띄워 PVC를 비웁니다(`kind delete cluster --name mock-erp` 뒤 `.\deploy\local-up.ps1 -Demo`). Ven:Fit E2E는 둘째 줄로 띄웁니다. 시연 데이터를 다시 넣어야 하니 Ven:Fit 쪽 E2E 데이터도 새로 받습니다. `--reset`은 DB를 지우고 다시 만들고, `--demo`는 DB를 새로 만들 때만 시연 데이터를 넣습니다. 이어서 실행할 때는 `--reset`을 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
+첫 줄은 빈 ERP(회사 + 관리자 계정)로, 둘째 줄은 시연 데이터(PR-1042 등)를 넣어 시작합니다. DB 구조가 바뀐 뒤에는 한 번 `--reset`으로 띄워야 합니다. 마이그레이션 도구가 없어서, 예전 DB로 띄우면 새 칸이 없어 오류가 납니다. 가장 최근 변경은 2026-12-08의 수행계획서 v1.0 §3.4 응답 항목입니다: 품목 포장 정보(`item.pack_uom_code`·`pack_qty_milli`), 도담 거래처 사용여부(`vendor.use_yn`), 추천 견적 ERP 접수번호(VDF `quote_handoff.receipt_no`, 도담 `quote_inbox.receipt_no`). 그 앞은 같은 날의 Ven:Fit 요청 키(VDF `purchase_request.external_id`, 도담 `approval_request.interface_key`)와 추천 견적 재전송 비교 칸(`content_hash`)입니다. kind로 띄웠다면 클러스터를 지우고 다시 띄워 PVC를 비웁니다(`kind delete cluster --name mock-erp` 뒤 `.\deploy\local-up.ps1 -Demo`). Ven:Fit E2E는 둘째 줄로 띄웁니다. 시연 데이터를 다시 넣어야 하니 Ven:Fit 쪽 E2E 데이터도 새로 받습니다. `--reset`은 DB를 지우고 다시 만들고, `--demo`는 DB를 새로 만들 때만 시연 데이터를 넣습니다. 이어서 실행할 때는 `--reset`을 빼면 됩니다. 한 회사만 띄우려면 `run.py vdf` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py vdf.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
 
 테스트는 서비스 10개를 빈 포트에 띄워 시나리오를 돌립니다. 벤핏이 하는 단계는 Ven:Fit 외부 API로, ERP 담당자가 하는 단계는 직원용 진입점으로 부릅니다.
 
@@ -58,7 +58,7 @@ kind delete cluster --name mock-erp
 
 | 파일 | 내용 |
 | --- | --- |
-| `deploy/k8s/{회사}/` | 네임스페이스 `mock-garam`/`mock-dodam`. Kafka StatefulSet, 서비스마다 Deployment(replicas 1, SQLite라 `Recreate`) + PVC + Service, 키·토큰 Secret(시연용 값) |
+| `deploy/k8s/{회사}/` | 네임스페이스 `mock-vdf`/`mock-dodam`. Kafka StatefulSet, 서비스마다 Deployment(replicas 1, SQLite라 `Recreate`) + PVC + Service, 키·토큰 Secret(시연용 값) |
 | `deploy/k8s/{회사}/networkpolicy.yaml` | 네임스페이스 안끼리만 호출합니다. 바깥에서는 gateway와 web만 들어옵니다. 다른 회사 네임스페이스의 서비스나 Kafka는 부를 수 없습니다 |
 | `deploy/argocd/{회사}.yaml` | Argo CD Application |
 | `deploy/kind/cluster.yaml` | NodePort 30100/30101/30200/30201을 127.0.0.1의 8100/8101/8200/8201로 엽니다 |
@@ -67,7 +67,7 @@ kind delete cluster --name mock-erp
 
 새 DB에는 `bootstrap.sql`의 행만 들어갑니다. 나머지는 관리자가 직원용 화면의 기준정보 메뉴나 API로 등록합니다.
 
-| | 가람디스플레이 | 도담푸드 |
+| | VDF디스플레이 | 도담푸드 |
 | --- | --- | --- |
 | 처음 있는 것 | 회사 `C01`, 본사 `HQ`, 관리팀, 관리자 `C01/HQ/admin`(역할 `admin`), 단위 `EA`, 메일 템플릿 `RFQ`(견적요청)·`PO`(발주서) | 본사 사업장 `HQ`, 관리자 사번 `E0001`(`HQ`에서 `MST/manage`) |
 | 기준정보 API | `GET`·`PUT /api/master/admin/{종류}` | `GET`·`PUT /erp/master/sites/{site}/admin/{종류}` |
@@ -87,37 +87,37 @@ kind delete cluster --name mock-erp
   - 도담 권한만 회수할 수 있습니다: `DELETE .../admin/permissions?site_code=&employee_id=&menu_code=&action_code=`
 - 연결된 코드(사업장·부서·단위·품목·거래처)가 없으면 409와 함께 무엇을 먼저 등록할지 알려 줍니다.
 - 이 경로들은 Ven:Fit 외부 API 허용 목록에 없어서 게이트웨이에서 404입니다.
-- 시연 데이터(`seed.sql`)는 `--demo`나 `GARAM_SEED=1`, `DODAM_SEED=1`일 때만 들어갑니다. 테스트는 시연 데이터를 켜고 돕니다.
+- 시연 데이터(`seed.sql`)는 `--demo`나 `VDF_SEED=1`, `DODAM_SEED=1`일 때만 들어갑니다. 테스트는 시연 데이터를 켜고 돕니다.
 - 시연 데이터는 목록마다 20건 안팎입니다.
-  - 가람: 품목 22, 거래처 20(1곳은 거래 중지), 단가 40, 구매요청 22(10·20·30 상태), 견적요청서 1
+  - VDF: OLED 패널 공장 설비·클린룸 자재 품목 24, 거래처 22(1곳은 거래 중지), 단가 43, 구매요청 22(10·20·30 상태), 견적요청서 1
   - 도담: 품목 20, 거래처 20, 청구품의 20(작성·상신·승인·반려·종결), 발주 6, 입고 9(검사 대기·재고 반영)
   - 인수인계서 시나리오(PR-1042, QP20261201001)는 그대로 들어 있습니다.
-  - 가상 고객사 구매요청서 예시(가람 아산 제1공장 `PR-1043`, 공압 부품 3품목 중 1개는 미등록 자재)와 RFQ 작성 정책 §9 예시(`RFQ-20261207-001`, 일반 물품 견적)가 들어 있습니다.
+  - 가상 고객사 구매요청서 예시(VDF 아산 제1공장 `PR-1043`, 공압 부품 3품목 중 1개는 미등록 자재)와 RFQ 작성 정책 §9 예시(`RFQ-20261207-001`, 일반 물품 견적)가 들어 있습니다.
 
 ## 직원용 화면
 
 회사 직원이 쓰는 화면입니다. 위 표의 직원용 주소를 브라우저로 열면 됩니다. 프레임워크 없이 `{회사}/web/index.html` 파일 하나로 되어 있고, 회사끼리 화면 코드를 나누지 않습니다.
 
-- 로그인 대신 오른쪽 위에서 계정(가람)이나 사번·사업장(도담)을 고릅니다(`shortcut:`, 운영이면 SSO). 목록은 기준정보의 사용자에서 옵니다.
-- 관리자(가람 `C01/HQ/admin`, 도담 `E0001`)로 고르면 기준정보 화면이 열립니다. 빈 ERP는 여기서부터 시작합니다.
+- 로그인 대신 오른쪽 위에서 계정(VDF)이나 사번·사업장(도담)을 고릅니다(`shortcut:`, 운영이면 SSO). 목록은 기준정보의 사용자에서 옵니다.
+- 관리자(VDF `C01/HQ/admin`, 도담 `E0001`)로 고르면 기준정보 화면이 열립니다. 빈 ERP는 여기서부터 시작합니다.
 
 두 화면은 **실제 ERP의 공개 화면을 기준**으로 배치와 기능을 맞췄습니다. 제품 이름·로고·색은 쓰지 않고 배치만 따랐습니다. 기능도 실제 ERP에 있는 것만 넣었고, Ven:Fit만을 위한 개념(ERP 접수번호 같은 것)은 넣지 않았습니다.
 
-| | 가람디스플레이 | 도담푸드 |
+| | VDF디스플레이 | 도담푸드 |
 | --- | --- | --- |
 | 구매요청·견적요청 항목 | Ven:Fit 가상 고객사 구매요청서 양식(문서유형, 제목, 요청 부서, 구매 담당 조직, 품목별 납기·설비, 2단계 승인, 첨부)과 견적요청서(RFQ) 작성 정책(유형 4종, 유형별 필수·선택·조건부 항목, 부분 견적·대체품). 정책 표는 `purchase/policy.py` | 같은 양식과 정책. 결재는 K-ERP처럼 한 번이고 결재이력을 남깁니다. 유형별 항목 수준은 관리자가 **견적요청정책** 화면에서 바꿉니다(기본값은 `policy.py`, 바꿀 때마다 새 버전) |
 | 근거 | Odoo 18 구매 앱 공식 문서: [Requests for quotation](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/rfq.html), [Call for tenders](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/calls_for_tenders.html) | 뉴젠 K-ERP 공개 제안서: p.17 구매 흐름, p.19 공통 화면, p.48 그리드, p.51 종결관리 |
-| 배치 | 위 메뉴 막대, 이동 경로 + 신규 + 검색, 목록(견적요청은 보낼 것·회신 대기 타일), 폼(머리 작업 버튼 + 오른쪽 상태 막대, 시트, 탭, 오른쪽 변경 기록) | 왼쪽 트리 메뉴, 열린 화면 탭 + 툴바(조회·신규·저장·인쇄·닫기), 회사·사업장·사원 줄과 화면 기능 버튼, 조회조건, 왼쪽 목록 + 오른쪽 상세 탭, 아래 안내 줄 |
+| 배치 | SAP Fiori형: 위 셸 바(메뉴·사업장·계정), 이동 경로 + 필터 줄, 건수 줄 + 신규가 붙은 목록(견적요청은 보낼 것·회신 대기 타일), 상세(머리에 제목·주 동작·핵심 값·진행 단계, 본문 탭, 오른쪽 변경 기록). 색·서체는 루트 `DESIGN.md` | 왼쪽 트리 메뉴, 열린 화면 탭 + 툴바(조회·신규·저장·인쇄·닫기), 회사·사업장·사원 줄과 화면 기능 버튼, 조회조건, 왼쪽 목록 + 오른쪽 상세 탭, 아래 안내 줄 |
 | 업무 | 구매요청 등록 → 1차 승인(요청 부서 팀장) → 2차 승인(구매팀) → 견적요청서 작성(유형별 항목, 여러 PR 품목) → 공급사 추가 → 이메일로 보내기 → 회신 견적 등록(부분·대체품·유형별 응답) → 품목별 비교 → 이 견적으로 발주(미등록 자재는 자재코드 지정). 견적 없이 발주 확정, 발주서 이메일·인쇄, 취소, Ven:Fit 추천 보기 | 청구품의등록·상신 → 청구품의승인(결재 의견, 승인·반려) → 견적요청등록(발송 처리) → 견적접수비교(응답 등록, 이 견적으로 발주) 또는 발주등록(단가 이력에서 선택) → 발주서 출력, 종결처리 → 입고처리(입고의뢰·입고 → 검사 → 재고 반영). 추천견적접수에서 바로 발주 작성 |
 | 기준정보 | 사업장, 부서, 사용자(역할), 단위, 품목, 거래처, 거래처 담당자, 단가, 재고 참고 | 사업장, 사원, 권한(부여·회수), 품목, 거래처, 단가, 구매단계설정(새 버전), 견적요청정책(새 버전) |
 
 실제 ERP에 있어서 더한 기능:
 
-- **가람 발주 확정** (Odoo의 Confirm Order): 회신 견적 없이 견적요청에서 바로 발주합니다. `POST /purchase/purchase-orders/{id}/confirm`
+- **VDF 발주 확정** (Odoo의 Confirm Order): 회신 견적 없이 견적요청에서 바로 발주합니다. `POST /purchase/purchase-orders/{id}/confirm`
   - 단가는 그 공급사 단가표에서 고릅니다. 오늘 유효하고 최소 주문 수량이 발주 수량 이하인 것 중, 최소 주문 수량이 가장 큰 것(같으면 싼 것)입니다.
   - 납기는 오늘 + 납기 일수입니다. 세율은 10%로 고정입니다(`shortcut:`).
   - 쓸 수 있는 단가가 없는 줄이 있으면 409와 함께 회신 견적을 등록하라고 알려 줍니다.
-- **가람 발주서 이메일** (Odoo의 Send PO by Email): 메일 템플릿 `PO`를 씁니다. `POST /mail/documents {order_id, template: "PO"}`
+- **VDF 발주서 이메일** (Odoo의 Send PO by Email): 메일 템플릿 `PO`를 씁니다. `POST /mail/documents {order_id, template: "PO"}`
   - 발주 상태에서만 만들 수 있습니다. Ven:Fit 외부 API로는 만들기·승인·발송 모두 403입니다.
 - **도담 발주서 출력과 종결처리 창** (K-ERP 발주서, 종결관리): 결재란이 있는 발주서를 인쇄하고, 종결일자·종결사유 창으로 발주와 청구품의를 종결합니다. 서버 API는 그대로입니다.
 
@@ -138,7 +138,7 @@ kind delete cluster --name mock-erp
 mock_companies/
 ├─ run.py              실행기 (전체 / 회사별 / 서비스 하나)
 ├─ kit/web.py          두 회사가 함께 쓰는 작은 HTTP·SQLite 도구 (표준 라이브러리)
-├─ garam/              가람디스플레이
+├─ vdf/              VDF디스플레이
 │  ├─ gateway/         Ven:Fit 외부 API. X-Api-Key 검사, 대응표 경로만 /api/{master|purchase|mail}/... 로 넘김
 │  ├─ web/             직원용 진입점. 모든 업무 경로를 내부 서비스로 넘김
 │  ├─ master/          조직·사용자·거래처·품목·단가·예시 재고 + 기준정보 관리(/admin)
@@ -165,12 +165,12 @@ mock_companies/
 ## 서비스 사이 통신: API와 Kafka 이벤트
 
 - **조회·검증은 서비스 API(동기)** 로 합니다. 사용자·권한 확인, 품목·거래처·단가 확인, 입고 전 발주 라인 확인처럼 지금 답이 필요한 일입니다. 서비스마다 `/internal/...` 경로가 있고, 게이트웨이와 직원용 진입점은 이 경로를 막습니다.
-- **이미 일어난 상태 변화는 Kafka 이벤트(비동기)** 로 알립니다. 회사마다 Kafka가 따로 있고(`garam-kafka`, `dodam-kafka`), 토픽 이름에도 회사 접두사가 붙습니다. Ven:Fit은 Kafka에 붙지 않습니다.
+- **이미 일어난 상태 변화는 Kafka 이벤트(비동기)** 로 알립니다. 회사마다 Kafka가 따로 있고(`vdf-kafka`, `dodam-kafka`), 토픽 이름에도 회사 접두사가 붙습니다. Ven:Fit은 Kafka에 붙지 않습니다.
 
 | 토픽 | 이벤트 | 보내는 서비스 | 받는 서비스 → 하는 일 |
 | --- | --- | --- | --- |
-| `garam.mail.events` | `MailDispatched` | 메일 (RFQ 메일 첫 발송 성공) | 구매 → RFQ 문서 `draft → sent` |
-| `garam.purchase.events` | `PurchaseOrderAwarded`, `PurchaseOrderConfirmed`, `PurchaseOrderCancelled` | 구매 (회신 견적으로 발주, 단가표로 발주 확정, 취소) | 메일 → 아직 안 보낸 견적요청 메일을 `closed`로 바꿈(승인·발송·수정 409). 취소면 발주서 메일도 닫음 |
+| `vdf.mail.events` | `MailDispatched` | 메일 (RFQ 메일 첫 발송 성공) | 구매 → RFQ 문서 `draft → sent` |
+| `vdf.purchase.events` | `PurchaseOrderAwarded`, `PurchaseOrderConfirmed`, `PurchaseOrderCancelled` | 구매 (회신 견적으로 발주, 단가표로 발주 확정, 취소) | 메일 → 아직 안 보낸 견적요청 메일을 `closed`로 바꿈(승인·발송·수정 409). 취소면 발주서 메일도 닫음 |
 | `dodam.receiving.events` | `StockPosted` | 입고 (재고 반영) | 구매 → 발주 라인의 `posted`(재고 반영 수량) 갱신 |
 
 동작 방식(`kit/events.py`):
@@ -181,9 +181,9 @@ mock_companies/
 - `KAFKA_BOOTSTRAP_SERVERS`가 없으면(로컬 `run.py`, 테스트) 같은 프로세스 안의 큐로 보냅니다. 그래서 pip 설치 없이 돕니다. 컨테이너 이미지는 `kafka-python`(`requirements.txt`)을 씁니다.
 - 실패한 이벤트는 성공할 때까지 다시 시도합니다(DLQ 없음, 코드의 `shortcut:` 주석 참고).
 
-## 가람디스플레이 (B형)
+## VDF디스플레이 (B형)
 
-헤더 두 개가 필요합니다: `X-Api-Key: garam-demo-key`, `X-Erp-User: 회사/사업장/로그인`.
+헤더 두 개가 필요합니다: `X-Api-Key: vdf-demo-key`, `X-Erp-User: 회사/사업장/로그인`.
 
 | 계정 | 역할 | 용도 |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ mock_companies/
 | `C01/AS/M10021` · `P10007` | approver | 아산 설비보전팀 1차 승인(이성민) · 아산 구매팀 `P100` 2차 승인(박지현) |
 | `C01/AS/P10031` | buyer | 아산 구매팀 박민수. `RFQ-20261207-001` 담당 |
 | `C01/PT/lee` | buyer | 다른 사업장 (평택). 인천 요청이 안 보여야 함 |
-| `C02/IC/han` | buyer | 다른 회사 (가람소재). 인천 요청이 안 보여야 함 |
+| `C02/IC/han` | buyer | 다른 회사 (VDF소재). 인천 요청이 안 보여야 함 |
 
 아래 경로는 직원용(8100)에서 모두 열리고, Ven:Fit 외부 API(8101)에서는 [대응표](docs/venfit-integration.md) 경로만 열립니다.
 
@@ -225,7 +225,7 @@ mock_companies/
 cmd에서 확인하는 예:
 
 ```bat
-curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
+curl -s -H "X-Api-Key: vdf-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
 ```
 
 ## 도담푸드 (K-ERP형)
@@ -266,9 +266,9 @@ K-ERP 참고 DDL이 막지 못하던 규칙을 앱에서 강제합니다: 과입
 
 ## 원본 모델과 다른 점
 
-- **가람:** 메일·첨부는 메일 서비스, `code_detail`(구매요청 상태 코드)은 구매 서비스로 옮겼습니다. 사람 이름 칸(`member.name`)과 견적 수신 시각, 발주 확정자 칸, 발주 확정 일시 칸(`purchase_order.confirmed_at`)을 더했습니다.
-- **가람·도담 공통 (2026-12-07):** 가상 고객사 구매요청서 양식과 RFQ 작성 정책을 따르려고 구매요청 칸(문서유형, 제목, 부서, 구매 담당 조직, 비고, 품목별 납기·설비·비고, 미등록 자재)과 `attachment`, 견적요청서(`rfq`, `rfq_line`, `rfq_attr`), 응답 유형별 항목 테이블을 더했습니다. 가람은 공급사별 `purchase_order`를 발송 건으로 그대로 쓰고 `rfq_id`로 견적요청서에 잇습니다. 도담은 `rfq_vendor`(발송 처리), `rfq_response`(회차)와 결재이력 `approval_request_event`를 더했습니다.
+- **VDF:** 메일·첨부는 메일 서비스, `code_detail`(구매요청 상태 코드)은 구매 서비스로 옮겼습니다. 사람 이름 칸(`member.name`)과 견적 수신 시각, 발주 확정자 칸, 발주 확정 일시 칸(`purchase_order.confirmed_at`)을 더했습니다.
+- **VDF·도담 공통 (2026-12-07):** 가상 고객사 구매요청서 양식과 RFQ 작성 정책을 따르려고 구매요청 칸(문서유형, 제목, 부서, 구매 담당 조직, 비고, 품목별 납기·설비·비고, 미등록 자재)과 `attachment`, 견적요청서(`rfq`, `rfq_line`, `rfq_attr`), 응답 유형별 항목 테이블을 더했습니다. VDF는 공급사별 `purchase_order`를 발송 건으로 그대로 쓰고 `rfq_id`로 견적요청서에 잇습니다. 도담은 `rfq_vendor`(발송 처리), `rfq_response`(회차)와 결재이력 `approval_request_event`를 더했습니다.
 - **도담:** K-ERP 참고 모델에는 견적 테이블이 없어서, 벤핏의 15번 단계(추천 견적 전송)가 들어갈 자리로 `quote_inbox`(+`quote_inbox_line`)를 더했습니다. 접수만 하고 발주는 만들지 않습니다. 사번 이름을 보여 주려고 `employee`도 더했습니다. 이 둘은 벤핏 쪽과 합의가 필요한 **임시 설계**입니다.
-- 실제 SMTP 발송, 운영 인증(SSO), 운영 배포는 범위 밖입니다. API 키·토큰은 시연용 고정값이며 환경변수(`GARAM_API_KEY`, `DODAM_API_TOKEN`)로 바꿀 수 있습니다.
+- 실제 SMTP 발송, 운영 인증(SSO), 운영 배포는 범위 밖입니다. API 키·토큰은 시연용 고정값이며 환경변수(`VDF_API_KEY`, `DODAM_API_TOKEN`)로 바꿀 수 있습니다.
 
 벤핏 팀이 연결할 때 볼 대응표는 [docs/venfit-integration.md](docs/venfit-integration.md)에 있습니다.

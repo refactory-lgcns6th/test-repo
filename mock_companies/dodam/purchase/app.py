@@ -21,7 +21,7 @@ app.on_startup(store.init)
 @app.on_startup
 def ensure_rfq_policy():
     """작성 정책 버전이 하나도 없으면 policy.py 의 기본값(정책 문서)으로 버전 1을 만든다.
-    기본값을 policy.py 한 곳에만 두려고(가람과 같은 표인지 테스트가 본다) bootstrap.sql 대신 여기서 넣는다."""
+    기본값을 policy.py 한 곳에만 두려고(VDF와 같은 표인지 테스트가 본다) bootstrap.sql 대신 여기서 넣는다."""
     with store.write() as c:
         if not c.execute("SELECT 1 FROM rfq_policy WHERE company_code=?", (COMPANY,)).fetchone():
             save_policy(c, "SYSTEM", "정책 문서 기본값", {f[0]: f[4] for f in policy.REQUIRE}, {f[0]: f[4] for f in policy.RESPOND})

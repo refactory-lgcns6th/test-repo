@@ -1,5 +1,5 @@
 # 서비스 하나의 코드만 담는 이미지. 서비스마다 따로 빌드·배포한다.
-#   docker build --build-arg COMPANY=garam --build-arg SERVICE=purchase -t mock-erp/garam-purchase:dev .
+#   docker build --build-arg COMPANY=vdf --build-arg SERVICE=purchase -t mock-erp/vdf-purchase:dev .
 FROM python:3.12-slim
 ARG COMPANY
 ARG SERVICE

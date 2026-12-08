@@ -197,3 +197,32 @@
 - `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과(새 2개: 가람·도담 기준정보와 거래 실적 조회. 기존 테스트에 요청 키 조회, 접수번호, 게이트웨이 경유 상신·목록 단언 추가). 그동안 게이트웨이로 부르지 않던 6개 경로(가람 `items`·`me`·`suppliers`·`GET quote-handoffs`, 도담 `submit`·`GET quote-inbox`)도 이제 테스트가 부릅니다.
 - 임시 DB로 게이트웨이 스모크 18건 통과, `run.py --reset --demo --host 127.0.0.2 --data <임시 폴더>`로 띄워 curl로 가람 포장·구매 이력 3건, 도담 입고 반영·`V470` 사용여부 `N`을 확인했습니다.
 - 매뉴얼 PDF는 `python -B docs/manuals/src/build.py mock-erp`로 다시 만들었지만 PDF를 열어 읽지는 않았습니다. 직원 화면(브라우저)과 kind 배포는 확인하지 않았습니다. 도담의 포장단위·사용여부는 국산 ERP 공개 문서로 확인하지 못한 가정입니다. Ven:Fit 팀과의 계약 변경 Issue(§5.4)는 아직 열지 않았습니다.
+
+## 2026-12-08 11:30 KST · mock ERP: 가람디스플레이 → VDF디스플레이(가상 OLED 패널 제조사), 디스플레이 공장 시연 데이터, Fiori풍 직원 화면
+
+### 무엇을 했나
+
+- 가람디스플레이를 가상 디스플레이 업체 **VDF디스플레이**로 바꿨습니다. 폴더(`mock_companies/vdf/`), 환경변수(`VDF_*`), Ven:Fit API 키(`vdf-demo-key`), compose·k8s·Argo CD 설정, README·매뉴얼 원본·연동 대응표까지 바꿨고, 주소·경로·요청 모양은 그대로입니다. Ven:Fit 어댑터는 API 키만 바꾸면 됩니다. 이 기록 파일의 지난 항목은 그대로 둡니다.
+- 시연 데이터를 OLED 패널 공장에 맞췄습니다. 인천 OLED 1공장·평택 모듈공장, OLED 생산팀·패널 품질팀, FFU·ULPA 필터·진공 O링(FFKM)·진공펌프 오일·반송 로봇 케이블·벨트·진공 흡착 패드·UV 경화 램프·글라스 카세트·이오나이저 바(품목 24, 거래처 22, 단가 43). 테스트·연동 계약에 묶인 값(`PR-1042` 밸브·가스켓, 계정, V01·V02)은 코드를 그대로 두었습니다.
+- 직원 화면(`vdf/web/index.html`)을 SAP Fiori 업무 화면 배치로 바꿨습니다. 그래파이트 셸 바와 마젠타 강조색, 점 + 색 글자 상태, 목록 필터 줄·건수 줄, 상세 머리(제목 오른쪽 주 동작, 핵심 값, 진행 단계), 셸 바 사업장·사용자 이니셜. 진행 중인 단계와 최신 변경 기록은 마젠타 굵은 글자로 천천히 깜빡이고, 끝난 문서와 모션 줄이기 설정에서는 꺼집니다. 데이터·API는 바꾸지 않았습니다.
+- 저장소 루트에 OMD 디자인 시스템(`DESIGN.md`, `.omd/system`, 근거 `docs/design/vdf-design-decisions.md`)을 채택하고 `CLAUDE.md`·`AGENTS.md`·`.cursor/rules/omd-design.mdc`에 안내 블록을 넣었습니다. 적용 범위는 VDF 직원 화면뿐이라고 AGENTS.md에 적었습니다.
+
+### 검증
+
+- `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과(Python 3.11.18, macOS).
+- `python -B run.py vdf --reset --demo`로 띄워 1440px에서 구매요청·견적요청·발주 목록과 상세, 요청 부서 필터, 진행 중(PR-1042)·완료(PR-1040) 문서의 깜빡임 유무를 브라우저로 확인했고 콘솔 오류는 없었습니다. 390px 폭에서는 페이지 가로 넘침이 없는 것만 봤습니다.
+- 확인하지 못한 것: docker compose·kind 배포, 매뉴얼 PDF 재생성(Windows Chrome 경로 기준이라 이 Mac에서 돌리지 않음), README·매뉴얼의 화면 캡처(`docs/images/vdf/`, 예전 화면 그대로). 도담과 ERP_first·ERP_second는 건드리지 않았습니다(ERP_first 테스트 7개는 작업 전부터 에러).
+
+## 2026-12-08 11:40 KST · VDF 직원 화면 캡처 14장·매뉴얼 다시 만들기, 발주 상세 오류 수정
+
+### 무엇을 했나
+
+- 바로 앞 작업의 깜빡임 변경 때문에 발송 건·발주 상세 화면이 열리지 않던 오류(함수 이름 `live`가 지역 변수와 겹침)를 고쳤습니다. 체크박스가 입력창 높이를 받아 크게 보이던 것과 발주 확정 창의 선택 칸이 창 밖으로 넘치던 것도 고쳤습니다.
+- `docs/images/vdf/` 화면 14장을 새 화면으로 다시 찍었습니다. 시연 DB 위에서 매뉴얼 그림 설명과 같은 상태(V14 발송·회신 견적 3건, MAT-009012 지정 발주, PR-1042 Ven:Fit 추천, PR-1044 단가표 발주)를 API로 만들고 headless Chrome으로 1440px 폭으로 찍었습니다.
+- 매뉴얼 원본과 mock_companies README의 화면 배치 설명을 Fiori형으로 바꾸고, 그림 4-11 확정 근거 번호를 실제 값(#1)으로 고쳤습니다. 매뉴얼 PDF를 다시 만들었습니다.
+
+### 검증
+
+- `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과.
+- 캡처 14장을 열어 화면 상태가 그림 설명과 맞는지 눈으로 확인했습니다(발주 상세 2장이 열리는 것으로 오류 수정도 확인).
+- 매뉴얼 PDF는 `CHROME=<Mac Chrome 경로> python -B docs/manuals/src/build.py mock-erp`로 만들었지만 PDF를 열어 읽지는 않았습니다.
