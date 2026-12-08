@@ -151,3 +151,26 @@ INSERT INTO purchase_order_line(company_id,order_id,line_no,request_id,request_i
  SELECT o.company_id, o.id, l.line_no, l.request_id, l.request_idx, l.item_code, l.uom_code, l.qty_milli FROM purchase_order o JOIN rfq_line l ON l.company_id=o.company_id AND l.rfq_id=o.rfq_id WHERE o.rfq_id=1;
 INSERT INTO audit_event(company_id,plant_code,actor,entity,record_id,before_state,after_state,reason,happened_at) VALUES
  ('C01','AS','P10031','rfq','1',NULL,'created','견적요청서 작성 (일반 물품 견적)','2026-12-07 15:20:00');
+
+-- ===== 지난 확정 발주 (2026-12-08, 수행계획서 v1.0 §3.4 거래 실적): 구매 이력이 비지 않게 =====
+-- PR-1024·PR-1027 품목으로 견적요청서 하나, 공급사 세 곳에 각자 한 품목씩 단가표 단가로 발주 확정. 다른 줄은 발주 수량 0(award 와 같은 모양).
+INSERT INTO rfq(id,company_id,plant_code,name,rfq_type,title,urgent,requested_on,buyer,contact,due_at,currency,valid_days,partial_ok) VALUES
+ (2,'C01','IC','RFQ-20261115-001','STANDARD','설비 점검·고장 교체 소모품 견적 요청',0,'2026-11-15','park','구매팀 박구매','2026-11-17 18:00','KRW',30,1);
+INSERT INTO rfq_line(company_id,rfq_id,line_no,request_id,request_idx,item_code,item_name,specification,qty_milli,uom_code,need_by,ship_to) VALUES
+ ('C01',2,10,1024,1,'GLOVE-NIT','니트릴 장갑','L, 100매',4000,'BOX','2026-11-28','인천 1공장 자재창고'),
+ ('C01',2,20,1024,3,'OIL-ISO68','유압유','ISO VG68, 20L',6000,'EA','2026-11-28','인천 1공장 자재창고'),
+ ('C01',2,30,1027,3,'BEARING-6205','볼베어링','6205ZZ, 25x52x15',9000,'EA','2026-12-04','인천 1공장 자재창고');
+INSERT INTO purchase_order(id,company_id,name,rfq_id,alternative_group,partner_id,contact_code,plant_code,currency,ship_to,state,confirmed_at) VALUES
+ (4,'C01','RFQ-20261115-001-V10',2,'RFQ-20261115-001','V10','S1','IC','KRW','인천 1공장 자재창고','purchase','2026-11-18 10:00:00'),
+ (5,'C01','RFQ-20261115-001-V12',2,'RFQ-20261115-001','V12','S1','IC','KRW','인천 1공장 자재창고','purchase','2026-11-18 10:05:00'),
+ (6,'C01','RFQ-20261115-001-V03',2,'RFQ-20261115-001','V03','S1','IC','KRW','인천 1공장 자재창고','purchase','2026-11-19 09:30:00');
+INSERT INTO purchase_order_line(company_id,order_id,line_no,request_id,request_idx,product_code,uom_code,qty_milli)
+ SELECT o.company_id, o.id, l.line_no, l.request_id, l.request_idx, l.item_code, l.uom_code, 0 FROM purchase_order o JOIN rfq_line l ON l.company_id=o.company_id AND l.rfq_id=o.rfq_id WHERE o.rfq_id=2;
+UPDATE purchase_order_line SET qty_milli=4000, unit_minor=12000, tax_bp=1000, delivery_on='2026-11-23' WHERE company_id='C01' AND order_id=4 AND line_no=10;
+UPDATE purchase_order_line SET qty_milli=6000, unit_minor=98000, tax_bp=1000, delivery_on='2026-11-25' WHERE company_id='C01' AND order_id=5 AND line_no=20;
+UPDATE purchase_order_line SET qty_milli=9000, unit_minor=8500, tax_bp=1000, delivery_on='2026-11-22' WHERE company_id='C01' AND order_id=6 AND line_no=30;
+INSERT INTO audit_event(company_id,plant_code,actor,entity,record_id,before_state,after_state,reason,happened_at) VALUES
+ ('C01','IC','park','rfq','2',NULL,'created','견적요청서 작성 (일반 물품 견적)','2026-11-15 11:00:00'),
+ ('C01','IC','park','purchase_order','4','draft','purchase','단가표 단가로 바로 발주 확정','2026-11-18 10:00:00'),
+ ('C01','IC','park','purchase_order','5','draft','purchase','단가표 단가로 바로 발주 확정','2026-11-18 10:05:00'),
+ ('C01','IC','park','purchase_order','6','draft','purchase','단가표 단가로 바로 발주 확정','2026-11-19 09:30:00');

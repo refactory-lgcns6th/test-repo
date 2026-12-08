@@ -24,7 +24,7 @@ ADMIN = {
     "departments": ("department", ("plant_code", "code"), ("name",), True),
     "members": ("member", ("plant_code", "login"), ("dept_code", "role", "name"), True),
     "units": ("uom", ("code",), ("label_ko",), False),
-    "items": ("item", ("code",), ("name", "specification", "uom_code"), True),
+    "items": ("item", ("code",), ("name", "specification", "uom_code", "pack_uom_code", "pack_qty_milli"), True),
     "suppliers": ("supplier", ("code",), ("name", "active"), True),
     "contacts": ("contact", ("vendor", "code"), ("name", "email"), True),
     "prices": ("supplier_price", ("vendor", "item_code", "valid_from", "currency", "minimum_qty_milli"), ("valid_to", "unit_minor", "lead_days"), True),
@@ -129,7 +129,7 @@ def me(req):
 @app.route("GET", "/items")
 def items(req):
     company, _ = _scope(req)
-    sql = ("SELECT i.code, i.name, i.specification, i.uom_code, u.label_ko AS uom_label FROM item i "
+    sql = ("SELECT i.code, i.name, i.specification, i.uom_code, u.label_ko AS uom_label, i.pack_uom_code, i.pack_qty_milli FROM item i "
            "JOIN uom u ON u.code=i.uom_code WHERE i.company_id=?")
     args: list = [company]
     if q := req.query.get("q"):

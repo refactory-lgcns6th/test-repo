@@ -57,7 +57,11 @@ class DodamFlowTest(unittest.TestCase):
             {"rank": 2, "vendor_code": "V200", "vendor_name": "청솔기계", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 93000, "delivery_on": "2026-12-21"}]}]}
         st, inbox = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)
         self.assertEqual((st, len(inbox["offers"])), (201, 2), inbox)
-        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)[1]["replay"], True)
+        self.assertRegex(inbox["receipt_no"], r"^QI\d{11}$", "ERP 가 매긴 접수번호(FR-15)")
+        again = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)[1]
+        self.assertEqual((again["replay"], again["receipt_no"]), (True, inbox["receipt_no"]), "재전송은 같은 접수번호")
+        st, listed = self.vf_buyer("GET", f"/purchase/sites/IC/quote-inbox?request_no={REQ}")
+        self.assertEqual((st, [x["receipt_no"] for x in listed]), (200, [inbox["receipt_no"]]))
         first = body["offers"][0]
         changed = {**body, "offers": [{**first, "lines": [{**first["lines"][0], "unit_price_minor": 90000}]}, body["offers"][1]]}
         self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", changed)[0], 409, "같은 키·같은 품의라도 단가가 다르면 거절")
@@ -116,6 +120,7 @@ class DodamFlowTest(unittest.TestCase):
         self.assertEqual(self.as_("E3001", "POST", "/receiving/sites/IC/receipts", {"order_no": no, "order_line": 1, "qty": 1})[0], 409)
         st, hist = self.buyer("GET", "/purchase/sites/IC/purchase-history?item=SV-50")
         self.assertEqual((hist[0]["unit_price_minor"], hist[0]["price_basis"]), (95000, "vendor"))
+        self.assertEqual((hist[0]["received"], hist[0]["last_received_at"] is not None), (3, True), "재고 반영된 3개가 납기 실적에")
 
     def test_4_pr_interface_key(self):
         """응답을 못 받은 Ven:Fit 이 같은 interface_key 로 다시 보내도 청구품의는 하나만 생긴다."""
@@ -125,9 +130,26 @@ class DodamFlowTest(unittest.TestCase):
         self.assertEqual(st, 201, r)
         st, err = self.vf("E1001", "POST", path, body)
         self.assertEqual((st, err["error"]["request_no"]), (409, r["request_no"]), "재전송은 새 품의 없이 처음 번호")
+        st, found = self.vf("E2001", "GET", f"{path}?interface_key=vf-pr-1")
+        self.assertEqual((st, [x["request_no"] for x in found]), (200, [r["request_no"]]), "응답을 못 받으면 연계 키로 먼저 찾는다(E.6)")
+        self.assertEqual(self.vf("E2001", "GET", f"{path}?interface_key=vf-none")[1], [])
+        st, s = self.vf("E1001", "POST", f"{path}/{r['request_no']}/submit", {})
+        self.assertEqual((st, s["approval_state"]), (200, "submitted"), "Ven:Fit 이 요청자 사번으로 상신")
         body.pop("interface_key")
         a, b = (self.vf("E1001", "POST", path, body)[1]["request_no"] for _ in range(2))
         self.assertNotEqual(a, b, "키 없이 보내면 예전처럼 따로 등록")
+
+    def test_5_venfit_reads(self):
+        """Ven:Fit 이 PR 등록 전·업체 추천 때 읽는 기준정보와 거래 실적(수행계획서 v1.0 §3.4)."""
+        st, items = self.vf_buyer("GET", "/master/sites/IC/items")
+        pack = {i["item_code"]: (i["pack_uom_code"], i["pack_qty_milli"]) for i in items}
+        self.assertEqual((st, pack["FG-50"], pack["SV-50"]), (200, ("BX", 50000), (None, None)), "입수량 50, 포장 정보 없으면 낱개")
+        use = {v["vendor_code"]: v["use_yn"] for v in self.vf_buyer("GET", "/master/sites/IC/vendors")[1]}
+        self.assertEqual((use["V100"], use["V470"]), ("Y", "N"), "거래를 멈춘 거래처도 목록에 남고 사용여부로 구분")
+        rows = lambda item: [(h["order_no"], h["ordered"], h["received"], h["last_received_at"])
+                             for h in self.vf_buyer("GET", f"/purchase/sites/IC/purchase-history?item={item}")[1]]
+        self.assertEqual(rows("BOX-A4"), [("PO20261117001", 15, 7.5, "2026-11-21 09:00:00")], "일부 입고")
+        self.assertEqual(rows("HOSE-FD-25"), [("PO20261110001", 7.5, 0, None)], "아직 입고 없음")
 
 
 if __name__ == "__main__":

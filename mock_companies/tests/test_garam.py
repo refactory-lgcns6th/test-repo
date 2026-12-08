@@ -190,6 +190,9 @@ class GaramFlowTest(unittest.TestCase):
         self.assertEqual(st, 201, pr)
         st, err = self.kim("POST", "/purchase/purchase-requests", body)
         self.assertEqual((st, err["error"]["request_key"]), (409, pr["request_key"]), "재전송은 새 PR 없이 처음 번호")
+        st, found = self.vf_park("GET", "/purchase/purchase-requests?external_id=vf-pr-1")
+        self.assertEqual((st, [p["request_key"] for p in found]), (200, [pr["request_key"]]), "응답을 못 받으면 요청 키로 먼저 찾는다(E.6)")
+        self.assertEqual(self.vf_park("GET", "/purchase/purchase-requests?external_id=vf-none")[1], [], "없으면 빈 목록 → 그때만 다시 등록")
         body.pop("external_id")
         a, b = (self.kim("POST", "/purchase/purchase-requests", body)[1]["request_key"] for _ in range(2))
         self.assertNotEqual(a, b, "키 없이 보내면 예전처럼 따로 등록")
@@ -209,8 +212,12 @@ class GaramFlowTest(unittest.TestCase):
         self.assertEqual(st, 201, h)
         self.assertEqual([(o["rank"], o["supplier"], o["lines"][0]["unit_minor"], o["request_key"]) for o in h["offers"]],
                          [(1, "V02", 110000, key), (2, "V01", 120000, key)])
-        self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", body)[1]["replay"], True, "같은 내용은 처음 결과")
+        self.assertRegex(h["receipt_no"], r"^QH-\d{8}-\d{3}$", "ERP 가 매긴 접수번호(FR-15)")
+        again = self.vf_park("POST", "/purchase/quote-handoffs", body)[1]
+        self.assertEqual((again["replay"], again["receipt_no"]), (True, h["receipt_no"]), "같은 내용은 처음 결과와 같은 접수번호")
         self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", {**body, "offers": [quote("V02", 100000), quote("V01", 120000)]})[0], 409, "같은 키, 다른 단가")
+        st, listed = self.vf_park("GET", f"/purchase/quote-handoffs?request_key={key}")
+        self.assertEqual((st, [x["receipt_no"] for x in listed]), (200, [h["receipt_no"]]), "보낸 추천 견적 조회에도 접수번호")
         for b, why in (({**body, "approval_key": "vf-both", "offer_ids": [1]}, "offer_ids 와 offers 를 같이"),
                        ({**body, "approval_key": "vf-v99", "offers": [quote("V99", 1)]}, "ERP 에 없는 공급사")):
             self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", b)[0], 400, why)
@@ -222,6 +229,17 @@ class GaramFlowTest(unittest.TestCase):
         self.assertEqual((st, po["total"]["net_minor"]), (200, 440000), po)
         lines = {ln["line_no"]: ln for ln in self.vf_park("GET", f"/purchase/purchase-requests/{key}")[1]["lines"]}
         self.assertEqual((lines[1]["remaining"], lines[2]["remaining"]), (0, 8))
+
+    def test_8_venfit_reads(self):
+        """Ven:Fit 이 PR 등록 전·업체 추천 때 읽는 기준정보와 거래 실적(수행계획서 v1.0 §3.4)."""
+        st, items = self.vf_park("GET", "/master/items?q=GASKET")
+        self.assertEqual((st, [(i["code"], i["pack_uom_code"], i["pack_qty_milli"]) for i in items]), (200, [("GASKET-DN30", "BOX", 10000)]), "1 BOX = 10 EA")
+        self.assertIsNone(self.vf_park("GET", "/master/items?q=VALVE-DN30")[1][0]["pack_uom_code"], "포장 정보가 없으면 낱개")
+        self.assertEqual(self.vf_park("GET", "/master/me")[1]["role"], "buyer")
+        sups = {s["code"]: s for s in self.vf_park("GET", "/master/suppliers")[1]}
+        self.assertEqual((sups["V01"]["active"], sups["V01"]["contacts"][0]["code"]), (1, "S1"))
+        st, hist = self.vf_park("GET", "/purchase/purchase-history?item=OIL-ISO68")
+        self.assertIn(("V12", 6, 98000, "2026-11-25"), [(r["supplier"], r["qty"], r["unit_minor"], r["delivery_on"]) for r in hist], "시연 데이터의 지난 확정 발주")
 
 
 if __name__ == "__main__":
