@@ -34,7 +34,6 @@
 - `type`: `feat` 기능 · `fix` 버그 · `docs` 문서 · `test` 테스트 · `refactor` 동작 변화 없는 정리 · `chore` 설정
 - 한 커밋에는 한 가지 목적만 담습니다.
 - `.env.local`, API 키, SQLite DB 파일, `__pycache__`는 커밋하지 않습니다 (`.gitignore`에 있음).
-- AI 에이전트가 만든 커밋은 끝에 `Co-Authored-By:` 줄을 남겨 누가 같이 썼는지 보이게 합니다.
 
 ## 4. Pull Request
 

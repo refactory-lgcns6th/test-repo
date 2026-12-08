@@ -268,3 +268,13 @@
 - 생성기를 두 번 돌려 머리 주석 외에는 커밋된 시드와 같은 것을 확인했습니다(난수 씨앗 고정).
 - `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과.
 - Windows에서는 직접 돌려 보지 않았습니다.
+
+## 2026-12-08 14:10 KST · BRANCH_RULES에서 Co-Authored-By 규칙 삭제
+
+### 무엇을 했나
+
+- 사용자 요청으로 `docs/BRANCH_RULES.md` §3 커밋 규칙에서 "AI 에이전트가 만든 커밋은 끝에 `Co-Authored-By:` 줄을 남긴다"는 항목을 뺐습니다.
+
+### 검증
+
+- 문서만 바꿔 자동 테스트는 돌리지 않았습니다.
