@@ -25,11 +25,11 @@
 <table>
 <tr>
 <td width="50%" valign="top">
-<a href="docs/images/garam/g03-rfq-compare.png"><img src="docs/images/garam/g03-rfq-compare.png" alt="가람디스플레이 견적 비교"></a>
-<h3>가람디스플레이</h3>
+<a href="docs/images/vdf/g03-rfq-compare.png"><img src="docs/images/vdf/g03-rfq-compare.png" alt="VDF디스플레이 견적 비교"></a>
+<h3>VDF디스플레이</h3>
 <b>mock 고객사 ERP · Odoo 18형 구매</b><br>
 구매요청 → 2단계 승인 → 견적요청서(유형 4종) → 공급사별 발송·견적 비교 → 발주. 마이크로서비스 5개, 회사 전용 Kafka.<br>
-<sub>직원 화면 <code>:8100</code> · Ven:Fit API <code>:8101/api</code> · <a href="mock_companies/README.md#가람디스플레이-b형">mock_companies</a></sub>
+<sub>직원 화면 <code>:8100</code> · Ven:Fit API <code>:8101/api</code> · <a href="mock_companies/README.md#VDF디스플레이-b형">mock_companies</a></sub>
 </td>
 <td width="50%" valign="top">
 <a href="docs/images/dodam/d02-req.png"><img src="docs/images/dodam/d02-req.png" alt="도담푸드 청구품의등록"></a>
@@ -59,8 +59,8 @@
 
 ## 무엇을 만들었나
 
-- **Ven:Fit이 붙을 고객사 ERP를 진짜처럼.** 가람(Odoo 18형)과 도담(K-ERP형)은 서로 모르는 두 회사입니다. DB, Kafka, 네트워크, 인증이 모두 따로이고, 직원 화면은 실제 ERP 화면 배치를 따릅니다.
-- **Ven:Fit 전용 외부 API 하나.** 회사마다 gateway가 허용 목록에 있는 경로만 엽니다. Ven:Fit이 쓰는 곳은 **PR 등록**과 **추천 견적 전송** 두 곳뿐이고, 승인·발주 확정·입고는 회사 직원이 합니다. 응답을 못 받고 다시 보내도 요청 키로 한 번만 처리되고, 가람은 견적 내용을 받아 회신 견적으로 기록합니다(수행계획서 v1.0, 실제 ERP 방식 기준).
+- **Ven:Fit이 붙을 고객사 ERP를 진짜처럼.** VDF(Odoo 18형)과 도담(K-ERP형)은 서로 모르는 두 회사입니다. DB, Kafka, 네트워크, 인증이 모두 따로이고, 직원 화면은 실제 ERP 화면 배치를 따릅니다.
+- **Ven:Fit 전용 외부 API 하나.** 회사마다 gateway가 허용 목록에 있는 경로만 엽니다. Ven:Fit이 쓰는 곳은 **PR 등록**과 **추천 견적 전송** 두 곳뿐이고, 승인·발주 확정·입고는 회사 직원이 합니다. 응답을 못 받고 다시 보내도 요청 키로 한 번만 처리되고, VDF는 견적 내용을 받아 회신 견적으로 기록합니다(수행계획서 v1.0, 실제 ERP 방식 기준).
 - **마이크로서비스와 이벤트.** 서비스 10개(회사마다 기준정보·구매·메일/입고·gateway·web)가 각자 DB를 갖고, 조회는 내부 API로, 상태 변화는 트랜잭셔널 아웃박스를 거친 Kafka 이벤트로 알립니다. 같은 이벤트가 두 번 와도 한 번만 반영합니다.
 - **GitOps 배포.** kind 클러스터에 Argo CD가 회사별 네임스페이스로 배포하고, NetworkPolicy로 회사끼리 막습니다. 로컬에서는 `pip install` 없이 표준 라이브러리만으로 같은 주소에 뜹니다.
 - **업무 규칙은 서버가 지킵니다.** 잔량 초과 발주, 입고된 발주의 취소(이중 구매), 재고 중복 반영, 수정 전 견적으로 발주, 다른 사업장 권한 부여 같은 실수를 막고, 각각 자동 테스트로 재현합니다.
@@ -68,14 +68,14 @@
 ## 화면 둘러보기
 
 <details open>
-<summary><b>가람디스플레이</b> · 구매요청 → 견적요청 → 견적 비교 → 발주</summary>
+<summary><b>VDF디스플레이</b> · 구매요청 → 견적요청 → 견적 비교 → 발주</summary>
 <br>
 
 | | |
 | :---: | :---: |
-| <img src="docs/images/garam/g01-pr-list.png" alt="가람 구매요청 목록"> | <img src="docs/images/garam/g06-rfq-compose.png" alt="가람 견적요청 메일 작성"> |
+| <img src="docs/images/vdf/g01-pr-list.png" alt="VDF 구매요청 목록"> | <img src="docs/images/vdf/g06-rfq-compose.png" alt="VDF 견적요청 메일 작성"> |
 | 구매요청 목록과 상세 (상태 바, 잔량) | 견적요청 메일 작성 |
-| <img src="docs/images/garam/g04-pr-venfit.png" alt="가람 Ven:Fit 추천"> | <img src="docs/images/garam/g07-po-award.png" alt="가람 회신 견적으로 발주"> |
+| <img src="docs/images/vdf/g04-pr-venfit.png" alt="VDF Ven:Fit 추천"> | <img src="docs/images/vdf/g07-po-award.png" alt="VDF 회신 견적으로 발주"> |
 | Ven:Fit이 보낸 추천 견적 (1·2순위) | 회신 견적으로 부분 발주, 합계 792,000원 |
 
 </details>
@@ -126,7 +126,7 @@
 ```mermaid
 flowchart LR
   VF["Ven:Fit<br/>(이 저장소 밖)"]
-  subgraph G["가람디스플레이"]
+  subgraph G["VDF디스플레이"]
     GG["gateway :8101<br/>Ven:Fit 허용 경로만"] --> GS["기준정보 · 구매 · 메일"]
     GW["web :8100<br/>직원 화면"] --> GS
     GS -. 상태 변화 .- GK[("Kafka")]
@@ -140,7 +140,7 @@ flowchart LR
   VF -- "PR 등록, 추천 견적 전송, 조회" --> DG
 ```
 
-- 가람과 도담은 **서로 모르는 두 회사**입니다. 각자 외부 API 하나로만 Ven:Fit과 이어집니다.
+- VDF와 도담은 **서로 모르는 두 회사**입니다. 각자 외부 API 하나로만 Ven:Fit과 이어집니다.
 - ERP_first와 나루결은 한 서버에 화면·API·SQLite를 담은 시연용 ERP입니다. 나루결은 Ven:Fit 백엔드용 읽기 전용 조회 API를 엽니다.
 - 주소, 헤더, 허용 경로, 오류 형식, 워크북과 다른 점은 [Ven:Fit 연결 대응표](mock_companies/docs/venfit-integration.md)에 있습니다.
 
@@ -150,7 +150,7 @@ Python 3.11 이상만 있으면 됩니다. 저장소 루트에서 실행합니�
 
 | ERP | 실행 | 열기 |
 | --- | --- | --- |
-| 가람 + 도담 | `python -B mock_companies\run.py --reset --demo` | http://127.0.0.1:8100 · http://127.0.0.1:8200 |
+| VDF + 도담 | `python -B mock_companies\run.py --reset --demo` | http://127.0.0.1:8100 · http://127.0.0.1:8200 |
 | ERP_first | `python -B ERP_first\server.py --setup` 후 `python -B ERP_first\server.py` | http://127.0.0.1:8765 |
 | 나루결 ERP | `python -B ERP_second\server.py --setup` 후 `python -B ERP_second\server.py` | http://127.0.0.1:8768 |
 
@@ -164,7 +164,7 @@ Python 3.11 이상만 있으면 됩니다. 저장소 루트에서 실행합니�
 
 | 매뉴얼 | 내용 |
 | --- | --- |
-| [mock ERP 실행·사용 설명서](docs/manuals/mock-erp-manual.pdf) | 가람·도담 실행(run.py, Docker, kind), 계정, 화면별 업무, Ven:Fit 연결 |
+| [mock ERP 실행·사용 설명서](docs/manuals/mock-erp-manual.pdf) | VDF·도담 실행(run.py, Docker, kind), 계정, 화면별 업무, Ven:Fit 연결 |
 | [ERP_first 실행·사용 매뉴얼](docs/manuals/erp-first-manual.pdf) | 실행과 API 키, 계정, Chat·Work 견적 처리, 입고·검수, 시연 시나리오 |
 | [나루결 ERP 실행·사용 매뉴얼](docs/manuals/narugyeol-manual.pdf) | 실행, 계정, 구매요청부터 부분 발주까지, Ven:Fit 조회 API |
 
@@ -176,16 +176,15 @@ Python 3.11 이상만 있으면 됩니다. 저장소 루트에서 실행합니�
 | [mock_companies/docs/venfit-integration.md](mock_companies/docs/venfit-integration.md) | Ven:Fit 연결 대응표 |
 | [ERP_first/README.md](ERP_first/README.md) · [SYSTEM_FLOW.md](ERP_first/SYSTEM_FLOW.md) | 기존 시연 ERP의 실행, 데이터 구조, 화면·버튼별 API |
 | [ERP_second/README.md](ERP_second/README.md) · [MANUAL.md](ERP_second/MANUAL.md) | 나루결 ERP 실행과 인수인계 |
-| [docs/README.md](docs/README.md) | docs 폴더 안내 (매뉴얼, 이미지, 법령 원문, 규칙) |
-| [docs/BRANCH_RULES.md](docs/BRANCH_RULES.md) · [AGENTS.md](AGENTS.md) | 브랜치·커밋·PR 규칙, AI 에이전트 공통 지침 |
+| [docs/README.md](docs/README.md) | docs 폴더 안내 (매뉴얼, 이미지, 법령 원문) |
 | [docs/agent-log.md](docs/agent-log.md) | AI 작업 기록 |
 
 ## 저장소 구조
 
 ```text
 test-repo/
-├── mock_companies/        가람·도담 mock ERP (마이크로서비스, Kafka, kind·Argo CD)
-│   ├── garam/ · dodam/    회사별 서비스: 기준정보 · 구매 · 메일|입고 · gateway · web
+├── mock_companies/        VDF·도담 mock ERP (마이크로서비스, Kafka, kind·Argo CD)
+│   ├── vdf/ · dodam/    회사별 서비스: 기준정보 · 구매 · 메일|입고 · gateway · web
 │   ├── kit/               공통 HTTP 서버·DB·이벤트(아웃박스) 도구
 │   ├── deploy/            k8s 매니페스트, Argo CD Application, kind 스크립트
 │   ├── docs/              Ven:Fit 연결 대응표
@@ -196,7 +195,6 @@ test-repo/
     ├── manuals/           ERP별 사용 매뉴얼 PDF + 원본(src/)
     ├── images/            README·매뉴얼 화면 캡처와 로고(brand/)
     ├── law_file/          법령 공식 원문 보관본 (ERP_first 법령 검토가 읽음)
-    ├── BRANCH_RULES.md
     └── agent-log.md
 ```
 
@@ -208,7 +206,7 @@ test-repo/
 
 | 사용처 | 포트 |
 | --- | --- |
-| 가람디스플레이 | 8100 화면 · 8101 Ven:Fit API · 8111–8113 내부 서비스 |
+| VDF디스플레이 | 8100 화면 · 8101 Ven:Fit API · 8111–8113 내부 서비스 |
 | 도담푸드 | 8200 화면 · 8201 Ven:Fit API · 8211–8213 내부 서비스 |
 | ERP_first | 8765–8767 |
 | 나루결 ERP | 8768 |
@@ -229,7 +227,7 @@ python -B -m unittest discover -s ERP_second/tests -v
 | `ERP_first/` | yhi9839 |
 | `ERP_second/` | kmg8187 |
 
-- `feature/*` → `develop` → `main` 순서로 PR로만 합칩니다. 자세한 규칙은 [docs/BRANCH_RULES.md](docs/BRANCH_RULES.md)에 있습니다.
+- `feature/*` → `develop` → `main` 순서로 PR로만 합칩니다. 이슈·PR은 [org `.github` 레포](https://github.com/refactory-lgcns6th/.github)의 템플릿을 따릅니다.
 - 다른 사람 폴더를 고쳐야 하면 먼저 담당자에게 알립니다.
 - AI가 한 작업은 [docs/agent-log.md](docs/agent-log.md)에 남깁니다.
 

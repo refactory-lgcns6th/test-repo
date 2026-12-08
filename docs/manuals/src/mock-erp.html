@@ -12,7 +12,7 @@
   <h1>mock 회사 ERP<br>실행·사용 설명서</h1>
   <div class="sub">Ven:Fit이 연결될 고객사 구매 ERP 두 곳을 띄우고, 직원 화면으로 업무를 해 보는 방법</div>
   <div class="cards">
-    <div class="card"><b>가람디스플레이</b><span>신규 B안 · Odoo 18 구매 화면 배치<br>직원 화면 :8100 · Ven:Fit API :8101/api</span></div>
+    <div class="card"><b>VDF디스플레이</b><span>신규 B안 · Fiori형 업무 화면<br>직원 화면 :8100 · Ven:Fit API :8101/api</span></div>
     <div class="card"><b>도담푸드</b><span>K-ERP형 · 뉴젠 K-ERP 화면 배치<br>직원 화면 :8200 · Ven:Fit API :8201/erp</span></div>
   </div>
   <div class="meta">대상: 팀원 (처음 띄워 보는 사람 기준)<br>기준: test-repo <code style="background:rgba(255,255,255,.15);color:#fff">develop</code> · 2026-12-08<br>모든 회사·사람·거래처·금액은 가상 데이터입니다.</div>
@@ -24,9 +24,9 @@
     <li><b>1</b>이 프로젝트는 무엇인가<span>Ven:Fit과의 관계, 구조</span></li>
     <li><b>2</b>실행하기<span>run.py · 테스트 · Docker · kind + Argo CD</span></li>
     <li><b>3</b>계정 고르기<span>로그인 대신 계정·사번 선택</span></li>
-    <li><b>4</b>가람디스플레이 화면 쓰기<span>구매요청 → 2단계 승인 → 견적요청서 → 발주</span></li>
+    <li><b>4</b>VDF디스플레이 화면 쓰기<span>구매요청 → 2단계 승인 → 견적요청서 → 발주</span></li>
     <li><b>5</b>도담푸드 화면 쓰기<span>청구품의 → 견적요청 → 발주 → 입고</span></li>
-    <li><b>6</b>Ven:Fit 연결<span>외부 API, 워크북 대응, 가람 차이</span></li>
+    <li><b>6</b>Ven:Fit 연결<span>외부 API, 워크북 대응, VDF 차이</span></li>
     <li><b>7</b>화면 근거와 문제 해결<span>실제 ERP 출처, 자주 막히는 곳</span></li>
   </ol>
   <div class="box">
@@ -38,14 +38,14 @@
   <h2><span class="no">1</span>이 프로젝트는 무엇인가</h2>
   <p>서로 모르는 두 회사의 구매 ERP입니다. 시연 시나리오만 있는 mock이 아니라, 빈 상태에서 관리자가 기준정보를 등록하고 직원이 구매 업무를 하는 ERP 자체입니다. 둘 다 마이크로서비스로 구축됐다고 가정합니다.</p>
   <table>
-    <tr><th style="width:17%"></th><th>가람디스플레이 <code>garam/</code></th><th>도담푸드 <code>dodam/</code></th></tr>
+    <tr><th style="width:17%"></th><th>VDF디스플레이 <code>vdf/</code></th><th>도담푸드 <code>dodam/</code></th></tr>
     <tr><th>ERP 모델</th><td>신규 B안. 상태 전환형 (Odoo 18 구매 앱 참고)</td><td>K-ERP 참고 모델. 청구품의 → 견적요청 → 발주 → 입고·검사·재고</td></tr>
     <tr><th>구매요청·견적요청</th><td colspan="2">두 회사 모두 Ven:Fit 가상 고객사의 <b>구매요청서 양식</b>(문서유형, 제목, 요청 부서, 구매 담당 조직, 품목별 납기·설비, 첨부)과 <b>견적요청서(RFQ) 작성 정책</b>(유형 4종, 유형별 필수·선택·조건부 항목, 부분 견적·대체품)을 따릅니다. 정책 표는 <code>purchase/policy.py</code>입니다.</td></tr>
     <tr><th>직원 화면</th><td><code>http://127.0.0.1:8100</code></td><td><code>http://127.0.0.1:8200</code></td></tr>
     <tr><th>Ven:Fit 외부 API</th><td><code>http://127.0.0.1:8101/api</code></td><td><code>http://127.0.0.1:8201/erp</code></td></tr>
     <tr><th>인증</th><td><code>X-Api-Key</code> + <code>X-Erp-User: 회사/사업장/로그인</code></td><td><code>Authorization: Bearer</code> + <code>X-Emp-No: 사번</code></td></tr>
     <tr><th>내부 서비스</th><td>기준정보 8111 · 구매 8112 · 메일 8113</td><td>기준정보 8211 · 구매 8212 · 입고 8213</td></tr>
-    <tr><th>Kafka 토픽</th><td><code>garam.mail.events</code>, <code>garam.purchase.events</code></td><td><code>dodam.receiving.events</code></td></tr>
+    <tr><th>Kafka 토픽</th><td><code>vdf.mail.events</code>, <code>vdf.purchase.events</code></td><td><code>dodam.receiving.events</code></td></tr>
   </table>
 
   <h3>구조</h3>
@@ -68,7 +68,7 @@
     <g font-size="12" font-weight="700" text-anchor="middle">
       <rect x="400" y="50" width="130" height="44" rx="8" fill="#e7f1f3" stroke="#1f5f6b"/><text x="465" y="77">기준정보 master</text>
       <rect x="400" y="120" width="130" height="44" rx="8" fill="#e7f1f3" stroke="#1f5f6b"/><text x="465" y="147">구매 purchase</text>
-      <rect x="400" y="190" width="130" height="44" rx="8" fill="#e7f1f3" stroke="#1f5f6b"/><text x="465" y="211">메일 mail (가람)</text>
+      <rect x="400" y="190" width="130" height="44" rx="8" fill="#e7f1f3" stroke="#1f5f6b"/><text x="465" y="211">메일 mail (VDF)</text>
       <text x="465" y="226" font-size="10" font-weight="400" fill="#5d6677">입고 receiving (도담)</text>
     </g>
     <g font-size="9.5" fill="#5d6677">
@@ -103,16 +103,16 @@ python -B mock_companies\run.py --reset --demo
 python -B mock_companies\run.py --reset
 
 <span class="c">:: 한 회사만, 또는 서비스 하나만</span>
-python -B mock_companies\run.py garam --reset --demo
-python -B mock_companies\run.py garam.purchase</pre>
+python -B mock_companies\run.py vdf --reset --demo
+python -B mock_companies\run.py vdf.purchase</pre>
   <table>
     <tr><th style="width:20%">옵션</th><th>뜻</th></tr>
     <tr><td><code>--reset</code></td><td>대상 서비스의 DB를 지우고 새로 만듭니다. 이어서 쓰려면 빼고 실행합니다.</td></tr>
-    <tr><td><code>--demo</code></td><td>DB를 새로 만들 때만 시연 데이터를 넣습니다 (가람 구매요청 22건·견적요청서 1건, 도담 청구품의 20건 등).</td></tr>
+    <tr><td><code>--demo</code></td><td>DB를 새로 만들 때만 시연 데이터를 넣습니다 (VDF 석 달 치 구매요청 44건·견적요청서 39건·발주 46건, 도담 청구품의 20건 등).</td></tr>
     <tr><td><code>--host</code></td><td>기본 <code>127.0.0.1</code>. kind 클러스터가 같은 포트를 쓰고 있으면 <code>--host 127.0.0.2</code>로 띄우고 <code>http://127.0.0.2:8100</code>으로 엽니다.</td></tr>
     <tr><td><code>--data</code></td><td>DB 폴더. 기본 <code>mock_companies\data\</code> (서비스마다 SQLite 파일 하나, 커밋하지 않음).</td></tr>
   </table>
-  <div class="box warn"><p><b>이번 버전에서 DB 구조가 바뀌었습니다.</b> 구매요청 양식 항목(문서유형, 제목, 부서, 품목별 납기·설비, 미등록 자재), 견적요청서, 승인 이력, 첨부 칸이 생겼고, 2026-12-08에 Ven:Fit 요청 키(가람 <code>external_id</code>, 도담 <code>interface_key</code>)와 추천 견적 재전송 비교 칸, 같은 날 오후에 품목 포장 정보·도담 거래처 사용여부·추천 견적 ERP 접수번호 칸이 더해졌습니다. 마이그레이션 도구가 없어서 예전 DB로 띄우면 오류가 납니다. <b>한 번은 <code>--reset</code></b>으로 띄우고, Ven:Fit E2E 데이터도 <code>--reset --demo</code>로 다시 받습니다.</p></div>
+  <div class="box warn"><p><b>이번 버전에서 DB 구조가 바뀌었습니다.</b> 구매요청 양식 항목(문서유형, 제목, 부서, 품목별 납기·설비, 미등록 자재), 견적요청서, 승인 이력, 첨부 칸이 생겼고, 2026-12-08에 Ven:Fit 요청 키(VDF <code>external_id</code>, 도담 <code>interface_key</code>)와 추천 견적 재전송 비교 칸, 같은 날 오후에 품목 포장 정보·도담 거래처 사용여부·추천 견적 ERP 접수번호 칸이 더해졌습니다. 마이그레이션 도구가 없어서 예전 DB로 띄우면 오류가 납니다. <b>한 번은 <code>--reset</code></b>으로 띄우고, Ven:Fit E2E 데이터도 <code>--reset --demo</code>로 다시 받습니다.</p></div>
 
   <h3>테스트</h3>
 <pre>cd mock_companies
@@ -139,10 +139,10 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 
 <section>
   <h2><span class="no">3</span>계정 고르기</h2>
-  <p>로그인 대신 화면 오른쪽 위(가람) 또는 위 줄(도담)에서 계정을 고릅니다. 가람은 부서마다 1차 승인자(팀장)가 있고, 2차 승인은 사업장 구매팀 승인자가 합니다. 운영이라면 SSO가 들어갈 자리입니다. 목록은 기준정보의 사용자·사번에서 옵니다.</p>
+  <p>로그인 대신 화면 오른쪽 위(VDF) 또는 위 줄(도담)에서 계정을 고릅니다. VDF는 부서마다 1차 승인자(팀장)가 있고, 2차 승인은 사업장 구매팀 승인자가 합니다. 운영이라면 SSO가 들어갈 자리입니다. 목록은 기준정보의 사용자·사번에서 옵니다.</p>
   <div class="two">
     <div>
-      <h3 style="margin-top:4pt">가람디스플레이</h3>
+      <h3 style="margin-top:4pt">VDF디스플레이</h3>
       <table>
         <tr><th>계정</th><th>역할</th><th>하는 일</th></tr>
         <tr><td><code>C01/HQ/admin</code></td><td>admin</td><td>기준정보 등록</td></tr>
@@ -174,12 +174,12 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 </section>
 
 <section>
-  <h2><span class="no">4</span>가람디스플레이 화면 쓰기</h2>
-  <p>Odoo 18 구매 앱의 배치를 따랐습니다: 위 메뉴 막대, 이동 경로(breadcrumb) + 신규 + 검색, 목록, 그리고 폼(머리의 작업 버튼과 오른쪽 상태 막대, 시트, 탭, 오른쪽 변경 기록). 업무 흐름은 <b>구매요청(10 등록 → 20 1차 승인(팀장) → 30 2차 승인(구매팀)) → 견적요청서 → 공급사별 발송 건 → 발주</b>입니다. 상태 코드는 Ven:Fit이 읽으므로 그대로 두고 이름만 승인 단계에 맞췄습니다.</p>
+  <h2><span class="no">4</span>VDF디스플레이 화면 쓰기</h2>
+  <p>업무 흐름은 Odoo 18 구매 앱을, 화면 배치는 SAP Fiori 업무 화면을 따랐습니다: 위 셸 바(메뉴, 사업장, 로그인 계정), 이동 경로와 필터 줄, 건수 줄이 붙은 목록, 그리고 상세 화면(머리에 제목·주 동작 버튼·핵심 값·진행 단계, 아래 본문과 탭, 오른쪽 변경 기록). 진행 중인 단계와 최신 변경 기록은 마젠타 굵은 글자로 천천히 깜빡입니다. 업무 흐름은 <b>구매요청(10 등록 → 20 1차 승인(팀장) → 30 2차 승인(구매팀)) → 견적요청서 → 공급사별 발송 건 → 발주</b>입니다. 상태 코드는 Ven:Fit이 읽으므로 그대로 두고 이름만 승인 단계에 맞췄습니다.</p>
 
   <h3>4.1 관리자: 기준정보 등록</h3>
   <p><code>C01/HQ/admin</code>으로 고르면 <b>기준정보</b> 메뉴만 열립니다. 빈 ERP는 여기서 시작합니다. 등록 순서는 화면 위 안내대로 사업장 → 부서 → 사용자 → 단위·품목 → 거래처·담당자 → 단가표입니다. 행을 누르면 아래 폼에서 고치고, 지우지는 않습니다(지난 거래가 참조). 거래처는 "거래 중"을 끄면 견적요청 대상에서 빠집니다.</p>
-  <figure><div class="crop" style="aspect-ratio:1440/860"><img src="../../images/garam/g09-admin-prices.png" alt="가람 기준정보 거래처 단가표 목록"></div><figcaption><b>그림 4-1</b> 기준정보 › 거래처 단가표. 최소 주문 수량과 납기(일)는 "발주 확정"이 단가를 고를 때 씁니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/860"><img src="../../images/vdf/g09-admin-prices.png" alt="VDF 기준정보 거래처 단가표 목록"></div><figcaption><b>그림 4-1</b> 기준정보 › 거래처 단가표. 최소 주문 수량과 납기(일)는 "발주 확정"이 단가를 고를 때 씁니다.</figcaption></figure>
 
   <h3>4.2 요청자: 구매요청 등록</h3>
   <ol class="steps">
@@ -188,12 +188,12 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li>품목마다 자재코드, 수량, 요구 납기(비우면 최종 납기), 대상 설비, 비고를 넣습니다. 자재코드가 없는 품목은 <b>미등록 자재</b>를 골라 품목명·규격·단위를 직접 적습니다. 자재코드는 발주할 때 정합니다.</li>
     <li>비고와 첨부 파일(파일 하나 4MB까지)을 붙이고 <b>저장</b>하면 상태가 <b>등록</b>이고, 요청 부서 팀장의 1차 승인을 기다립니다.</li>
   </ol>
-  <figure><div class="crop" style="aspect-ratio:1440/700"><img src="../../images/garam/g08-new-pr.png" alt="가람 구매요청 신규 폼"></div><figcaption><b>그림 4-2</b> 구매요청 신규. 20번은 미등록 자재입니다. Ven:Fit도 같은 일을 외부 API로 합니다(쓰기 ① PR 등록, 새 칸은 모두 선택).</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/700"><img src="../../images/vdf/g08-new-pr.png" alt="VDF 구매요청 신규 폼"></div><figcaption><b>그림 4-2</b> 구매요청 신규. 20번은 미등록 자재입니다. Ven:Fit도 같은 일을 외부 API로 합니다(쓰기 ① PR 등록, 새 칸은 모두 선택).</figcaption></figure>
 </section>
 
 <section>
   <h3 style="margin-top:0">4.3 1차 승인(팀장) → 2차 승인(구매팀)</h3>
-  <figure><div class="crop" style="aspect-ratio:1440/800"><img src="../../images/garam/g01-pr-list.png" alt="가람 구매요청 목록"></div><figcaption><b>그림 4-3</b> 구매요청 목록 (<code>C01/IC/park</code>). 요청 제목, 문서유형, 요청 부서, 필요 납기, 잔량 / 요청 수량.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/800"><img src="../../images/vdf/g01-pr-list.png" alt="VDF 구매요청 목록"></div><figcaption><b>그림 4-3</b> 구매요청 목록 (<code>C01/IC/park</code>). 요청 제목, 문서유형, 요청 부서, 필요 납기, 잔량 / 요청 수량.</figcaption></figure>
   <ol class="steps">
     <li>요청 부서의 승인자(팀장, 예: 아산 설비보전팀 <code>M10021</code>)가 요청을 열고 <b>1차 승인</b>을 누릅니다. 의견 창의 내용은 승인 이력에 남습니다.</li>
     <li>사업장 구매팀 승인자(<code>P10007</code>)가 <b>2차 승인</b>을 누릅니다. 다른 부서 승인자는 버튼이 보이지 않고, API로 불러도 403입니다.</li>
@@ -202,7 +202,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 </section>
 
 <section>
-  <figure><div class="crop" style="aspect-ratio:1440/1060"><img src="../../images/garam/g02-pr-detail.png" alt="구매요청서 PR-1043"></div><figcaption><b>그림 4-4</b> 구매요청서 PR-1043 (Ven:Fit 가상 고객사 양식 예시). 위 상태 막대, 기본 정보, 품목(30번 미등록), 첨부, 비고, 아래 승인 이력, 오른쪽 변경 기록.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/1060"><img src="../../images/vdf/g02-pr-detail.png" alt="구매요청서 PR-1043"></div><figcaption><b>그림 4-4</b> 구매요청서 PR-1043 (Ven:Fit 가상 고객사 양식 예시). 위 머리(제목·핵심 값·진행 단계), 기본 정보, 품목(30번 미등록), 첨부, 비고, 아래 승인 이력, 오른쪽 변경 기록.</figcaption></figure>
 </section>
 
 <section>
@@ -212,12 +212,12 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li>헤더(제목, 제출 기한, 통화, 지급 조건, 요구 견적 유효기간, 납품 조건, 부분 견적 허용)와 품목을 채웁니다. 품목은 승인된 구매요청 품목에서 고르고, 여러 구매요청의 품목을 한 견적요청서에 묶을 수 있습니다. 구매요청 번호는 공급사에게 보내지 않습니다.</li>
     <li>저장한 뒤 <b>공급사 추가</b>를 누르면 공급사마다 <b>발송 건</b>(<code>RFQ-20261207-001-V14</code> 등)이 하나씩 생깁니다. 내용은 견적요청서 그대로입니다.</li>
   </ol>
-  <figure><div class="crop" style="aspect-ratio:1440/900"><img src="../../images/garam/g12-rfq-new.png" alt="견적요청서 작성"></div><figcaption><b>그림 4-5</b> 견적요청서 작성 (일반 물품 견적). 유형별 추가 항목과 품목별 칸. 설비·자산 견적이면 상세 기술 사양서·품질보증·검수 기준이 필수가 됩니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/900"><img src="../../images/vdf/g12-rfq-new.png" alt="견적요청서 작성"></div><figcaption><b>그림 4-5</b> 견적요청서 작성 (일반 물품 견적). 유형별 추가 항목과 품목별 칸. 설비·자산 견적이면 상세 기술 사양서·품질보증·검수 기준이 필수가 됩니다.</figcaption></figure>
 </section>
 
 <section>
-  <figure><div class="crop" style="aspect-ratio:1440/280"><img src="../../images/garam/g05-rfq-list.png" alt="견적요청 목록과 타일"></div><figcaption><b>그림 4-6</b> 견적요청 목록. 위 타일은 보낼 견적요청(아직 안 보낸 발송 건)과 회신 대기.</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/640"><img src="../../images/garam/g13-rfq-suppliers.png" alt="견적요청서의 공급사 탭"></div><figcaption><b>그림 4-7</b> RFQ-20261207-001 › 공급사 탭. V14는 보냈고(발송됨), V16·V07은 아직입니다. 회신 열은 등록된 견적 번호와 금액.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/280"><img src="../../images/vdf/g05-rfq-list.png" alt="견적요청 목록과 타일"></div><figcaption><b>그림 4-6</b> 견적요청 목록. 위 타일은 보낼 견적요청(아직 안 보낸 발송 건)과 회신 대기.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/640"><img src="../../images/vdf/g13-rfq-suppliers.png" alt="견적요청서의 공급사 탭"></div><figcaption><b>그림 4-7</b> RFQ-20261207-001 › 공급사 탭. V14는 보냈고(발송됨), V16·V07은 아직입니다. 회신 열은 등록된 견적 번호와 금액.</figcaption></figure>
 </section>
 
 <section>
@@ -227,7 +227,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li><b>보내기</b>를 누르면 발송 승인과 발송을 한 번에 합니다. 메일 서비스가 "발송됨" 이벤트를 보내면 발송 건이 <b>발송됨</b>으로 바뀝니다 (화면은 잠시 뒤 다시 읽어 보여 줍니다).</li>
     <li><b>취소</b>하면 초안으로 남아 오른쪽 메일 목록에서 이어 쓸 수 있습니다.</li>
   </ol>
-  <figure><div class="crop" style="aspect-ratio:1440/730"><img src="../../images/garam/g06-rfq-compose.png" alt="견적요청 메일 작성 창"></div><figcaption><b>그림 4-8</b> 견적요청 메일 작성 (Odoo의 Send by Email에 해당). 회신 항목의 *는 필수입니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/730"><img src="../../images/vdf/g06-rfq-compose.png" alt="견적요청 메일 작성 창"></div><figcaption><b>그림 4-8</b> 견적요청 메일 작성 (Odoo의 Send by Email에 해당). 회신 항목의 *는 필수입니다.</figcaption></figure>
 </section>
 
 <section>
@@ -237,19 +237,19 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li>정책을 서버가 확인합니다: 부분 견적을 받지 않는 RFQ에 일부만 답하면 409, 대체품 불가 품목에 대체품이면 409, 미충족이면 예외사항이 필수입니다. 세금 포함 단가는 세금 별도로 바꿔 저장합니다.</li>
     <li>견적요청서의 <b>견적 비교</b> 탭에서 품목별로 나란히 봅니다. 고른 견적의 <b>이 견적으로 발주</b>를 누르면 그 발송 건이 <b>발주</b>로 바뀝니다. 미등록 자재 품목은 자재코드를 지정하는 창이 먼저 뜹니다.</li>
   </ol>
-  <figure><div class="crop" style="aspect-ratio:1440/860"><img src="../../images/garam/g03-rfq-compare.png" alt="견적 비교 탭"></div><figcaption><b>그림 4-9</b> 견적 비교. V16은 부분 견적(10·20번만), V07은 30번에 대체품을 세금 포함 단가(192,500원 → 175,000원)로 냈습니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/860"><img src="../../images/vdf/g03-rfq-compare.png" alt="견적 비교 탭"></div><figcaption><b>그림 4-9</b> 견적 비교. V16은 부분 견적(10·20번만), V07은 30번에 대체품을 세금 포함 단가(192,500원 → 175,000원)로 냈습니다.</figcaption></figure>
 </section>
 
 <section>
-  <figure><div class="crop" style="aspect-ratio:1440/650"><img src="../../images/garam/g14-award-code.png" alt="미등록 자재 지정 창"></div><figcaption><b>그림 4-10</b> 발주 확정 · 미등록 자재 지정. 기준정보의 자재코드를 골라야 발주됩니다(발주·구매 이력에는 자재코드가 필요).</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/garam/g07-po-award.png" alt="회신 견적으로 확정한 발주"></div><figcaption><b>그림 4-11</b> V14 견적으로 발주한 결과. 30번은 MAT-009012로 지정되었고, 확정 근거 “회신 견적 #3”, 합계 3,861,000원.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/650"><img src="../../images/vdf/g14-award-code.png" alt="미등록 자재 지정 창"></div><figcaption><b>그림 4-10</b> 발주 확정 · 미등록 자재 지정. 기준정보의 자재코드를 골라야 발주됩니다(발주·구매 이력에는 자재코드가 필요).</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/vdf/g07-po-award.png" alt="회신 견적으로 확정한 발주"></div><figcaption><b>그림 4-11</b> V14 견적으로 발주한 결과. 30번은 MAT-500110으로 지정되었고, 확정 근거 “회신 견적 #41”, 합계 3,861,000원.</figcaption></figure>
 </section>
 
 <section>
   <h3 style="margin-top:0">4.7 Ven:Fit 추천 견적 보기</h3>
   <p>Ven:Fit이 고른 견적은 구매요청의 <b>Ven:Fit 추천</b> 탭에 순위, 보낸 계정, 선정 사유와 함께 쌓입니다. 한 견적요청서가 여러 구매요청을 묶었어도 <b>그 구매요청 품목만</b> 보입니다. <b>받기만 하고 발주는 만들지 않습니다.</b> 발주는 위 4.6처럼 구매 담당자가 확정합니다.</p>
   <p>Ven:Fit이 견적 ID 대신 <b>견적 내용</b>을 보내면(2026-12-08), ERP가 <b>Ven:Fit 추천 견적 PR-…</b> 견적요청서와 공급사별 발송 건(발송됨), 회신 견적을 만듭니다. 그래서 직원이 회신 견적을 따로 입력하지 않아도 4.6의 견적 비교에 그 견적이 보이고, [이 견적으로 발주]로 바로 발주합니다.</p>
-  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/garam/g04-pr-venfit.png" alt="Ven:Fit 추천 탭"></div><figcaption><b>그림 4-12</b> Ven:Fit 추천 (쓰기 ② 추천 견적 전송의 결과). 1순위 V01, 2순위 V02.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/vdf/g04-pr-venfit.png" alt="Ven:Fit 추천 탭"></div><figcaption><b>그림 4-12</b> Ven:Fit 추천 (쓰기 ② 추천 견적 전송의 결과). 1순위 V01, 2순위 V02.</figcaption></figure>
 
   <h3>4.8 견적 없이 바로 발주 확정, 발주서 메일</h3>
   <p>Odoo처럼 단가 계약이 있는 품목은 회신 견적 없이 발송 건에서 바로 <b>발주 확정</b>을 누를 수 있습니다.</p>
@@ -258,12 +258,12 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <li>쓸 수 있는 단가가 없는 줄이나 미등록 자재가 있으면 확정하지 않고 "회신 견적을 등록해 확정하세요"라고 알려 줍니다.</li>
     <li>발주가 되면 <b>발주서 이메일 보내기</b>(발주서 템플릿, 줄마다 단가·납기)와 <b>발주서 인쇄</b>가 나옵니다. 발주서 메일은 직원만 만들고 보낼 수 있고, Ven:Fit 외부 API로는 만들기·승인·발송 모두 403입니다.</li>
   </ul>
-  <figure><div class="crop" style="aspect-ratio:1440/590"><img src="../../images/garam/g10-po-direct.png" alt="단가표로 바로 확정한 발주"></div><figcaption><b>그림 4-13</b> PR-1044를 단가표로 바로 확정한 발주. 확정 근거 “거래처 단가표”, 오른쪽에 발주서 메일(발송됨).</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/590"><img src="../../images/vdf/g10-po-direct.png" alt="단가표로 바로 확정한 발주"></div><figcaption><b>그림 4-13</b> PR-1044를 단가표로 바로 확정한 발주. 확정 근거 “거래처 단가표”, 오른쪽에 발주서 메일(발송됨).</figcaption></figure>
 </section>
 
 <section>
   <h3 style="margin-top:0">4.9 발주 목록</h3>
-  <figure><div class="crop" style="aspect-ratio:1440/200"><img src="../../images/garam/g11-po-list.png" alt="발주 목록"></div><figcaption><b>그림 4-14</b> 발주 메뉴. 공급사, 구매요청, 확정 일시, 합계. 새로 만든 문서가 위에 옵니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/200"><img src="../../images/vdf/g11-po-list.png" alt="발주 목록"></div><figcaption><b>그림 4-14</b> 발주 메뉴. 공급사, 구매요청, 확정 일시, 합계. 새로 만든 문서가 위에 옵니다.</figcaption></figure>
   <div class="box"><p><b>취소</b>는 발송 건·발주 어디서나 할 수 있습니다. 발주가 확정되면 아직 안 보낸 견적요청 메일이, 취소되면 발주서 메일까지 이벤트로 "닫힘"이 되어 더 승인·발송할 수 없습니다. 같은 공급사를 다시 추가하면 <code>RFQ-20261207-001-V14-2</code>처럼 번호가 붙은 새 발송 건이 생깁니다.</p></div>
 </section>
 
@@ -355,30 +355,30 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
   <h2><span class="no">6</span>Ven:Fit 연결</h2>
   <p>Ven:Fit은 회사마다 <b>외부 API(gateway) 하나</b>로만 붙습니다. Kafka나 내부 서비스에는 붙지 않습니다. 자세한 경로표는 <code>mock_companies/docs/venfit-integration.md</code>에 있습니다.</p>
   <table>
-    <tr><th style="width:22%"></th><th>가람디스플레이</th><th>도담푸드</th></tr>
+    <tr><th style="width:22%"></th><th>VDF디스플레이</th><th>도담푸드</th></tr>
     <tr><th>주소</th><td><code>http://127.0.0.1:8101/api</code></td><td><code>http://127.0.0.1:8201/erp</code></td></tr>
-    <tr><th>회사 인증</th><td><code>X-Api-Key: garam-demo-key</code></td><td><code>Authorization: Bearer dodam-demo-token</code></td></tr>
+    <tr><th>회사 인증</th><td><code>X-Api-Key: vdf-demo-key</code></td><td><code>Authorization: Bearer dodam-demo-token</code></td></tr>
     <tr><th>사용자</th><td><code>X-Erp-User: C01/IC/park</code></td><td><code>X-Emp-No: E2001</code>, 사업장은 경로 <code>/sites/IC</code></td></tr>
     <tr><th>쓰기 ① PR 등록</th><td><code>POST /purchase/purchase-requests</code>, 요청 키 <code>external_id</code></td><td><code>POST /purchase/sites/IC/approval-requests</code>, 요청 키 <code>interface_key</code></td></tr>
     <tr><th>쓰기 ② 추천 견적</th><td><code>POST /purchase/quote-handoffs</code> (견적 내용 <code>offers</code> 또는 ERP에 등록된 견적 ID <code>offer_ids</code> 중 하나를 순위대로)</td><td><code>POST /purchase/sites/IC/quote-inbox</code> (견적 내용을 순위대로)</td></tr>
     <tr><th>그 밖에 열린 것</th><td>품목·거래처·단가·구매 이력 조회, 요청 상세·잔량, 견적 비교 조회, 견적요청 메일(초안·승인·발송)</td><td>품목·거래처·단가·구매 이력 조회, 품의 상세·잔량·상신, 발주 목록 조회</td></tr>
-    <tr><th>막힌 것</th><td colspan="2">1차·2차 승인, 견적요청서·작성 정책·첨부 내려받기, 회신 견적·응답 등록, 발주 확정·취소, 발주 등록·종결, 입고·검사, 기준정보 관리 → <b>404</b>. 가람 발주서 메일(만들기·승인·발송) → <b>403</b>.</td></tr>
-    <tr><th>2026-12-07 추가</th><td colspan="2">경로·기존 필드·요청 키는 그대로이고 새 필드는 모두 선택입니다: PR의 제목·문서유형·부서·비고·첨부·품목별 납기·설비, 미등록 자재(<code>item_code</code>가 <code>null</code>). 가람 견적 비교·추천 견적은 그 PR 품목만 담고 <code>request_keys</code>, <code>rfq</code>, <code>total.charges_minor</code> 등이 붙습니다. 도담 발주의 단가출처에 <code>quote</code>가 더해졌습니다. 자세한 표는 <code>venfit-integration.md</code>.</td></tr>
-    <tr><th>2026-12-08 추가</th><td colspan="2">수행계획서 v1.0(시나리오 02 PR 등록 FR-02, 시나리오 07 견적정보 전송 FR-15)에 맞췄고 모두 선택입니다: PR 요청 키(가람 <code>external_id</code>, 도담 <code>interface_key</code>), 가람 추천 견적의 견적 내용 <code>offers</code>(<code>supplier</code>, <code>external_number</code>, <code>valid_till</code>, <code>lines[].request_line·offered_qty·unit_minor·tax_bp·delivery_on</code>). 실제 ERP 근거와 출처는 <code>venfit-integration.md</code>의 "실제 ERP 근거".</td></tr>
-    <tr><th>2026-12-08 오후 추가</th><td colspan="2">수행계획서 v1.0 §3.4·FR-15·E.6의 응답 항목입니다. 경로는 그대로이고 응답 필드와 선택 필터만 더했습니다: 품목 포장 <code>pack_uom_code</code>·<code>pack_qty_milli</code>(두 회사), 거래처 사용여부 <code>use_yn</code>(도담, 가람은 기존 <code>active</code>), 도담 구매 이력의 입고 반영 <code>received</code>·<code>last_received_at</code>, 추천 견적 ERP 접수번호 <code>receipt_no</code>(가람 <code>QH-…</code>, 도담 <code>QI…</code>), 요청 키로 찾기 <code>?external_id=</code>·<code>?interface_key=</code>. 가람 시연 데이터에 지난 확정 발주 3건이 생겨 구매 이력이 비지 않습니다.</td></tr>
+    <tr><th>막힌 것</th><td colspan="2">1차·2차 승인, 견적요청서·작성 정책·첨부 내려받기, 회신 견적·응답 등록, 발주 확정·취소, 발주 등록·종결, 입고·검사, 기준정보 관리 → <b>404</b>. VDF 발주서 메일(만들기·승인·발송) → <b>403</b>.</td></tr>
+    <tr><th>2026-12-07 추가</th><td colspan="2">경로·기존 필드·요청 키는 그대로이고 새 필드는 모두 선택입니다: PR의 제목·문서유형·부서·비고·첨부·품목별 납기·설비, 미등록 자재(<code>item_code</code>가 <code>null</code>). VDF 견적 비교·추천 견적은 그 PR 품목만 담고 <code>request_keys</code>, <code>rfq</code>, <code>total.charges_minor</code> 등이 붙습니다. 도담 발주의 단가출처에 <code>quote</code>가 더해졌습니다. 자세한 표는 <code>venfit-integration.md</code>.</td></tr>
+    <tr><th>2026-12-08 추가</th><td colspan="2">수행계획서 v1.0(시나리오 02 PR 등록 FR-02, 시나리오 07 견적정보 전송 FR-15)에 맞췄고 모두 선택입니다: PR 요청 키(VDF <code>external_id</code>, 도담 <code>interface_key</code>), VDF 추천 견적의 견적 내용 <code>offers</code>(<code>supplier</code>, <code>external_number</code>, <code>valid_till</code>, <code>lines[].request_line·offered_qty·unit_minor·tax_bp·delivery_on</code>). 실제 ERP 근거와 출처는 <code>venfit-integration.md</code>의 "실제 ERP 근거".</td></tr>
+    <tr><th>2026-12-08 오후 추가</th><td colspan="2">수행계획서 v1.0 §3.4·FR-15·E.6의 응답 항목입니다. 경로는 그대로이고 응답 필드와 선택 필터만 더했습니다: 품목 포장 <code>pack_uom_code</code>·<code>pack_qty_milli</code>(두 회사), 거래처 사용여부 <code>use_yn</code>(도담, VDF는 기존 <code>active</code>), 도담 구매 이력의 입고 반영 <code>received</code>·<code>last_received_at</code>, 추천 견적 ERP 접수번호 <code>receipt_no</code>(VDF <code>QH-…</code>, 도담 <code>QI…</code>), 요청 키로 찾기 <code>?external_id=</code>·<code>?interface_key=</code>. VDF 시연 데이터에 지난 확정 발주 3건이 생겨 구매 이력이 비지 않습니다.</td></tr>
   </table>
 <pre><span class="c">:: 확인 예 (cmd)</span>
-curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
+curl -s -H "X-Api-Key: vdf-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
 curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://127.0.0.1:8201/erp/purchase/sites/IC/approval-requests/QP20261201001</pre>
   <ul>
-    <li>PR 등록은 요청 키로 한 번만 만들어집니다. 같은 키로 다시 보내면 새로 만들지 않고 409와 처음 번호(가람 <code>request_key</code>, 도담 <code>request_no</code>)를 돌려주므로, 응답을 못 받았을 때 그 번호로 이어 갑니다. 키 없이 보내면 예전처럼 보낼 때마다 새로 만듭니다.</li>
-    <li>추천 견적 전송은 <code>approval_key</code>(가람) / <code>handoff_key</code>(도담)로 한 번만 처리됩니다. 같은 키·같은 내용을 다시 보내면 <code>replay: true</code>, 단가·수량·순서 등 내용이 하나라도 다르면 409입니다.</li>
+    <li>PR 등록은 요청 키로 한 번만 만들어집니다. 같은 키로 다시 보내면 새로 만들지 않고 409와 처음 번호(VDF <code>request_key</code>, 도담 <code>request_no</code>)를 돌려주므로, 응답을 못 받았을 때 그 번호로 이어 갑니다. 키 없이 보내면 예전처럼 보낼 때마다 새로 만듭니다.</li>
+    <li>추천 견적 전송은 <code>approval_key</code>(VDF) / <code>handoff_key</code>(도담)로 한 번만 처리됩니다. 같은 키·같은 내용을 다시 보내면 <code>replay: true</code>, 단가·수량·순서 등 내용이 하나라도 다르면 409입니다.</li>
     <li>오류는 두 회사 모두 <code>{"error": {"status", "message", ...}}</code> 모양이고, 메시지가 원인과 다음 할 일을 말합니다.</li>
   </ul>
 
-  <h3>워크북 흐름과의 대응, 그리고 가람의 차이</h3>
+  <h3>워크북 흐름과의 대응, 그리고 VDF의 차이</h3>
   <table>
-    <tr><th style="width:26%">워크북 단계</th><th>가람디스플레이</th><th>도담푸드</th></tr>
+    <tr><th style="width:26%">워크북 단계</th><th>VDF디스플레이</th><th>도담푸드</th></tr>
     <tr><td>시나리오 02 PR 등록</td><td>외부 API로 등록 (10 등록)</td><td>외부 API로 등록 + 상신</td></tr>
     <tr><td>RFQ 발송</td><td>ERP 직원이 견적요청서를 만들고 공급사를 더한 뒤, Ven:Fit이 회사 메일 서비스로 발송 건마다 초안·승인·발송</td><td>ERP 직원이 견적요청서를 만들어 직접 보내고 발송 처리만 기록. 메일 기능 없음 (Ven:Fit 쪽에서 처리)</td></tr>
     <tr><td>견적 접수·등록</td><td>Ven:Fit이 견적 내용을 보내면 ERP가 회신 견적으로 등록 (2026-12-08). 직원이 등록한 회신 견적의 ID를 보내는 방식도 그대로</td><td>Ven:Fit이 견적 내용을 직접 보냄. 직원이 직접 받은 견적은 견적접수비교에 따로 등록</td></tr>
@@ -386,13 +386,13 @@ curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://
     <tr><td>발주</td><td colspan="2">두 회사 모두 ERP 구매 담당자가 직원 화면에서 확정. Ven:Fit은 결과(잔량)만 조회</td></tr>
   </table>
   <div class="box warn">
-    <p><b>가람은 워크북과 다릅니다.</b> 워크북에서 Ven:Fit이 자동으로 하는 RFQ 발송에 가람은 ERP 직원 입력(견적요청서 작성)이 들어갑니다. 도담은 워크북과 맞습니다. <b>Ven:Fit 계약은 바꾸지 않고 이 차이만 문서로 남기기로 했습니다</b> (2026-12-07). 견적 접수·등록은 2026-12-08부터 가람도 Ven:Fit이 견적 내용을 보낼 수 있게 <b>선택 방식을 더했습니다</b>.</p>
+    <p><b>VDF는 워크북과 다릅니다.</b> 워크북에서 Ven:Fit이 자동으로 하는 RFQ 발송에 VDF는 ERP 직원 입력(견적요청서 작성)이 들어갑니다. 도담은 워크북과 맞습니다. <b>Ven:Fit 계약은 바꾸지 않고 이 차이만 문서로 남기기로 했습니다</b> (2026-12-07). 견적 접수·등록은 2026-12-08부터 VDF도 Ven:Fit이 견적 내용을 보낼 수 있게 <b>선택 방식을 더했습니다</b>.</p>
   </div>
   <h3>팀이 정할 것</h3>
   <ul>
     <li>도담의 추천견적접수(<code>quote_inbox</code>)는 K-ERP 참고 모델에 없던 테이블로 만든 <b>임시 설계</b>입니다. 실제 K-ERP류에 견적 수신 기능이 없다면 추천 견적을 어디로 넘길지 정해야 합니다.</li>
     <li>공급사 응답 항목 중 무엇이 필수인지는 정책에 "유형과 구매 조건에 따라 지정"으로만 있어 가정으로 정했습니다(단가계약의 수량별 단가·계약 기간 등). 실제 정책이 다르면 두 회사의 <code>policy.py</code> 표만 바꿉니다.</li>
-    <li>2026-12-08에 더한 요청 키와 가람 <code>offers</code>는 Ven:Fit 계약에 더하는 선택 필드입니다. 수행계획서 v1.0 §5.4대로 계약 변경 Issue로 Ven:Fit 팀과 맞춰야 합니다.</li>
+    <li>2026-12-08에 더한 요청 키와 VDF <code>offers</code>는 Ven:Fit 계약에 더하는 선택 필드입니다. 수행계획서 v1.0 §5.4대로 계약 변경 Issue로 Ven:Fit 팀과 맞춰야 합니다.</li>
     <li>PR 승인 결재는 수행계획서 v1.0 §2.1에서 Ven:Fit 범위 밖으로 정해졌습니다(닫음). mock은 요청자 계정으로 등록만 받습니다.</li>
   </ul>
 </section>
@@ -402,8 +402,8 @@ curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://
   <h3>화면과 기능은 실제 ERP를 따랐습니다</h3>
   <table>
     <tr><th style="width:18%">회사</th><th>근거</th><th>따른 것</th></tr>
-    <tr><td>가람</td><td>Odoo 18 공식 문서<br><span class="muted" style="font-size:8pt">odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/rfq.html, calls_for_tenders.html</span></td><td>메뉴·breadcrumb·목록·폼 배치, 상태 막대(견적요청 → 견적요청 발송 → 발주), Send by Email, Print RFQ, Confirm Order(견적 없이 확정), 발주서 메일, 보낼 것·회신 대기 타일, 대체 견적요청, 견적 비교</td></tr>
-    <tr><td>가람·도담</td><td>Ven:Fit 가상 고객사 문서<br><span class="muted" style="font-size:8pt">구매요청서 화면 예시, 견적요청서(RFQ) 형식 및 작성 정책</span></td><td>구매요청 항목과 2단계 승인(가람)·결재이력(도담), 견적요청서 헤더·품목·유형 4종과 유형별 필수·선택·조건부 항목, 공급사 응답 항목, 부분 견적·대체품 규칙</td></tr>
+    <tr><td>VDF</td><td>Odoo 18 공식 문서<br><span class="muted" style="font-size:8pt">odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/rfq.html, calls_for_tenders.html</span></td><td>메뉴·breadcrumb·목록·폼 배치, 상태 막대(견적요청 → 견적요청 발송 → 발주), Send by Email, Print RFQ, Confirm Order(견적 없이 확정), 발주서 메일, 보낼 것·회신 대기 타일, 대체 견적요청, 견적 비교</td></tr>
+    <tr><td>VDF·도담</td><td>Ven:Fit 가상 고객사 문서<br><span class="muted" style="font-size:8pt">구매요청서 화면 예시, 견적요청서(RFQ) 형식 및 작성 정책</span></td><td>구매요청 항목과 2단계 승인(VDF)·결재이력(도담), 견적요청서 헤더·품목·유형 4종과 유형별 필수·선택·조건부 항목, 공급사 응답 항목, 부분 견적·대체품 규칙</td></tr>
     <tr><td>도담</td><td>뉴젠 K-ERP 공개 제안서<br><span class="muted" style="font-size:8pt">p.17 구매 흐름, p.19 공통 화면, p.48 그리드, p.51 종결관리</span></td><td>트리 메뉴·화면 탭·툴바·안내 줄, 청구품의등록 → 승인 → 발주등록 → 입고처리, 발주서 출력, 종결일자·종결사유 창</td></tr>
   </table>
   <p class="muted">제품 이름, 로고, 색은 쓰지 않고 배치만 따랐습니다. 실제 ERP에 있는 기능만 넣었습니다. 추천 견적의 ERP 접수번호도 받은 쪽 ERP가 매기는 자기 문서 번호입니다(Ariba 견적이 S/4HANA로 넘어오면 S/4HANA 공급사 견적 번호를 받는 것과 같은 자리, 2026-12-08).</p>
@@ -421,7 +421,7 @@ curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://
     <tr><td>도담 재고 반영이 409</td><td>검사 필수 사업장인데 아직 검사 전입니다 (작업 칸 "검사 대기"). 품질팀이 검사를 등록한 뒤 반영합니다.</td></tr>
     <tr><td>kind에서 새 화면이 안 보인다</td><td>이미지는 로컬에서 빌드합니다. <code>.\deploy\local-up.ps1 -ImagesOnly</code>로 다시 넣습니다.</td></tr>
   </table>
-  <div class="box"><p>더 볼 문서: <code>mock_companies/README.md</code>(전체 설명), <code>mock_companies/docs/venfit-integration.md</code>(Ven:Fit 경로표), <code>docs/BRANCH_RULES.md</code>(브랜치 규칙), <code>docs/agent-log.md</code>(AI 작업 기록).</p></div>
+  <div class="box"><p>더 볼 문서: <code>mock_companies/README.md</code>(전체 설명), <code>mock_companies/docs/venfit-integration.md</code>(Ven:Fit 경로표), <code>docs/agent-log.md</code>(AI 작업 기록).</p></div>
 </section>
 
 </body>

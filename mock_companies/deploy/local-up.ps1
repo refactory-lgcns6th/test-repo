@@ -6,7 +6,7 @@
   .\deploy\local-up.ps1 -Revision feature/x   Argo CD 가 볼 브랜치 (기본 develop)
   .\deploy\local-up.ps1 -ImagesOnly           코드를 고친 뒤: 이미지 다시 빌드·load, 파드 재시작
   지우기: kind delete cluster --name mock-erp
-주소는 compose·run.py 와 같다: 가람 8100(직원)/8101(Ven:Fit), 도담 8200/8201.
+주소는 compose·run.py 와 같다: VDF 8100(직원)/8101(Ven:Fit), 도담 8200/8201.
 #>
 param([switch]$Demo, [switch]$ImagesOnly, [string]$Revision = "develop")
 $ErrorActionPreference = "Stop"
@@ -14,7 +14,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Split-Path $PSScriptRoot)
 $cluster = "mock-erp"
 $argocd = "v3.6.4"  # argocd CLI 와 같은 버전으로 고정
-$services = "garam-master garam-purchase garam-mail garam-gateway garam-web dodam-master dodam-purchase dodam-receiving dodam-gateway dodam-web".Split(" ")
+$services = "vdf-master vdf-purchase vdf-mail vdf-gateway vdf-web dodam-master dodam-purchase dodam-receiving dodam-gateway dodam-web".Split(" ")
 
 if ((kind get clusters) -notcontains $cluster) { kind create cluster --config deploy/kind/cluster.yaml }
 docker compose build
@@ -31,7 +31,7 @@ Remove-Item $tar
 Pop-Location
 
 if ($ImagesOnly) {
-    foreach ($ns in "mock-garam", "mock-dodam") { kubectl -n $ns rollout restart deployment }
+    foreach ($ns in "mock-vdf", "mock-dodam") { kubectl -n $ns rollout restart deployment }
     return
 }
 
@@ -42,19 +42,19 @@ kubectl -n argocd rollout status statefulset/argocd-application-controller --tim
 # 브랜치와 시연 데이터는 Application 에 적어서 만든다(selfHeal 이 클러스터 안 ConfigMap 수정을 되돌리므로).
 # 만들고 나서 고치면 첫 sync 가 시연 데이터 없이 DB 를 만들 수 있어서, 고친 Application 을 한 번에 적용한다.
 $patch = Join-Path ([IO.Path]::GetTempPath()) "mock-erp-app-patch.json"
-foreach ($c in "garam", "dodam") {
+foreach ($c in "vdf", "dodam") {
     $kustomize = $null
     if ($Demo) { $kustomize = @{ patches = @(@{ target = @{ kind = "ConfigMap"; name = "erp-env" }; patch = "- {op: replace, path: /data/$($c.ToUpper())_SEED, value: '1'}" }) } }
     @{ spec = @{ source = @{ targetRevision = $Revision; kustomize = $kustomize } } } | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 $patch
     kubectl patch --local -f "deploy/argocd/$c.yaml" --type merge --patch-file $patch -o yaml | kubectl apply -f -
 }
-foreach ($c in "garam", "dodam") {
+foreach ($c in "vdf", "dodam") {
     kubectl -n argocd wait "application/mock-$c" --for=jsonpath='{.status.health.status}'=Healthy --timeout=900s
 }
 
 $pw = kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}"
 Write-Host ""
-Write-Host "가람디스플레이  직원용 http://127.0.0.1:8100   Ven:Fit http://127.0.0.1:8101/api"
+Write-Host "VDF디스플레이  직원용 http://127.0.0.1:8100   Ven:Fit http://127.0.0.1:8101/api"
 Write-Host "도담푸드        직원용 http://127.0.0.1:8200   Ven:Fit http://127.0.0.1:8201/erp"
 Write-Host "Argo CD         kubectl -n argocd port-forward svc/argocd-server 8080:443  ->  https://localhost:8080"
 Write-Host "                admin / $([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($pw)))"
