@@ -12,7 +12,7 @@
   <h1>mock 회사 ERP<br>실행·사용 설명서</h1>
   <div class="sub">Ven:Fit이 연결될 고객사 구매 ERP 두 곳을 띄우고, 직원 화면으로 업무를 해 보는 방법</div>
   <div class="cards">
-    <div class="card"><b>VDF디스플레이</b><span>신규 B안 · Odoo 18 구매 화면 배치<br>직원 화면 :8100 · Ven:Fit API :8101/api</span></div>
+    <div class="card"><b>VDF디스플레이</b><span>신규 B안 · Fiori형 업무 화면<br>직원 화면 :8100 · Ven:Fit API :8101/api</span></div>
     <div class="card"><b>도담푸드</b><span>K-ERP형 · 뉴젠 K-ERP 화면 배치<br>직원 화면 :8200 · Ven:Fit API :8201/erp</span></div>
   </div>
   <div class="meta">대상: 팀원 (처음 띄워 보는 사람 기준)<br>기준: test-repo <code style="background:rgba(255,255,255,.15);color:#fff">develop</code> · 2026-12-08<br>모든 회사·사람·거래처·금액은 가상 데이터입니다.</div>
@@ -175,7 +175,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 
 <section>
   <h2><span class="no">4</span>VDF디스플레이 화면 쓰기</h2>
-  <p>Odoo 18 구매 앱의 배치를 따랐습니다: 위 메뉴 막대, 이동 경로(breadcrumb) + 신규 + 검색, 목록, 그리고 폼(머리의 작업 버튼과 오른쪽 상태 막대, 시트, 탭, 오른쪽 변경 기록). 업무 흐름은 <b>구매요청(10 등록 → 20 1차 승인(팀장) → 30 2차 승인(구매팀)) → 견적요청서 → 공급사별 발송 건 → 발주</b>입니다. 상태 코드는 Ven:Fit이 읽으므로 그대로 두고 이름만 승인 단계에 맞췄습니다.</p>
+  <p>업무 흐름은 Odoo 18 구매 앱을, 화면 배치는 SAP Fiori 업무 화면을 따랐습니다: 위 셸 바(메뉴, 사업장, 로그인 계정), 이동 경로와 필터 줄, 건수 줄이 붙은 목록, 그리고 상세 화면(머리에 제목·주 동작 버튼·핵심 값·진행 단계, 아래 본문과 탭, 오른쪽 변경 기록). 진행 중인 단계와 최신 변경 기록은 마젠타 굵은 글자로 천천히 깜빡입니다. 업무 흐름은 <b>구매요청(10 등록 → 20 1차 승인(팀장) → 30 2차 승인(구매팀)) → 견적요청서 → 공급사별 발송 건 → 발주</b>입니다. 상태 코드는 Ven:Fit이 읽으므로 그대로 두고 이름만 승인 단계에 맞췄습니다.</p>
 
   <h3>4.1 관리자: 기준정보 등록</h3>
   <p><code>C01/HQ/admin</code>으로 고르면 <b>기준정보</b> 메뉴만 열립니다. 빈 ERP는 여기서 시작합니다. 등록 순서는 화면 위 안내대로 사업장 → 부서 → 사용자 → 단위·품목 → 거래처·담당자 → 단가표입니다. 행을 누르면 아래 폼에서 고치고, 지우지는 않습니다(지난 거래가 참조). 거래처는 "거래 중"을 끄면 견적요청 대상에서 빠집니다.</p>
@@ -202,7 +202,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 </section>
 
 <section>
-  <figure><div class="crop" style="aspect-ratio:1440/1060"><img src="../../images/vdf/g02-pr-detail.png" alt="구매요청서 PR-1043"></div><figcaption><b>그림 4-4</b> 구매요청서 PR-1043 (Ven:Fit 가상 고객사 양식 예시). 위 상태 막대, 기본 정보, 품목(30번 미등록), 첨부, 비고, 아래 승인 이력, 오른쪽 변경 기록.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/1060"><img src="../../images/vdf/g02-pr-detail.png" alt="구매요청서 PR-1043"></div><figcaption><b>그림 4-4</b> 구매요청서 PR-1043 (Ven:Fit 가상 고객사 양식 예시). 위 머리(제목·핵심 값·진행 단계), 기본 정보, 품목(30번 미등록), 첨부, 비고, 아래 승인 이력, 오른쪽 변경 기록.</figcaption></figure>
 </section>
 
 <section>
@@ -242,7 +242,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 
 <section>
   <figure><div class="crop" style="aspect-ratio:1440/650"><img src="../../images/vdf/g14-award-code.png" alt="미등록 자재 지정 창"></div><figcaption><b>그림 4-10</b> 발주 확정 · 미등록 자재 지정. 기준정보의 자재코드를 골라야 발주됩니다(발주·구매 이력에는 자재코드가 필요).</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/vdf/g07-po-award.png" alt="회신 견적으로 확정한 발주"></div><figcaption><b>그림 4-11</b> V14 견적으로 발주한 결과. 30번은 MAT-009012로 지정되었고, 확정 근거 “회신 견적 #3”, 합계 3,861,000원.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/620"><img src="../../images/vdf/g07-po-award.png" alt="회신 견적으로 확정한 발주"></div><figcaption><b>그림 4-11</b> V14 견적으로 발주한 결과. 30번은 MAT-009012로 지정되었고, 확정 근거 “회신 견적 #1”, 합계 3,861,000원.</figcaption></figure>
 </section>
 
 <section>
