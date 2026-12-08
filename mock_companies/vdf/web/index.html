@@ -21,13 +21,13 @@
   input:hover, select:hover, textarea:hover { border-color: var(--p); }
   input[type=checkbox], input[type=radio] { min-height: 0; width: 16px; height: 16px; accent-color: var(--p); }
   :focus-visible { outline: 2px solid var(--p); outline-offset: 2px; }
-  .navbar { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 16px; background: var(--shell); color: var(--on-shell); }
+  .navbar { display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 20px; background: var(--shell); color: var(--on-shell); }
   .navbar :focus-visible { outline-color: var(--on-shell); }
-  .app { display: flex; align-items: center; gap: 10px; margin-right: 24px; font-size: 15px; font-weight: 600; }
-  .app b { font-size: 16px; font-weight: 600; letter-spacing: .04em; }  /* 임시 로고: 2×2 화소 중 한 칸만 마젠타 */
-  .app small { padding-left: 10px; border-left: 1px solid #5A5B61; color: var(--on-shell-2); font-size: 15px; font-weight: 400; }
-  .navbar nav { display: flex; gap: 2px; align-self: stretch; }
-  .navbar nav button { padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--on-shell-2); cursor: pointer; }
+  .app { display: flex; align-items: center; gap: 12px; margin-right: 40px; font-size: 15px; font-weight: 600; }
+  .app b { font-size: 19px; font-weight: 600; letter-spacing: .04em; }  /* 임시 로고: 2×2 화소 중 한 칸만 마젠타 */
+  .app small { padding-left: 12px; border-left: 1px solid #5A5B61; color: var(--on-shell-2); font-size: 17px; line-height: 20px; font-weight: 400; }
+  .navbar nav { display: flex; gap: 6px; align-self: stretch; }
+  .navbar nav button { padding: 0 20px; font-size: 15px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--on-shell-2); cursor: pointer; }
   .navbar nav button:hover { color: var(--on-shell); }
   .navbar nav button[aria-current="page"] { border-bottom-color: var(--on-shell); color: var(--on-shell); font-weight: 600; }
   .who { margin-left: 16px; display: flex; align-items: center; gap: 8px; color: var(--on-shell-2); font-size: 13px; }
@@ -135,7 +135,7 @@
   dialog .body > label { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; align-items: start; }
   dialog .body select { max-width: 100%; }
   textarea { min-height: 220px; }
-  #toast { position: fixed; top: 56px; right: 16px; z-index: 10; max-width: 440px; }
+  #toast { position: fixed; top: 64px; right: 16px; z-index: 10; max-width: 440px; }
   #toast p { margin: 0; padding: 10px 14px; border-left: 4px solid var(--ok); border-radius: 4px; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); }
   #toast p.bad { border-left-color: var(--bad); font-weight: 600; }
   [hidden] { display: none !important; }
@@ -150,7 +150,7 @@
 </head>
 <body>
 <header class="navbar">
-  <span class="app"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="#B0124F"/><rect x="12" width="10" height="10" rx="1.5" fill="#fff"/><rect y="12" width="10" height="10" rx="1.5" fill="#fff"/><rect x="12" y="12" width="10" height="10" rx="1.5" fill="#fff"/></svg><b>VDF</b><small>ERP</small></span>
+  <span class="app"><svg width="28" height="28" viewBox="0 0 22 22" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="#B0124F"/><rect x="12" width="10" height="10" rx="1.5" fill="#fff"/><rect y="12" width="10" height="10" rx="1.5" fill="#fff"/><rect x="12" y="12" width="10" height="10" rx="1.5" fill="#fff"/></svg><b>VDF</b><small>ERP</small></span>
   <nav aria-label="메뉴" id="menu"></nav>
   <span class="ctx" id="ctx"></span>
   <label class="who">로그인 계정 <select id="who"></select></label>
