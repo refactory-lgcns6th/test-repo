@@ -1,4 +1,4 @@
--- 가상 데이터. 시연 데이터 생성기로 만든 것이다(2026-12-08): 2026-09-01~12-07 구매요청 44건과 견적요청·회신 견적·발주 이력.
+-- 가상 데이터. vdf/make_seed.py 로 만든 것이다. 직접 고치지 말고 생성기를 고쳐 다시 만든다: 2026-09-01~12-07 구매요청 44건과 견적요청·회신 견적·발주 이력.
 -- 고정값: PR-1042(Ven:Fit E2E 기준 요청, 등록 상태), PR-1043·RFQ-20261207-001(가상 고객사 양식 예시, 발송 건 1~3 draft).
 INSERT INTO purchase_request(id,company_id,plant_code,requested_by,requested_on,need_by,reason,title,dept_code,purchasing_dept,remark,pa_001,doc_type) VALUES
  (1000,'C01','IC','kim','2026-09-01','2026-09-18','증착기 1호기 분기 PM, 챔버 도어 O링·펌프 오일 교체','증착기 1호기 정기 PM 소모품','FAC','PUR','','30','ZMNT'),

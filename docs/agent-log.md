@@ -255,3 +255,16 @@
 - `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과.
 - 세 서비스 시드를 빈 DB에 외래 키 검사를 켜고 넣어 오류가 없는 것을 확인했습니다.
 - `run.py vdf --reset --demo`로 띄워 구매요청 목록·상세, 견적요청 목록·비교, 발주 목록·상세, 단가표 화면을 찍어 눈으로 확인했습니다. 매뉴얼 PDF는 다시 만들었지만 열어 읽지는 않았습니다.
+
+## 2026-12-08 13:45 KST · VDF 시연 데이터 생성기를 저장소에 추가
+
+### 무엇을 했나
+
+- VDF 시드 세 파일을 만든 생성 스크립트를 `mock_companies/vdf/make_seed.py`로 넣었습니다. `cd mock_companies && python -B -m vdf.make_seed`로 다시 만들 수 있습니다. 표준 라이브러리만 쓰고, Windows에서도 UTF-8·LF로 씁니다.
+- 시드 머리 주석에 생성기 경로를 적고, mock_companies README에 다시 만드는 방법을 더했습니다.
+
+### 검증
+
+- 생성기를 두 번 돌려 머리 주석 외에는 커밋된 시드와 같은 것을 확인했습니다(난수 씨앗 고정).
+- `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과.
+- Windows에서는 직접 돌려 보지 않았습니다.
