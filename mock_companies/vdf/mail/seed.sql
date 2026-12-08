@@ -1,4 +1,4 @@
--- 가상 데이터. 시연 데이터 생성기로 만든 것이다(2026-12-08): 발송된 견적요청·발주서 메일.
+-- 가상 데이터. vdf/make_seed.py 로 만든 것이다. 직접 고치지 말고 생성기를 고쳐 다시 만든다: 발송된 견적요청·발주서 메일.
 INSERT INTO mail_document(company_id,id,res_id,author,plant_code,template,subject,body,attachment_id,recipient,revision,state) VALUES
  ('C01',1,4,'park','IC','RFQ','[VDF디스플레이] 견적 요청 RFQ-20260905-001-V19','씰테크 담당자님께,
 
