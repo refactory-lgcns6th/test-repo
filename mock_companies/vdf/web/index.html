@@ -86,6 +86,9 @@
   .statusbar li::before { content: counter(st); display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--line-2); border-radius: 9999px; font-size: 11px; }
   .statusbar li[aria-current="step"] { color: var(--p); font-weight: 600; }
   .statusbar li[aria-current="step"]::before { border-color: var(--p); background: var(--p); color: #fff; }
+  /* 진행 중인 단계: 마젠타 굵은 글자가 천천히 숨 쉬듯 옅어졌다 돌아온다 (진행 단계의 현재 칸, 변경 기록의 최신 상태) */
+  .statusbar.live li[aria-current="step"], .chatter ol.live > li:first-child b { color: var(--p); font-weight: 600; animation: live 2.4s ease-in-out infinite; }
+  @keyframes live { 50% { opacity: .45; } }
   .sheet { padding: 20px 24px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
   .kind { color: var(--muted); font-size: 12px; font-weight: 500; }
   h1 { margin: 0 0 16px; font-size: 22px; font-weight: 600; line-height: 1.3; }
@@ -131,7 +134,7 @@
   #toast p { margin: 0; padding: 10px 14px; border-left: 4px solid var(--ok); border-radius: 4px; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); }
   #toast p.bad { border-left-color: var(--bad); font-weight: 600; }
   [hidden] { display: none !important; }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   @media (max-width: 1024px) { .form { grid-template-columns: 1fr; } .navbar { overflow-x: auto; } .ctx { display: none; } }
   @media print {
     .navbar, .cp, .chatter, [role="tablist"], #toast, .alert, .noprint { display: none !important; }
@@ -217,7 +220,8 @@ const listTable = (cols, rows, attr) => `<table class="list"><thead><tr>${cols.m
   <tbody>${rows.map(r => `<tr ${attr(r)} tabindex="0">${cols.map(c => `<td class="${c[2] || ""}">${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 const table = (cols, rows) => `<table><thead><tr>${cols.map(c => `<th scope="col" class="${c[2] || ""}">${c[0]}</th>`).join("")}</tr></thead>
   <tbody>${rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ""}">${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-const steps = (list, cur) => `<ol class="statusbar" aria-label="진행 단계">${list.map(([c, l]) => `<li ${c === cur ? 'aria-current="step"' : ""}>${l}</li>`).join("")}</ol>`;
+const live = (list, cur) => cur !== list.at(-1)[0];  // 현재 단계가 마지막이 아니면 진행 중
+const steps = (list, cur) => `<ol class="statusbar${live(list, cur) ? " live" : ""}" aria-label="진행 단계">${list.map(([c, l]) => `<li ${c === cur ? 'aria-current="step"' : ""}>${l}</li>`).join("")}</ol>`;
 // 오브젝트 페이지 머리. facts = [[이름, 값 HTML]], list 가 있으면 진행 단계를 오른쪽에
 const ohead = (kind, title, acts, facts, list, cur) => `<header class="ohead"><div class="ohead-top"><div><div class="kind">${kind}</div><h1>${title}</h1></div>
   <div class="ohead-acts">${acts.join("")}</div></div><div class="facts">${facts.map(([k, x]) => `<div><span>${k}</span><b>${x}</b></div>`).join("")}${list ? steps(list, cur) : ""}</div></header>`;
@@ -228,8 +232,8 @@ function tabs(list, v) {  // 노트북 탭. 첫 탭(품목)은 인쇄에 나온�
     + list.map(([, html], i) => `<div role="tabpanel" id="p${i}" aria-labelledby="t${i}" class="${i ? "" : "print"}" ${i === at ? "" : "hidden"}>${html}</div>`).join("");
 }
 const logItem = h => `<li><small>${esc(h.happened_at)} · ${esc(h.actor)}</small><br>${h.before_state ? `${esc(stateLabel(h.before_state))} → ` : ""}<b>${esc(stateLabel(h.after_state))}</b> · ${esc(h.reason)}</li>`;
-const chatter = (mails, logs) => `<aside class="chatter" aria-label="기록">${mails == null ? "" : `<h2>메일</h2><ol>${mails || '<li class="muted">아직 메일이 없습니다.</li>'}</ol>`}
-  <h2>변경 기록</h2><ol>${[...logs].reverse().map(logItem).join("")}</ol></aside>`;
+const chatter = (mails, logs, now) => `<aside class="chatter" aria-label="기록">${mails == null ? "" : `<h2>메일</h2><ol>${mails || '<li class="muted">아직 메일이 없습니다.</li>'}</ol>`}
+  <h2>변경 기록</h2><ol${now ? ' class="live"' : ""}>${[...logs].reverse().map(logItem).join("")}</ol></aside>`;
 
 // ---------- 계정·이동 ----------
 async function loadAccounts() {
@@ -333,7 +337,7 @@ async function prForm(v) {
     <h2>승인 이력</h2>${pr.approvals.length ? table([["구분", a => esc(a.step)], ["승인자", a => esc(pname(pr.plant, a.by))], ["부서", a => esc(person(pr.plant, a.by)?.dept || "")],
       ["결과", a => `<span class="badge s30">${esc(a.result)}</span>`], ["일시", a => esc(a.at.slice(0, 16))], ["의견", a => esc(a.comment)]], pr.approvals)
       : '<p class="muted">아직 승인 이력이 없습니다.</p>'}
-  </div></div>${chatter(null, pr.history)}</div>`;
+  </div></div>${chatter(null, pr.history, live(PR_STEPS, pr.status.code))}</div>`;
 }
 async function newPR(v) {
   v.label = "신규";
@@ -493,7 +497,7 @@ async function orderForm(v) {
       [`같은 견적요청의 다른 공급사 (${alts.length})`, alts.length ? listTable([["발송 건", d => `<b>${esc(d.name)}</b>`], ["공급사", d => esc(d.supplier)],
         ["상태", d => `<span class="badge ${d.state}">${DOC[d.state]}</span>`]], alts, d => `data-order="${d.order_id}"`)
         + `<p class="muted">공급사별 회신 비교는 견적요청서의 [견적 비교] 탭에서 합니다.</p>` : `<p class="muted">다른 공급사가 없습니다.</p>`],
-    ], v)}</div></div>${chatter(mails.map(mailItem).join(""), o.history)}</div>`;
+    ], v)}</div></div>${chatter(mails.map(mailItem).join(""), o.history, live(DOC_STEPS, o.state) && o.state !== "cancel")}</div>`;
 }
 // 정책 §8.1 공통 응답은 칸으로, §8.2 유형별 응답은 typeFields 로 받는다. 공급하지 않는 품목은 수량 0
 const offerForm = (o, r, p) => `<form class="fgrid" id="offer-form" data-order="${o.order_id}" data-type="${r.rfq_type}">
