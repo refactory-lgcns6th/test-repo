@@ -30,7 +30,7 @@ def start() -> dict:
     if _started:
         return _started
     data = Path(tempfile.mkdtemp(prefix="mock-erp-test-"))
-    os.environ["GARAM_SEED"] = os.environ["DODAM_SEED"] = "1"  # 인수인계서 시나리오는 시연 데이터 위에서 돈다
+    os.environ["VDF_SEED"] = os.environ["DODAM_SEED"] = "1"  # 인수인계서 시나리오는 시연 데이터 위에서 돈다
     ports = {}
     from run import SERVICES
     for name in SERVICES:
@@ -43,10 +43,10 @@ def start() -> dict:
     from kit.web import serve
     for name, (module, _) in SERVICES.items():
         serve(importlib.import_module(module).app, "127.0.0.1", ports[name], background=True)
-    # garam/dodam = Ven:Fit 이 붙는 외부 API, *_web = 회사 직원용 진입점
-    _started = {"garam": f"http://127.0.0.1:{ports['garam.gateway']}/api",
+    # vdf/dodam = Ven:Fit 이 붙는 외부 API, *_web = 회사 직원용 진입점
+    _started = {"vdf": f"http://127.0.0.1:{ports['vdf.gateway']}/api",
                 "dodam": f"http://127.0.0.1:{ports['dodam.gateway']}/erp",
-                "garam_web": f"http://127.0.0.1:{ports['garam.web']}/api",
+                "vdf_web": f"http://127.0.0.1:{ports['vdf.web']}/api",
                 "dodam_web": f"http://127.0.0.1:{ports['dodam.web']}/erp", "data": data}
     return _started
 

@@ -1,4 +1,4 @@
--- 가람디스플레이(가상) 메일 서비스. 신규 B 모델의 메일 초안·발송 큐·시도 이력.
+-- VDF디스플레이(가상) 메일 서비스. 신규 B 모델의 메일 초안·발송 큐·시도 이력.
 -- res_id(구매 문서)와 author(사용자)는 다른 서비스 소유라 FK 대신 API로 확인한다.
 CREATE TABLE mail_template (company_id TEXT NOT NULL, id TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(company_id,id)) STRICT;
 CREATE TABLE attachment (company_id TEXT NOT NULL, id TEXT NOT NULL, filename TEXT NOT NULL, mime_type TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(company_id,id)) STRICT;

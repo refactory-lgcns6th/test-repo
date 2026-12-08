@@ -1,19 +1,19 @@
-"""가람디스플레이(가상) ERP 공통 설정. 이 회사 서비스끼리만 쓴다."""
+"""VDF디스플레이(가상) ERP 공통 설정. 이 회사 서비스끼리만 쓴다."""
 import os
 
 from kit.web import HttpError, call
 
 URLS = {
-    "master": os.environ.get("GARAM_MASTER_URL", "http://127.0.0.1:8111"),
-    "purchase": os.environ.get("GARAM_PURCHASE_URL", "http://127.0.0.1:8112"),
-    "mail": os.environ.get("GARAM_MAIL_URL", "http://127.0.0.1:8113"),
+    "master": os.environ.get("VDF_MASTER_URL", "http://127.0.0.1:8111"),
+    "purchase": os.environ.get("VDF_PURCHASE_URL", "http://127.0.0.1:8112"),
+    "mail": os.environ.get("VDF_MAIL_URL", "http://127.0.0.1:8113"),
 }
-API_KEY = os.environ.get("GARAM_API_KEY", "garam-demo-key")
-SEED_ENV = "GARAM_SEED"
+API_KEY = os.environ.get("VDF_API_KEY", "vdf-demo-key")
+SEED_ENV = "VDF_SEED"
 
 
 def db_env(service: str) -> str:
-    return f"GARAM_{service.upper()}_DB"
+    return f"VDF_{service.upper()}_DB"
 
 
 class User:

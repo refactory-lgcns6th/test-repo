@@ -1,4 +1,4 @@
--- 가람디스플레이(가상) 구매 서비스: 구매요청 → 견적요청서(RFQ, Ven:Fit 가상 고객사 RFQ 정책) → 공급사별 발송·회신 → 발주.
+-- VDF디스플레이(가상) 구매 서비스: 구매요청 → 견적요청서(RFQ, Ven:Fit 가상 고객사 RFQ 정책) → 공급사별 발송·회신 → 발주.
 -- 다른 서비스 테이블(member, item, contact, plant, attachment)을 가리키던 FK는 빼고, 앱에서 기준정보 API로 확인한다.
 CREATE TABLE code_detail (menu_cd TEXT NOT NULL, base_cd TEXT NOT NULL, label_ko TEXT NOT NULL, PRIMARY KEY(menu_cd,base_cd)) STRICT;
 CREATE TABLE audit_event (id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, plant_code TEXT NOT NULL, actor TEXT NOT NULL, entity TEXT NOT NULL, record_id TEXT NOT NULL, before_state TEXT, after_state TEXT NOT NULL, reason TEXT NOT NULL, happened_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;

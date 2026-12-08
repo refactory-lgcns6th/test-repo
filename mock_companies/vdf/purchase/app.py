@@ -1,4 +1,4 @@
-"""가람디스플레이 구매 서비스.
+"""VDF디스플레이 구매 서비스.
 
 구매요청(PR) → 1차 승인(요청 부서 팀장) → 2차 승인(구매팀) → 견적요청서(RFQ, Ven:Fit 가상 고객사 RFQ 정책)
 → 공급사별 발송 건(purchase_order draft/sent) → 공급사 회신 견적 → 추천 견적 수신 → 같은 발송 건을 발주로 전환.
@@ -11,13 +11,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
-from garam.common import SEED_ENV, URLS, User, db_env, master, require_role, resolve_user
-from garam.purchase import policy
+from vdf.common import SEED_ENV, URLS, User, db_env, master, require_role, resolve_user
+from vdf.purchase import policy
 from kit.events import consume, emit, start_relay
 from kit.web import App, HttpError, Store, call, fingerprint, need, one, qty, rows
 
-store = Store(db_env("purchase"), Path(__file__).parent, "garam-purchase.sqlite3", SEED_ENV)
-app = App("garam-purchase")
+store = Store(db_env("purchase"), Path(__file__).parent, "vdf-purchase.sqlite3", SEED_ENV)
+app = App("vdf-purchase")
 app.on_startup(store.init)
 app.on_startup(lambda: start_relay(store))
 
@@ -545,7 +545,7 @@ def on_mail_dispatched(c, event):
     _sent(c, User(d["company"], d["plant"], d["login"], "", ""), str(d["order_id"]), f"견적요청 메일 {d['message_id']} 발송")
 
 
-app.on_startup(lambda: consume(store, "garam-purchase", ["garam.mail.events"], {"MailDispatched": on_mail_dispatched}))
+app.on_startup(lambda: consume(store, "vdf-purchase", ["vdf.mail.events"], {"MailDispatched": on_mail_dispatched}))
 
 
 @app.route("GET", "/internal/purchase-orders/{order_id}")
@@ -799,7 +799,7 @@ def award(req):
         place(c, user, o, {n: (m, olines[n]["unit_minor"], olines[n]["tax_bp"], olines[n]["delivery_on"]) for n, m in wanted.items() if m})
         c.execute("INSERT INTO award(company_id,order_id,offer_id,actor) VALUES (?,?,?,?)", (user.company, o["id"], offer["id"], user.login))
         audit(c, user, "purchase_order", str(o["id"]), o["state"], "purchase", f"견적 {offer['id']}로 발주 확정")
-        emit(c, "garam.purchase.events", "PurchaseOrderAwarded", o["id"], {"company": user.company, "order_id": o["id"], "offer_id": offer["id"]})
+        emit(c, "vdf.purchase.events", "PurchaseOrderAwarded", o["id"], {"company": user.company, "order_id": o["id"], "offer_id": offer["id"]})
         return order_view(c, load_order(c, user, str(o["id"])))
 
 
@@ -849,7 +849,7 @@ def confirm(req):
             raise HttpError(409, f"{o['state']} 상태 문서는 발주할 수 없습니다.")
         place(c, user, o, prices)
         audit(c, user, "purchase_order", str(o["id"]), o["state"], "purchase", "단가표 단가로 바로 발주 확정")
-        emit(c, "garam.purchase.events", "PurchaseOrderConfirmed", o["id"], {"company": user.company, "order_id": o["id"]})
+        emit(c, "vdf.purchase.events", "PurchaseOrderConfirmed", o["id"], {"company": user.company, "order_id": o["id"]})
         return order_view(c, load_order(c, user, str(o["id"])))
 
 
@@ -863,7 +863,7 @@ def cancel(req):
             return order_view(c, o)
         c.execute("UPDATE purchase_order SET state='cancel' WHERE id=?", (o["id"],))
         audit(c, user, "purchase_order", str(o["id"]), o["state"], "cancel", req.json.get("reason", "취소"))
-        emit(c, "garam.purchase.events", "PurchaseOrderCancelled", o["id"], {"company": user.company, "order_id": o["id"]})
+        emit(c, "vdf.purchase.events", "PurchaseOrderCancelled", o["id"], {"company": user.company, "order_id": o["id"]})
         return order_view(c, load_order(c, user, str(o["id"])))
 
 

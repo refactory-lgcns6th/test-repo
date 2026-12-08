@@ -1,10 +1,10 @@
 # 서로 다른 두 회사. 회사마다 네트워크를 따로 두고, 바깥에는 Ven:Fit API와 직원용 화면 포트만 연다.
 #   docker compose up --build                     빈 ERP(회사 + 관리자 계정)로 시작
 #   MOCK_ERP_DEMO=1 docker compose up --build     시연 데이터(PR-1042 등)를 넣어 시작 (볼륨이 비어 있을 때만)
-#   가람디스플레이  Ven:Fit API http://localhost:8101/api   직원용 http://localhost:8100
+#   VDF디스플레이  Ven:Fit API http://localhost:8101/api   직원용 http://localhost:8100
 #   도담푸드        Ven:Fit API http://localhost:8201/erp   직원용 http://localhost:8200
 # 서비스마다 이미지가 따로다(Dockerfile 의 COMPANY, SERVICE). 실행할 서비스는 이미지에 들어 있다.
-# 회사마다 Kafka 가 따로 있다(garam-kafka, dodam-kafka). 서비스는 브로커가 늦게 떠도 재시도한다.
+# 회사마다 Kafka 가 따로 있다(vdf-kafka, dodam-kafka). 서비스는 브로커가 늦게 떠도 재시도한다.
 name: mock-erp-companies
 
 x-health: &health
@@ -12,15 +12,15 @@ x-health: &health
   timeout: 3s
   retries: 10
 
-x-garam: &garam
-  networks: [garam-net]
+x-vdf: &vdf
+  networks: [vdf-net]
   environment:
-    GARAM_MASTER_URL: http://garam-master:8111
-    GARAM_PURCHASE_URL: http://garam-purchase:8112
-    GARAM_MAIL_URL: http://garam-mail:8113
-    GARAM_API_KEY: ${GARAM_API_KEY:-garam-demo-key}
-    GARAM_SEED: ${MOCK_ERP_DEMO:-0}
-    KAFKA_BOOTSTRAP_SERVERS: garam-kafka:9092
+    VDF_MASTER_URL: http://vdf-master:8111
+    VDF_PURCHASE_URL: http://vdf-purchase:8112
+    VDF_MAIL_URL: http://vdf-mail:8113
+    VDF_API_KEY: ${VDF_API_KEY:-vdf-demo-key}
+    VDF_SEED: ${MOCK_ERP_DEMO:-0}
+    KAFKA_BOOTSTRAP_SERVERS: vdf-kafka:9092
 
 x-dodam: &dodam
   networks: [dodam-net]
@@ -33,14 +33,14 @@ x-dodam: &dodam
     KAFKA_BOOTSTRAP_SERVERS: dodam-kafka:9092
 
 services:
-  garam-kafka:
+  vdf-kafka:
     image: apache/kafka:3.9.1
-    networks: [garam-net]
+    networks: [vdf-net]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://garam-kafka:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://vdf-kafka:9092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
@@ -50,43 +50,43 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_HEAP_OPTS: -Xmx512m -Xms512m
-    volumes: ["garam-kafka:/var/lib/kafka/data"]
-  garam-master:
-    <<: *garam
-    build: { context: ., args: { COMPANY: garam, SERVICE: master } }
-    image: mock-erp/garam-master:dev
-    volumes: ["garam-master:/data"]
+    volumes: ["vdf-kafka:/var/lib/kafka/data"]
+  vdf-master:
+    <<: *vdf
+    build: { context: ., args: { COMPANY: vdf, SERVICE: master } }
+    image: mock-erp/vdf-master:dev
+    volumes: ["vdf-master:/data"]
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8111/health')"] }
-  garam-purchase:
-    <<: *garam
-    build: { context: ., args: { COMPANY: garam, SERVICE: purchase } }
-    image: mock-erp/garam-purchase:dev
-    volumes: ["garam-purchase:/data"]
-    depends_on: { garam-master: { condition: service_healthy } }
+  vdf-purchase:
+    <<: *vdf
+    build: { context: ., args: { COMPANY: vdf, SERVICE: purchase } }
+    image: mock-erp/vdf-purchase:dev
+    volumes: ["vdf-purchase:/data"]
+    depends_on: { vdf-master: { condition: service_healthy } }
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8112/health')"] }
-  garam-mail:
-    <<: *garam
-    build: { context: ., args: { COMPANY: garam, SERVICE: mail } }
-    image: mock-erp/garam-mail:dev
-    volumes: ["garam-mail:/data"]
-    depends_on: { garam-purchase: { condition: service_healthy } }
+  vdf-mail:
+    <<: *vdf
+    build: { context: ., args: { COMPANY: vdf, SERVICE: mail } }
+    image: mock-erp/vdf-mail:dev
+    volumes: ["vdf-mail:/data"]
+    depends_on: { vdf-purchase: { condition: service_healthy } }
     healthcheck: { <<: *health, test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8113/health')"] }
-  garam-gateway:
-    <<: *garam
-    build: { context: ., args: { COMPANY: garam, SERVICE: gateway } }
-    image: mock-erp/garam-gateway:dev
+  vdf-gateway:
+    <<: *vdf
+    build: { context: ., args: { COMPANY: vdf, SERVICE: gateway } }
+    image: mock-erp/vdf-gateway:dev
     ports: ["8101:8101"]
     depends_on:
-      garam-purchase: { condition: service_healthy }
-      garam-mail: { condition: service_healthy }
-  garam-web:
-    <<: *garam
-    build: { context: ., args: { COMPANY: garam, SERVICE: web } }
-    image: mock-erp/garam-web:dev
+      vdf-purchase: { condition: service_healthy }
+      vdf-mail: { condition: service_healthy }
+  vdf-web:
+    <<: *vdf
+    build: { context: ., args: { COMPANY: vdf, SERVICE: web } }
+    image: mock-erp/vdf-web:dev
     ports: ["8100:8100"]
     depends_on:
-      garam-purchase: { condition: service_healthy }
-      garam-mail: { condition: service_healthy }
+      vdf-purchase: { condition: service_healthy }
+      vdf-mail: { condition: service_healthy }
 
   dodam-kafka:
     image: apache/kafka:3.9.1
@@ -144,15 +144,15 @@ services:
       dodam-receiving: { condition: service_healthy }
 
 networks:
-  garam-net: {}
+  vdf-net: {}
   dodam-net: {}
 
 volumes:
-  garam-kafka: {}
+  vdf-kafka: {}
   dodam-kafka: {}
-  garam-master: {}
-  garam-purchase: {}
-  garam-mail: {}
+  vdf-master: {}
+  vdf-purchase: {}
+  vdf-mail: {}
   dodam-master: {}
   dodam-purchase: {}
   dodam-receiving: {}

@@ -14,7 +14,7 @@ from kit.web import Store
 
 class EmptyStartTest(unittest.TestCase):
     def test_new_erp_has_only_company_and_admin(self):
-        for company, counts in (("garam", {"company": 1, "member": 1, "item": 0, "supplier": 0}),
+        for company, counts in (("vdf", {"company": 1, "member": 1, "item": 0, "supplier": 0}),
                                 ("dodam", {"site": 1, "employee": 1, "item": 0, "vendor": 0})):
             os.environ["MOCK_ERP_EMPTY_DB"] = str(Path(tempfile.mkdtemp()) / f"{company}.sqlite3")
             store = Store("MOCK_ERP_EMPTY_DB", ROOT / company / "master", "unused.sqlite3", "MOCK_ERP_NO_DEMO")
@@ -26,7 +26,7 @@ class EmptyStartTest(unittest.TestCase):
     def test_new_erp_has_mail_templates(self):
         """Odoo처럼 견적요청·발주서 메일 템플릿은 빈 ERP에도 있다."""
         os.environ["MOCK_ERP_EMPTY_DB"] = str(Path(tempfile.mkdtemp()) / "mail.sqlite3")
-        store = Store("MOCK_ERP_EMPTY_DB", ROOT / "garam" / "mail", "unused.sqlite3", "MOCK_ERP_NO_DEMO")
+        store = Store("MOCK_ERP_EMPTY_DB", ROOT / "vdf" / "mail", "unused.sqlite3", "MOCK_ERP_NO_DEMO")
         store.init()
         with store.read() as c:
             self.assertEqual([r[0] for r in c.execute("SELECT id FROM mail_template ORDER BY id")], ["PO", "RFQ"])
@@ -35,27 +35,27 @@ class EmptyStartTest(unittest.TestCase):
 class StaffScreenAndDemoTest(unittest.TestCase):
     def test_web_serves_screen_and_demo_has_about_20_rows(self):
         env = start()
-        for key, title in (("garam_web", "가람디스플레이 ERP"), ("dodam_web", "도담푸드 ERP")):
+        for key, title in (("vdf_web", "VDF디스플레이 ERP"), ("dodam_web", "도담푸드 ERP")):
             with urllib.request.urlopen(env[key].rsplit("/", 1)[0] + "/", timeout=10) as r:
                 self.assertEqual(r.headers.get_content_type(), "text/html")
                 self.assertIn(f"<title>{title}</title>", r.read().decode("utf-8"))
-        garam, dodam = Client(env["garam_web"], {"X-Erp-User": "C01/HQ/admin"}), Client(env["dodam_web"], {"X-Emp-No": "E0001"})
+        vdf, dodam = Client(env["vdf_web"], {"X-Erp-User": "C01/HQ/admin"}), Client(env["dodam_web"], {"X-Emp-No": "E0001"})
         for path in ("/master/admin/items", "/master/admin/suppliers"):
-            self.assertGreaterEqual(len(garam("GET", path)[1]), 20, path)
+            self.assertGreaterEqual(len(vdf("GET", path)[1]), 20, path)
         for path in ("/master/sites/HQ/admin/items", "/master/sites/HQ/admin/vendors"):
             self.assertGreaterEqual(len(dodam("GET", path)[1]), 20, path)
-        st, prs = Client(env["garam_web"], {})("GET", "/purchase/purchase-requests", X_Erp_User="C01/IC/park")
+        st, prs = Client(env["vdf_web"], {})("GET", "/purchase/purchase-requests", X_Erp_User="C01/IC/park")
         self.assertGreaterEqual(len(prs), 15)
         ic = Client(env["dodam_web"], {})("GET", "/purchase/sites/IC/approval-requests", X_Emp_No="E2001")[1]
         self.assertGreaterEqual(len(ic), 14)
 
 
-class GaramMasterTest(unittest.TestCase):
+class VdfMasterTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         env = start()
-        cls.web = Client(env["garam_web"], {})
-        cls.api = Client(env["garam"], {"X-Api-Key": "garam-demo-key"})
+        cls.web = Client(env["vdf_web"], {})
+        cls.api = Client(env["vdf"], {"X-Api-Key": "vdf-demo-key"})
 
     def admin(self, entity, body):
         return self.web("PUT", f"/master/admin/{entity}", body, X_Erp_User="C01/HQ/admin")

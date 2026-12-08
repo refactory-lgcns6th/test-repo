@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>가람디스플레이 ERP</title>
+<title>VDF디스플레이 ERP</title>
 <!-- 배치: 틀은 Odoo 18 구매 앱(메뉴 막대, 이동 경로, 목록 보기, 폼 보기의 머리 버튼·상태 막대·시트·노트북 탭·오른쪽 기록).
      구매요청서·견적요청서의 항목과 순서는 Ven:Fit 가상 고객사 PR 양식과 RFQ 작성 정책(purchase/policy.py)을 따른다.
      제품 이름·로고·색은 쓰지 않는다. 근거와 화면 대응은 mock_companies/README.md "직원용 화면". -->
@@ -196,13 +196,13 @@ const chatter = (mails, logs) => `<aside class="chatter" aria-label="기록">${m
 // ---------- 계정·이동 ----------
 async function loadAccounts() {
   accounts = await api("GET", "/master/accounts");
-  const saved = localStorage.getItem("garam-who");
+  const saved = localStorage.getItem("vdf-who");
   $("#who").innerHTML = accounts.map(a => { const v = `${a.company}/${a.plant}/${a.login}`;
     return `<option value="${esc(v)}">${esc(a.name)} · ${esc(ROLES[a.role] || a.role)} (${esc(a.company_name)} ${esc(a.plant_name)})</option>`; }).join("");
   if (accounts.some(a => `${a.company}/${a.plant}/${a.login}` === saved)) $("#who").value = saved;
 }
 async function switchAccount() {
-  localStorage.setItem("garam-who", $("#who").value);
+  localStorage.setItem("vdf-who", $("#who").value);
   me = await api("GET", "/master/me");
   const menus = me.role === "admin" ? ["cfg"] : me.role === "requester" ? ["pr"] : ["pr", "rfq", "po"];
   $("#menu").innerHTML = menus.map(m => `<button type="button" data-menu="${m}">${MENUS[m]}</button>`).join("");

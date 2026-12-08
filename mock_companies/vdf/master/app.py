@@ -1,11 +1,11 @@
-"""가람디스플레이 기준정보 서비스: 조직, 사용자, 거래처, 품목, 단가, 예시 재고."""
+"""VDF디스플레이 기준정보 서비스: 조직, 사용자, 거래처, 품목, 단가, 예시 재고."""
 from pathlib import Path
 
-from garam.common import SEED_ENV, db_env, parse_user
+from vdf.common import SEED_ENV, db_env, parse_user
 from kit.web import App, HttpError, Store, need, one, rows, save
 
-store = Store(db_env("master"), Path(__file__).parent, "garam-master.sqlite3", SEED_ENV)
-app = App("garam-master")
+store = Store(db_env("master"), Path(__file__).parent, "vdf-master.sqlite3", SEED_ENV)
+app = App("vdf-master")
 app.on_startup(store.init)
 
 

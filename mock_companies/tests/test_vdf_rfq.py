@@ -1,4 +1,4 @@
-"""가람: PR 양식(문서유형·품목별 납기·미등록 자재·첨부·2단계 승인)과 RFQ 작성 정책(PR↔RFQ 다대다, 공급사별 응답, 부분·대체 견적).
+"""VDF: PR 양식(문서유형·품목별 납기·미등록 자재·첨부·2단계 승인)과 RFQ 작성 정책(PR↔RFQ 다대다, 공급사별 응답, 부분·대체 견적).
 
 아산 제1공장(AS) 시연 데이터 위에서 돈다: 요청 M12345 김민준, 1차 승인 M10021 이성민(설비보전팀 팀장),
 2차 승인 P10007 박지현(구매팀), 구매 담당 P10031 박민수.
@@ -9,12 +9,12 @@ import unittest
 from tests.support import Client, later, start
 
 
-class GaramRfqTest(unittest.TestCase):
+class VdfRfqTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         env = start()
-        cls.api = Client(env["garam"], {"X-Api-Key": "garam-demo-key"})  # Ven:Fit 외부 API
-        cls.web = Client(env["garam_web"], {})
+        cls.api = Client(env["vdf"], {"X-Api-Key": "vdf-demo-key"})  # Ven:Fit 외부 API
+        cls.web = Client(env["vdf_web"], {})
 
     def as_(self, login, m, p, b=None, plant="AS"): return self.web(m, p, b, X_Erp_User=f"C01/{plant}/{login}")
     def buyer(self, *a): return self.as_("P10031", *a)
@@ -159,7 +159,7 @@ class GaramRfqTest(unittest.TestCase):
     def test_rfq_mail_body_follows_policy_and_hides_pr_link(self):
         st, mail = self.api("POST", "/mail/documents", {"order_id": 1}, X_Erp_User="C01/AS/P10031")
         self.assertEqual(st, 201, mail)
-        for text in ("RFQ-20261207-001 (일반 물품 견적)", "견적 제출 기한: 2026-12-10 18:00", "구매기업: 가람디스플레이", "30. 디지털 압력센서",
+        for text in ("RFQ-20261207-001 (일반 물품 견적)", "견적 제출 기한: 2026-12-10 18:00", "구매기업: VDF디스플레이", "30. 디지털 압력센서",
                      "[회신 항목]", "- 배송비 및 부가가치세 포함 여부 명시"):
             self.assertIn(text, mail["body"])
         self.assertNotIn("PR-", mail["body"], "PR 연결은 공급사에게 보이지 않는다")
