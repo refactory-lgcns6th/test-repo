@@ -18,6 +18,7 @@
   button, input, select, textarea { font: inherit; color: inherit; }
   input, select, textarea { min-height: 36px; padding: 5px 9px; border: 1px solid var(--line-2); border-radius: 4px; background: #fff; }
   input:hover, select:hover, textarea:hover { border-color: var(--p); }
+  input[type=checkbox], input[type=radio] { min-height: 0; width: 16px; height: 16px; accent-color: var(--p); }
   :focus-visible { outline: 2px solid var(--p); outline-offset: 2px; }
   .navbar { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 16px; background: var(--shell); color: var(--on-shell); }
   .navbar :focus-visible { outline-color: var(--on-shell); }
@@ -128,7 +129,8 @@
   dialog header { justify-content: space-between; border-bottom: 1px solid var(--line); font-size: 17px; }
   dialog footer { border-top: 1px solid var(--line); }
   dialog .body { display: grid; gap: 8px; max-height: 64vh; overflow: auto; padding: 14px 16px; }
-  dialog .body > label { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: start; }
+  dialog .body > label { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; align-items: start; }
+  dialog .body select { max-width: 100%; }
   textarea { min-height: 220px; }
   #toast { position: fixed; top: 56px; right: 16px; z-index: 10; max-width: 440px; }
   #toast p { margin: 0; padding: 10px 14px; border-left: 4px solid var(--ok); border-radius: 4px; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); }
@@ -220,8 +222,8 @@ const listTable = (cols, rows, attr) => `<table class="list"><thead><tr>${cols.m
   <tbody>${rows.map(r => `<tr ${attr(r)} tabindex="0">${cols.map(c => `<td class="${c[2] || ""}">${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 const table = (cols, rows) => `<table><thead><tr>${cols.map(c => `<th scope="col" class="${c[2] || ""}">${c[0]}</th>`).join("")}</tr></thead>
   <tbody>${rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ""}">${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-const live = (list, cur) => cur !== list.at(-1)[0];  // 현재 단계가 마지막이 아니면 진행 중
-const steps = (list, cur) => `<ol class="statusbar${live(list, cur) ? " live" : ""}" aria-label="진행 단계">${list.map(([c, l]) => `<li ${c === cur ? 'aria-current="step"' : ""}>${l}</li>`).join("")}</ol>`;
+const ongoing = (list, cur) => cur !== list.at(-1)[0];  // 현재 단계가 마지막이 아니면 진행 중
+const steps = (list, cur) => `<ol class="statusbar${ongoing(list, cur) ? " live" : ""}" aria-label="진행 단계">${list.map(([c, l]) => `<li ${c === cur ? 'aria-current="step"' : ""}>${l}</li>`).join("")}</ol>`;
 // 오브젝트 페이지 머리. facts = [[이름, 값 HTML]], list 가 있으면 진행 단계를 오른쪽에
 const ohead = (kind, title, acts, facts, list, cur) => `<header class="ohead"><div class="ohead-top"><div><div class="kind">${kind}</div><h1>${title}</h1></div>
   <div class="ohead-acts">${acts.join("")}</div></div><div class="facts">${facts.map(([k, x]) => `<div><span>${k}</span><b>${x}</b></div>`).join("")}${list ? steps(list, cur) : ""}</div></header>`;
@@ -337,7 +339,7 @@ async function prForm(v) {
     <h2>승인 이력</h2>${pr.approvals.length ? table([["구분", a => esc(a.step)], ["승인자", a => esc(pname(pr.plant, a.by))], ["부서", a => esc(person(pr.plant, a.by)?.dept || "")],
       ["결과", a => `<span class="badge s30">${esc(a.result)}</span>`], ["일시", a => esc(a.at.slice(0, 16))], ["의견", a => esc(a.comment)]], pr.approvals)
       : '<p class="muted">아직 승인 이력이 없습니다.</p>'}
-  </div></div>${chatter(null, pr.history, live(PR_STEPS, pr.status.code))}</div>`;
+  </div></div>${chatter(null, pr.history, ongoing(PR_STEPS, pr.status.code))}</div>`;
 }
 async function newPR(v) {
   v.label = "신규";
@@ -497,7 +499,7 @@ async function orderForm(v) {
       [`같은 견적요청의 다른 공급사 (${alts.length})`, alts.length ? listTable([["발송 건", d => `<b>${esc(d.name)}</b>`], ["공급사", d => esc(d.supplier)],
         ["상태", d => `<span class="badge ${d.state}">${DOC[d.state]}</span>`]], alts, d => `data-order="${d.order_id}"`)
         + `<p class="muted">공급사별 회신 비교는 견적요청서의 [견적 비교] 탭에서 합니다.</p>` : `<p class="muted">다른 공급사가 없습니다.</p>`],
-    ], v)}</div></div>${chatter(mails.map(mailItem).join(""), o.history, live(DOC_STEPS, o.state) && o.state !== "cancel")}</div>`;
+    ], v)}</div></div>${chatter(mails.map(mailItem).join(""), o.history, ongoing(DOC_STEPS, o.state) && o.state !== "cancel")}</div>`;
 }
 // 정책 §8.1 공통 응답은 칸으로, §8.2 유형별 응답은 typeFields 로 받는다. 공급하지 않는 품목은 수량 0
 const offerForm = (o, r, p) => `<form class="fgrid" id="offer-form" data-order="${o.order_id}" data-type="${r.rfq_type}">
