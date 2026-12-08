@@ -238,7 +238,7 @@ class VdfFlowTest(unittest.TestCase):
         self.assertEqual(self.vf_park("GET", "/master/me")[1]["role"], "buyer")
         sups = {s["code"]: s for s in self.vf_park("GET", "/master/suppliers")[1]}
         self.assertEqual((sups["V01"]["active"], sups["V01"]["contacts"][0]["code"]), (1, "S1"))
-        st, hist = self.vf_park("GET", "/purchase/purchase-history?item=OIL-ISO68")
+        st, hist = self.vf_park("GET", "/purchase/purchase-history?item=OIL-PFPE")
         self.assertIn(("V12", 6, 98000, "2026-11-25"), [(r["supplier"], r["qty"], r["unit_minor"], r["delivery_on"]) for r in hist], "시연 데이터의 지난 확정 발주")
 
 
