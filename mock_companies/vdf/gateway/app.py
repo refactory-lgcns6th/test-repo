@@ -1,4 +1,4 @@
-"""가람디스플레이의 Ven:Fit 전용 외부 API. 회사 밖(Ven:Fit)은 이 주소 하나만 안다.
+"""VDF디스플레이의 Ven:Fit 전용 외부 API. 회사 밖(Ven:Fit)은 이 주소 하나만 안다.
 
 Ven:Fit 대응표(docs/venfit-integration.md)에 있는 경로만 연다. 발주 확정·검토·승인 같은
 ERP 내부 업무는 직원용 web 서비스로만 들어온다.
@@ -8,7 +8,7 @@ ERP 내부 업무는 직원용 web 서비스로만 들어온다.
 import hmac
 import re
 
-from garam.common import API_KEY, URLS
+from vdf.common import API_KEY, URLS
 from kit.web import HttpError, call, make_gateway
 
 PO_MAIL = "Ven:Fit은 견적요청(RFQ) 메일만 다룰 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보냅니다."
@@ -43,4 +43,4 @@ def authorize(req):
             raise HttpError(403, PO_MAIL)
 
 
-app = make_gateway("garam-gateway", URLS, authorize, ("X-Erp-User",))
+app = make_gateway("vdf-gateway", URLS, authorize, ("X-Erp-User",))

@@ -1,9 +1,9 @@
 """mock 회사 ERP 실행기. 표준 라이브러리만 쓴다.
 
   python -B run.py                       두 회사 서비스 10개를 각자 포트로 한 번에 실행
-  python -B run.py garam                 가람디스플레이만 (Ven:Fit API 8101, 직원용 8100)
+  python -B run.py vdf                 VDF디스플레이만 (Ven:Fit API 8101, 직원용 8100)
   python -B run.py dodam                 도담푸드만 (Ven:Fit API 8201, 직원용 8200)
-  python -B run.py garam.purchase        서비스 하나만 (컨테이너에서 쓰는 방식, 환경변수 MOCK_ERP_SERVICE 로도 지정)
+  python -B run.py vdf.purchase        서비스 하나만 (컨테이너에서 쓰는 방식, 환경변수 MOCK_ERP_SERVICE 로도 지정)
   python -B run.py --reset               DB를 지우고 빈 ERP(회사 + 관리자 계정)부터 다시
   python -B run.py --reset --demo        DB를 지우고 시연 데이터(PR-1042 등, Ven:Fit E2E용)를 넣어 시작
 
@@ -21,11 +21,11 @@ sys.path.insert(0, str(HERE))
 
 # 이름: (모듈, 기본 포트)
 SERVICES = {
-    "garam.web": ("garam.web.app", 8100),
-    "garam.gateway": ("garam.gateway.app", 8101),
-    "garam.master": ("garam.master.app", 8111),
-    "garam.purchase": ("garam.purchase.app", 8112),
-    "garam.mail": ("garam.mail.app", 8113),
+    "vdf.web": ("vdf.web.app", 8100),
+    "vdf.gateway": ("vdf.gateway.app", 8101),
+    "vdf.master": ("vdf.master.app", 8111),
+    "vdf.purchase": ("vdf.purchase.app", 8112),
+    "vdf.mail": ("vdf.mail.app", 8113),
     "dodam.web": ("dodam.web.app", 8200),
     "dodam.gateway": ("dodam.gateway.app", 8201),
     "dodam.master": ("dodam.master.app", 8211),
@@ -46,21 +46,21 @@ def prepare_env(data: Path, host: str):
 
 def main():
     ap = argparse.ArgumentParser(description="mock 회사 ERP 실행기")
-    ap.add_argument("target", nargs="?", default=os.environ.get("MOCK_ERP_SERVICE", "all"), help="all | garam | dodam | <회사.서비스>")
+    ap.add_argument("target", nargs="?", default=os.environ.get("MOCK_ERP_SERVICE", "all"), help="all | vdf | dodam | <회사.서비스>")
     ap.add_argument("--host", default=os.environ.get("MOCK_ERP_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int)
     ap.add_argument("--data", default=os.environ.get("MOCK_ERP_DATA", str(HERE / "data")))
     ap.add_argument("--reset", action="store_true", help="대상 서비스의 DB를 지우고 시작")
-    ap.add_argument("--demo", action="store_true", help="새로 만드는 DB에 시연 데이터를 넣는다 (GARAM_SEED=1, DODAM_SEED=1 과 같음)")
+    ap.add_argument("--demo", action="store_true", help="새로 만드는 DB에 시연 데이터를 넣는다 (VDF_SEED=1, DODAM_SEED=1 과 같음)")
     args = ap.parse_args()
 
     if args.demo:
-        os.environ["GARAM_SEED"] = os.environ["DODAM_SEED"] = "1"
+        os.environ["VDF_SEED"] = os.environ["DODAM_SEED"] = "1"
     data = Path(args.data)
     prepare_env(data, "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host)
     if args.target == "all":
         names = list(SERVICES)
-    elif args.target in ("garam", "dodam"):
+    elif args.target in ("vdf", "dodam"):
         names = [n for n in SERVICES if n.startswith(args.target + ".")]
     elif args.target in SERVICES:
         names = [args.target]

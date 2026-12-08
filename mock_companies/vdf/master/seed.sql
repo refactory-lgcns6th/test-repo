@@ -1,7 +1,7 @@
 -- 가상 데이터. 실제 회사·거래처와 관계없음.
 -- C01 회사와 EA 단위는 bootstrap.sql 에 있다.
-INSERT INTO company VALUES ('C02','가람소재','KRW');
-INSERT INTO plant(company_id,code,name,ship_to) VALUES ('C01','IC','인천','인천 1공장 자재창고'),('C01','PT','평택','평택 공장 자재창고'),('C02','IC','인천','가람소재 인천 창고');
+INSERT INTO company VALUES ('C02','VDF소재','KRW');
+INSERT INTO plant(company_id,code,name,ship_to) VALUES ('C01','IC','인천','인천 1공장 자재창고'),('C01','PT','평택','평택 공장 자재창고'),('C02','IC','인천','VDF소재 인천 창고');
 INSERT INTO department VALUES ('C01','IC','FAC','설비팀'),('C01','IC','PUR','구매팀'),('C01','PT','PUR','구매팀'),('C02','IC','PUR','구매팀');
 INSERT INTO member VALUES
  ('C01','IC','kim','FAC','requester','김설비'),

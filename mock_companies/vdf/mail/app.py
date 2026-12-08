@@ -1,4 +1,4 @@
-"""가람디스플레이 메일 서비스: 견적요청 메일 초안, 발송 승인, 로컬 발송 큐(스텁).
+"""VDF디스플레이 메일 서비스: 견적요청 메일 초안, 발송 승인, 로컬 발송 큐(스텁).
 
 실제 SMTP 발송은 하지 않는다. dispatch 의 outcome 으로 성공·실패를 흉내 낸다.
 첫 발송이 성공하면 MailDispatched 이벤트로 구매 서비스에 알린다(RFQ 문서 draft → sent).
@@ -9,12 +9,12 @@ import base64
 import uuid
 from pathlib import Path
 
-from garam.common import SEED_ENV, URLS, db_env, master, require_role, resolve_user
+from vdf.common import SEED_ENV, URLS, db_env, master, require_role, resolve_user
 from kit.events import consume, emit, start_relay
 from kit.web import App, HttpError, Store, call, need, one, qty, rows
 
-store = Store(db_env("mail"), Path(__file__).parent, "garam-mail.sqlite3", SEED_ENV)
-app = App("garam-mail")
+store = Store(db_env("mail"), Path(__file__).parent, "vdf-mail.sqlite3", SEED_ENV)
+app = App("vdf-mail")
 app.on_startup(store.init)
 app.on_startup(lambda: start_relay(store))
 
@@ -26,7 +26,7 @@ def on_order_closed(c, event):
               (event["data"]["company"], event["data"]["order_id"], *closing))
 
 
-app.on_startup(lambda: consume(store, "garam-mail", ["garam.purchase.events"],
+app.on_startup(lambda: consume(store, "vdf-mail", ["vdf.purchase.events"],
                                {"PurchaseOrderAwarded": on_order_closed, "PurchaseOrderConfirmed": on_order_closed, "PurchaseOrderCancelled": on_order_closed}))
 
 
@@ -191,6 +191,6 @@ def dispatch(req):
             c.execute("UPDATE mail_delivery SET status=? WHERE company_id=? AND message_id=? AND recipient=?", (outcome, user.company, d["id"], dl["recipient"]))
             first_success = first_success or outcome == "accepted"
         if first_success:
-            emit(c, "garam.mail.events", "MailDispatched", d["res_id"],
+            emit(c, "vdf.mail.events", "MailDispatched", d["res_id"],
                  {"company": user.company, "plant": user.plant, "login": user.login, "order_id": d["res_id"], "message_id": d["id"]})
         return doc_view(c, load_doc(c, user, req.params["doc_id"]))

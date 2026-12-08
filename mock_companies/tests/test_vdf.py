@@ -1,4 +1,4 @@
-"""가람디스플레이(B형): 인수인계서의 첫 공동 작업 확인 기준을 재현한다.
+"""VDF디스플레이(B형): 인수인계서의 첫 공동 작업 확인 기준을 재현한다.
 
 Ven:Fit 이 하는 일은 외부 API(gateway)로, ERP 담당자가 하는 일은 직원용 진입점(web)으로 부른다.
 """
@@ -7,12 +7,12 @@ import unittest
 from tests.support import Client, eventually, later, start
 
 
-class GaramFlowTest(unittest.TestCase):
+class VdfFlowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         env = start()
-        cls.raw = Client(env["garam"], {"X-Api-Key": "garam-demo-key"})
-        cls.web = Client(env["garam_web"], {})
+        cls.raw = Client(env["vdf"], {"X-Api-Key": "vdf-demo-key"})
+        cls.web = Client(env["vdf_web"], {})
 
     def vf(self, who, m, p, b=None): return self.raw(m, p, b, X_Erp_User=who)
     def kim(self, *a): return self.vf("C01/IC/kim", *a)

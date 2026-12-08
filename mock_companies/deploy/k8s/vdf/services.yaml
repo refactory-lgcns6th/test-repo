@@ -1,4 +1,4 @@
-# 가람디스플레이 서비스. 서비스마다 Deployment 하나, DB가 있으면 PVC 하나(SQLite 파일 하나라 replicas 1, Recreate).
+# VDF디스플레이 서비스. 서비스마다 Deployment 하나, DB가 있으면 PVC 하나(SQLite 파일 하나라 replicas 1, Recreate).
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -18,7 +18,7 @@ spec:
       securityContext: {runAsUser: 10001, runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: app
-          image: mock-erp/garam-master:dev
+          image: mock-erp/vdf-master:dev
           imagePullPolicy: IfNotPresent
           envFrom: [{configMapRef: {name: erp-env}}, {secretRef: {name: erp-secret}}]
           ports: [{containerPort: 8111}]
@@ -52,7 +52,7 @@ spec:
       securityContext: {runAsUser: 10001, runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: app
-          image: mock-erp/garam-purchase:dev
+          image: mock-erp/vdf-purchase:dev
           imagePullPolicy: IfNotPresent
           envFrom: [{configMapRef: {name: erp-env}}, {secretRef: {name: erp-secret}}]
           ports: [{containerPort: 8112}]
@@ -86,7 +86,7 @@ spec:
       securityContext: {runAsUser: 10001, runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: app
-          image: mock-erp/garam-mail:dev
+          image: mock-erp/vdf-mail:dev
           imagePullPolicy: IfNotPresent
           envFrom: [{configMapRef: {name: erp-env}}, {secretRef: {name: erp-secret}}]
           ports: [{containerPort: 8113}]
@@ -115,7 +115,7 @@ spec:
       securityContext: {runAsUser: 10001, runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: app
-          image: mock-erp/garam-gateway:dev
+          image: mock-erp/vdf-gateway:dev
           imagePullPolicy: IfNotPresent
           envFrom: [{configMapRef: {name: erp-env}}, {secretRef: {name: erp-secret}}]
           ports: [{containerPort: 8101}]
@@ -143,7 +143,7 @@ spec:
       securityContext: {runAsUser: 10001, runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: app
-          image: mock-erp/garam-web:dev
+          image: mock-erp/vdf-web:dev
           imagePullPolicy: IfNotPresent
           envFrom: [{configMapRef: {name: erp-env}}, {secretRef: {name: erp-secret}}]
           ports: [{containerPort: 8100}]
