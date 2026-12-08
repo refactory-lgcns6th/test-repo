@@ -1,0 +1,48 @@
+{
+  "adoption_target": "project-system",
+  "approved": true,
+  "authority": {
+    "identifier": "GREED-YI",
+    "role": "project-owner"
+  },
+  "checkpoint_receipt_sha256": "06be9b0fe53d962f4058ce42df1f96504a16b1c486bc4404ef0a5422b99652bf",
+  "conformance_level": "proven-system",
+  "destination": {
+    "design_md_sha256": "b5ac223f71ef4f8ebbb80594d2ec7526c506c1c9c5c184c00e8968b668901d7a",
+    "system_tree_sha256": "3aea36f0d44290c9bea1a83d9fd370614725b4302dff74c31dbadb7cc4ef7863"
+  },
+  "kind": "design-md-core-project-adoption-report",
+  "previous": {
+    "design_md": {
+      "present": true,
+      "sha256": "958f2a7b61cf3d9579e992c2bfe90ed09f6a1fc072c5a435b2b865c026941a9f"
+    },
+    "system": {
+      "present": true,
+      "tree_sha256": "0941033ddb9be9e5589ffedf2e68291c7d328fc9a1ce898926f396b2399b3051"
+    }
+  },
+  "project_proof": {
+    "authority_mode": "core-v2-project-system",
+    "conformance_level": "proven-system",
+    "pass": true,
+    "profile": "portable-core",
+    "sha256": "a3d92ad47869f993049a898540fd13477cc999d1b23732e2281a834fe5540897"
+  },
+  "recovery": {
+    "action": null,
+    "recovered": false
+  },
+  "report_path": ".omd/adoptions/f75806a3e5f247f5.json",
+  "schema_version": "2.0.0",
+  "source_package": {
+    "adoption_receipt_sha256": "4b25e6eb7eaec3efd82bdafe56fba8b64ccbe7fe4992622fe818df9f0d295aff",
+    "coverage_sha256": "1f050d956bb53d6269084ab2a1180ccce0a92c91b63b8b00fe5d1ae9dbeeaac2",
+    "design_md_sha256": "b5ac223f71ef4f8ebbb80594d2ec7526c506c1c9c5c184c00e8968b668901d7a",
+    "graph_sha256": "5cab9f42b3ba69c9306e0996cd99a24eae28f0b42700d4fd46749dbb9279c707",
+    "manifest_sha256": "71651a822d545c7f91dd5023c4dd45fd81a12baf4687f244bcd37dec1dbd893f",
+    "provenance_sha256": "fc800d0a5db9339ec1fbc78dc30fb9afc815e29408bb4691ef73b19797150be6"
+  },
+  "status": "adopted",
+  "transaction_id": "f75806a3e5f247f5"
+}
