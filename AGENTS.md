@@ -8,7 +8,7 @@ Claude Code, Codex, Cursor, GitHub Copilot, Gemini 등 이 저장소에서 일�
 | --- | --- | --- | --- | --- |
 | `ERP_first/` | 기존 시연 (ERP + 벤핏 Chat·Work 한 서버) | yhi9839 | `python -B ERP_first/server.py` | `python -B -m unittest discover -s ERP_first/tests -v` |
 | `ERP_second/` | 나루결 ERP: 신규 A안, 문서 분리형 구매 (한 서버) | kmg8187 | `python -B ERP_second/server.py` | `python -B -m unittest discover -s ERP_second/tests -v` |
-| `mock_companies/` | Ven:Fit이 연결할 고객사 ERP 두 곳의 mock (가람 B안, 도담 K-ERP형). 둘 다 마이크로서비스, 회사마다 Ven:Fit 전용 외부 API(gateway) 하나 | 반정욱 | `python -B mock_companies/run.py` | `cd mock_companies && python -B -m unittest discover -s tests -t . -v` |
+| `mock_companies/` | Ven:Fit이 연결할 고객사 ERP 두 곳의 mock (VDF B안, 도담 K-ERP형). 둘 다 마이크로서비스, 회사마다 Ven:Fit 전용 외부 API(gateway) 하나 | 반정욱 | `python -B mock_companies/run.py` | `cd mock_companies && python -B -m unittest discover -s tests -t . -v` |
 | `docs/law_file/` | 법령 공식 원문 보관본 | ERP_first 법령 기능 | | |
 | `docs/manuals/`, `docs/images/` | ERP별 사용 매뉴얼 PDF·원본, README·매뉴얼 화면과 로고 | 공용 | `python -B docs/manuals/src/build.py` (PDF 다시 만들기) | |
 
@@ -70,3 +70,13 @@ UI와 모든 코드는 [Ponytail](https://github.com/DietrichGebert/ponytail)(MI
 - `.env.local`, API 키, 토큰, SQLite DB, `__pycache__` 커밋
 - 다른 사람 브랜치에 강제 푸시, 이력 재작성
 - 확인하지 않은 결과를 "검증 완료"로 적기
+
+아래 블록의 DESIGN.md(OMD 디자인 시스템)는 `mock_companies/vdf/web` 직원 화면에만 적용합니다. 다른 폴더의 화면에는 적용하지 않습니다.
+
+<!-- omd:start v=1 hash=fcd83d14cd18 -->
+## Design System (oh-my-design)
+
+**Before any UI, styling, copy, or motion change, open and read `./DESIGN.md` in full.** It is the standalone design contract. If an exact valid adopted Core v2 manifest exists, its hash-bound System Graph is machine authority and DESIGN.md is the projection. A migration candidate remains non-authoritative.
+
+If present, read `./.omd/preferences.md` — pending explicit corrections override the current contract until atomically folded into the graph/projection. Apply them and flag conflicts.
+<!-- omd:end -->
