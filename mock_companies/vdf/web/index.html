@@ -161,6 +161,7 @@
 <script>
 const MENUS = { pr: "구매요청", rfq: "견적요청", po: "발주", cfg: "기준정보" };
 const PR_STEPS = [["10", "등록"], ["20", "1차 승인(팀장)"], ["30", "2차 승인(구매팀)"]];
+const PR_FLOW = [...PR_STEPS, ["done", "발주 완료"]];  // 화면의 진행 단계: 2차 승인 뒤 잔량이 0 이 되면 발주 완료
 const DOC_STEPS = [["draft", "발송 전"], ["sent", "발송됨"], ["purchase", "발주"]];  // 견적요청서를 공급사 한 곳에 보내는 발송 건
 const DOC = { draft: "발송 전", sent: "발송됨", purchase: "발주", cancel: "취소" };
 const MAIL = { draft: "초안", queued: "발송 승인", closed: "닫힘" };
@@ -312,8 +313,9 @@ async function prForm(v) {
   if (pr.status.code === "20" && lead && me.dept_code === pr.purchasing_dept) acts.push(btn("approve", "2차 승인", 1));
   if (pr.status.code === "30" && isBuyer && open) acts.push(btn("new-rfq", "견적요청서 작성", !pr.rfqs.length));
   const stateOf = id => docs.find(d => d.order_id === id)?.state;
+  const step = pr.status.code === "30" && !open ? "done" : pr.status.code;
   $("#main").innerHTML = ohead(`구매요청서 · ${esc(pr.request_key)}`, esc(pr.title), acts, [["요청자", esc(pname(pr.plant, pr.requested_by))], ["요청 부서", esc(deptName(pr.plant, pr.dept))],
-      ["필요 납기(최종)", esc(pr.need_by)], ["잔량 / 요청", `${sum(pr.lines, "remaining")} / ${sum(pr.lines, "requested")}`]], PR_STEPS, pr.status.code)
+      ["필요 납기(최종)", esc(pr.need_by)], ["잔량 / 요청", `${sum(pr.lines, "remaining")} / ${sum(pr.lines, "requested")}`]], PR_FLOW, step)
     + `<div class="form"><div><div class="sheet"><p class="alert">${esc(nextStep(pr, offers, handoffs))}</p>
     ${grp([["문서유형", `${esc(pr.doc_type.code)} (${esc(pr.doc_type.label)})`], ["요청 제목", esc(pr.title)], ["구매 목적", esc(pr.reason)],
       ["사업장", esc(plantName(pr.plant))], ["구매 담당 조직", `${esc(deptName(pr.plant, pr.purchasing_dept))} (${esc(pr.purchasing_dept)})`], ["요청일", esc(pr.requested_on)]])}
@@ -339,7 +341,7 @@ async function prForm(v) {
     <h2>승인 이력</h2>${pr.approvals.length ? table([["구분", a => esc(a.step)], ["승인자", a => esc(pname(pr.plant, a.by))], ["부서", a => esc(person(pr.plant, a.by)?.dept || "")],
       ["결과", a => `<span class="badge s30">${esc(a.result)}</span>`], ["일시", a => esc(a.at.slice(0, 16))], ["의견", a => esc(a.comment)]], pr.approvals)
       : '<p class="muted">아직 승인 이력이 없습니다.</p>'}
-  </div></div>${chatter(null, pr.history, ongoing(PR_STEPS, pr.status.code))}</div>`;
+  </div></div>${chatter(null, pr.history, ongoing(PR_FLOW, step))}</div>`;
 }
 async function newPR(v) {
   v.label = "신규";
