@@ -212,3 +212,17 @@
 - `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과(Python 3.11.18, macOS).
 - `python -B run.py vdf --reset --demo`로 띄워 1440px에서 구매요청·견적요청·발주 목록과 상세, 요청 부서 필터, 진행 중(PR-1042)·완료(PR-1040) 문서의 깜빡임 유무를 브라우저로 확인했고 콘솔 오류는 없었습니다. 390px 폭에서는 페이지 가로 넘침이 없는 것만 봤습니다.
 - 확인하지 못한 것: docker compose·kind 배포, 매뉴얼 PDF 재생성(Windows Chrome 경로 기준이라 이 Mac에서 돌리지 않음), README·매뉴얼의 화면 캡처(`docs/images/vdf/`, 예전 화면 그대로). 도담과 ERP_first·ERP_second는 건드리지 않았습니다(ERP_first 테스트 7개는 작업 전부터 에러).
+
+## 2026-12-08 11:40 KST · VDF 직원 화면 캡처 14장·매뉴얼 다시 만들기, 발주 상세 오류 수정
+
+### 무엇을 했나
+
+- 바로 앞 작업의 깜빡임 변경 때문에 발송 건·발주 상세 화면이 열리지 않던 오류(함수 이름 `live`가 지역 변수와 겹침)를 고쳤습니다. 체크박스가 입력창 높이를 받아 크게 보이던 것과 발주 확정 창의 선택 칸이 창 밖으로 넘치던 것도 고쳤습니다.
+- `docs/images/vdf/` 화면 14장을 새 화면으로 다시 찍었습니다. 시연 DB 위에서 매뉴얼 그림 설명과 같은 상태(V14 발송·회신 견적 3건, MAT-009012 지정 발주, PR-1042 Ven:Fit 추천, PR-1044 단가표 발주)를 API로 만들고 headless Chrome으로 1440px 폭으로 찍었습니다.
+- 매뉴얼 원본과 mock_companies README의 화면 배치 설명을 Fiori형으로 바꾸고, 그림 4-11 확정 근거 번호를 실제 값(#1)으로 고쳤습니다. 매뉴얼 PDF를 다시 만들었습니다.
+
+### 검증
+
+- `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과.
+- 캡처 14장을 열어 화면 상태가 그림 설명과 맞는지 눈으로 확인했습니다(발주 상세 2장이 열리는 것으로 오류 수정도 확인).
+- 매뉴얼 PDF는 `CHROME=<Mac Chrome 경로> python -B docs/manuals/src/build.py mock-erp`로 만들었지만 PDF를 열어 읽지는 않았습니다.
