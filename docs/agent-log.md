@@ -182,3 +182,18 @@
 - `run.py --reset --demo --data <임시 폴더>`로 띄워 curl로 확인했습니다: 가람 같은 `external_id` 두 번 → 409·`PR-1044`, `offers` 전송 201 → 같은 내용 200 replay → 단가 변경 409 → 직원 web 비교에 V02 견적 → 발주 330,000원(세 별도), 잔량 0. 도담 접수함 201 → 200 → 409, 같은 `interface_key` 두 번 → 409·처음 품의 번호.
 - 매뉴얼 PDF는 `python -B docs/manuals/src/build.py mock-erp`로 다시 만들고 26쪽 전체를 읽어 새 문단과 표가 들어간 것을 확인했습니다.
 - 직원 화면(브라우저)과 kind 배포는 확인하지 않았습니다. Ven:Fit 쪽 어댑터와의 계약 변경 Issue(수행계획서 §5.4)는 아직 열지 않았습니다.
+
+## 2026-12-08 09:40 KST · mock ERP: 수행계획서 v1.0 §3.4 응답 항목 채우기 (포장, 거래 상태, 납기 실적, ERP 접수번호, 요청 키 조회)
+
+### 무엇을 했나
+
+- 수행계획서 v1.0과 대조해 보니 Ven:Fit 외부 API 경로는 모두 동작했지만(두 회사 32건 직접 호출), §3.4·FR-15·E.6이 요구하는 응답 항목이 빠져 있어 채웠습니다. 경로는 그대로이고 응답 필드와 선택 필터만 더했습니다.
+- 품목 조회에 포장 정보(`pack_uom_code`·`pack_qty_milli`), 도담 거래처에 사용여부(`use_yn` Y/N), 도담 구매 이력에 입고 반영(`received`·`last_received_at`)이 나옵니다. 가람 시연 데이터에 지난 확정 발주 3건을 넣어 구매 이력이 비지 않습니다. 관리자는 직원 화면 [기준정보]에서 포장 정보·사용여부를 등록합니다.
+- 추천 견적을 받으면 ERP가 접수번호를 매겨 돌려줍니다(가람 `QH-YYYYMMDD-NNN`, 도담 `QI`+날짜+순번, 재전송에도 같은 번호). 등록 응답을 못 받았을 때 요청 키로 먼저 찾을 수 있습니다(`?external_id=`, `?interface_key=`). DB 구조가 바뀌어 `--reset`이 한 번 필요합니다.
+- 대응표(`mock_companies/docs/venfit-integration.md`, 실제 ERP 근거·출처 포함), mock_companies README, mock ERP 매뉴얼(원본 HTML·PDF)에 반영했습니다.
+
+### 검증
+
+- `cd mock_companies && python -B -m unittest discover -s tests -t . -v`: 자동 테스트 37개 통과(새 2개: 가람·도담 기준정보와 거래 실적 조회. 기존 테스트에 요청 키 조회, 접수번호, 게이트웨이 경유 상신·목록 단언 추가). 그동안 게이트웨이로 부르지 않던 6개 경로(가람 `items`·`me`·`suppliers`·`GET quote-handoffs`, 도담 `submit`·`GET quote-inbox`)도 이제 테스트가 부릅니다.
+- 임시 DB로 게이트웨이 스모크 18건 통과, `run.py --reset --demo --host 127.0.0.2 --data <임시 폴더>`로 띄워 curl로 가람 포장·구매 이력 3건, 도담 입고 반영·`V470` 사용여부 `N`을 확인했습니다.
+- 매뉴얼 PDF는 `python -B docs/manuals/src/build.py mock-erp`로 다시 만들었지만 PDF를 열어 읽지는 않았습니다. 직원 화면(브라우저)과 kind 배포는 확인하지 않았습니다. 도담의 포장단위·사용여부는 국산 ERP 공개 문서로 확인하지 못한 가정입니다. Ven:Fit 팀과의 계약 변경 Issue(§5.4)는 아직 열지 않았습니다.

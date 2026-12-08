@@ -25,7 +25,7 @@ python -B mock_companies\run.py --reset
 python -B mock_companies\run.py --reset --demo
 ```
 
-첫 줄은 빈 ERP(회사 + 관리자 계정)로, 둘째 줄은 시연 데이터(PR-1042 등)를 넣어 시작합니다. DB 구조가 바뀐 뒤에는 한 번 `--reset`으로 띄워야 합니다. 마이그레이션 도구가 없어서, 예전 DB로 띄우면 새 칸이 없어 오류가 납니다. 가장 최근 변경은 2026-12-08의 Ven:Fit 요청 키(가람 `purchase_request.external_id`, 도담 `approval_request.interface_key`)와 추천 견적 재전송 비교 칸(`content_hash`)입니다. kind로 띄웠다면 클러스터를 지우고 다시 띄워 PVC를 비웁니다(`kind delete cluster --name mock-erp` 뒤 `.\deploy\local-up.ps1 -Demo`). Ven:Fit E2E는 둘째 줄로 띄웁니다. 시연 데이터를 다시 넣어야 하니 Ven:Fit 쪽 E2E 데이터도 새로 받습니다. `--reset`은 DB를 지우고 다시 만들고, `--demo`는 DB를 새로 만들 때만 시연 데이터를 넣습니다. 이어서 실행할 때는 `--reset`을 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
+첫 줄은 빈 ERP(회사 + 관리자 계정)로, 둘째 줄은 시연 데이터(PR-1042 등)를 넣어 시작합니다. DB 구조가 바뀐 뒤에는 한 번 `--reset`으로 띄워야 합니다. 마이그레이션 도구가 없어서, 예전 DB로 띄우면 새 칸이 없어 오류가 납니다. 가장 최근 변경은 2026-12-08의 수행계획서 v1.0 §3.4 응답 항목입니다: 품목 포장 정보(`item.pack_uom_code`·`pack_qty_milli`), 도담 거래처 사용여부(`vendor.use_yn`), 추천 견적 ERP 접수번호(가람 `quote_handoff.receipt_no`, 도담 `quote_inbox.receipt_no`). 그 앞은 같은 날의 Ven:Fit 요청 키(가람 `purchase_request.external_id`, 도담 `approval_request.interface_key`)와 추천 견적 재전송 비교 칸(`content_hash`)입니다. kind로 띄웠다면 클러스터를 지우고 다시 띄워 PVC를 비웁니다(`kind delete cluster --name mock-erp` 뒤 `.\deploy\local-up.ps1 -Demo`). Ven:Fit E2E는 둘째 줄로 띄웁니다. 시연 데이터를 다시 넣어야 하니 Ven:Fit 쪽 E2E 데이터도 새로 받습니다. `--reset`은 DB를 지우고 다시 만들고, `--demo`는 DB를 새로 만들 때만 시연 데이터를 넣습니다. 이어서 실행할 때는 `--reset`을 빼면 됩니다. 한 회사만 띄우려면 `run.py garam` 또는 `run.py dodam`, 서비스 하나만 띄우려면 `run.py garam.purchase`를 씁니다(환경변수 `MOCK_ERP_SERVICE`로도 지정). DB는 `mock_companies\data\`에 서비스마다 하나씩 생깁니다.
 
 테스트는 서비스 10개를 빈 포트에 띄워 시나리오를 돌립니다. 벤핏이 하는 단계는 Ven:Fit 외부 API로, ERP 담당자가 하는 단계는 직원용 진입점으로 부릅니다.
 
@@ -206,7 +206,7 @@ mock_companies/
 
 | 작업 | 경로 (`/api` 뒤) |
 | --- | --- |
-| 구매요청 목록·상세 (품목별 요청·발주·잔량) | `GET /purchase/purchase-requests`, `GET /purchase/purchase-requests/PR-1042` |
+| 구매요청 목록·상세 (품목별 요청·발주·잔량) | `GET /purchase/purchase-requests`, `GET /purchase/purchase-requests/PR-1042`. 요청 키로 찾기 `?external_id=` |
 | 구매요청 등록 | `POST /purchase/purchase-requests` `{need_by, reason, lines:[{item_code, qty}]}`. 선택: `title`, `doc_type`, `remark`, `attachments`, 품목별 `need_by`·`equipment`·`note`, 미등록 자재는 `item_name`·`specification`·`uom`, 요청 키 `external_id`(같은 키로 다시 보내면 409와 처음 `request_key`) |
 | 1차 승인 / 2차 승인 (approver) | `POST /purchase/purchase-requests/{key}/review`, `/approve` `{comment}` |
 | 작성 정책 (유형별 항목 표) | `GET /purchase/rfq-policy` |
@@ -217,10 +217,10 @@ mock_companies/
 | 견적요청·발주 목록 | `GET /purchase/purchase-orders?state=draft,sent` (`state`는 `draft`·`sent`·`purchase`·`cancel`을 쉼표로) |
 | 메일 초안 → 수정 → 승인 → 발송 | `POST /mail/documents {order_id, template}` (`RFQ` 기본, 발주서는 `PO`), `PUT /mail/documents/{id}`, `POST .../approve {approval_key, revision}`, `POST .../dispatch {outcome}` |
 | 회신 견적 등록 / 비교 | `POST /purchase/purchase-orders/{id}/offers`, `GET /purchase/purchase-requests/{key}/offers` |
-| **추천 견적 수신** (발주 안 만듦) | `POST /purchase/quote-handoffs` `{request_key, approval_key, selection_reason, offer_ids:[1순위, 2순위]}` 또는 `offer_ids` 대신 견적 내용 `offers:[{supplier, external_number, valid_till, lines:[{request_line, offered_qty, unit_minor, tax_bp, delivery_on}]}]`(견적요청서·회신 견적을 ERP가 만듦) |
+| **추천 견적 수신** (발주 안 만듦) | `POST /purchase/quote-handoffs` `{request_key, approval_key, selection_reason, offer_ids:[1순위, 2순위]}` 또는 `offer_ids` 대신 견적 내용 `offers:[{supplier, external_number, valid_till, lines:[{request_line, offered_qty, unit_minor, tax_bp, delivery_on}]}]`(견적요청서·회신 견적을 ERP가 만듦). 응답·목록(`GET /purchase/quote-handoffs?request_key=`)에 ERP 접수번호 `receipt_no`(`QH-YYYYMMDD-NNN`) |
 | 회신 견적으로 발주 (ERP 구매 담당자) / 취소 | `POST /purchase/purchase-orders/{id}/award {offer_id, lines:[{order_line, qty, item_code}]}`, `/cancel`. 미등록 자재 줄은 `item_code`가 없으면 409 |
 | 견적 없이 발주 확정 (단가표) | `POST /purchase/purchase-orders/{id}/confirm` |
-| 기준정보·발주 이력 | `GET /master/items`, `/master/suppliers`, `/master/prices?item=&on=`, `GET /purchase/purchase-history?item=` |
+| 기준정보·발주 이력 | `GET /master/items` (포장 `pack_uom_code`·`pack_qty_milli`), `/master/suppliers` (`active`), `/master/prices?item=&on=`, `GET /purchase/purchase-history?item=` (약속 납기 `delivery_on`. 시연 데이터에 지난 확정 발주 3건) |
 
 cmd에서 확인하는 예:
 
@@ -247,16 +247,16 @@ curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0
 
 | 작업 | 경로 (`/erp` 뒤) |
 | --- | --- |
-| 청구품의 목록·상세 (요청·발주·잔량) | `GET /purchase/sites/IC/approval-requests`, `.../approval-requests/{no}` |
+| 청구품의 목록·상세 (요청·발주·잔량) | `GET /purchase/sites/IC/approval-requests`, `.../approval-requests/{no}`. 연계 키로 찾기 `?interface_key=` |
 | 청구품의 등록·상신·승인·반려·종결 | `POST /purchase/sites/IC/approval-requests` (선택 연계 키 `interface_key`: 같은 키로 다시 보내면 409와 처음 `request_no`), `.../{no}/submit`, `/approve`, `/reject`, `/close {reason}` |
-| **추천 견적 접수** (발주 안 만듦) | `POST /purchase/sites/IC/quote-inbox` `{handoff_key, request_no, selection_reason, offers:[...]}` (같은 `handoff_key`로 내용이 다르면 409) |
+| **추천 견적 접수** (발주 안 만듦) | `POST /purchase/sites/IC/quote-inbox` `{handoff_key, request_no, selection_reason, offers:[...]}` (같은 `handoff_key`로 내용이 다르면 409). 응답·목록(`GET .../quote-inbox?request_no=`)에 ERP 접수번호 `receipt_no`(`QI` + 날짜 + 순번) |
 | 작성 정책 · 견적요청서 작성·목록·상세 | `GET /purchase/sites/IC/rfq-policy`, `POST /purchase/sites/IC/rfqs` `{rfq_type, title, due_at, lines:[{source_request, source_line, qty, ...}], attrs, vendors}`, `GET .../rfqs`, `.../rfqs/{no}` |
 | 거래처 추가 · 발송 처리 · 응답 등록 | `POST .../rfqs/{no}/vendors`, `.../vendors/{v}/sent`, `.../vendors/{v}/responses` `{quote_no, valid_till, lines:[{line_no, offered_qty, unit_price_minor, delivery_on}]}` (다시 보내면 다음 회차) |
 | 발주 (단가 출처 `item`·`vendor`·`last_item`·`last_vendor`·`quote`) | `POST /purchase/sites/IC/purchase-orders`, `GET .../purchase-orders/{no}`, `/cancel`, `/close`. `quote`는 `quote_response`·`quote_line`을 주고 같은 거래처·최신 회차·유효기한 안·같은 품의 품목·응답 수량 이하만 받습니다. 미등록 품목 줄은 `item_code`를 같이 줍니다 |
 | 첨부 내려받기 | `GET /purchase/sites/IC/attachments/{id}` |
 | 입고의뢰·입고·검사·재고 반영 | `POST /receiving/sites/IC/advices`, `/receipts`, `/receipts/{po}/{line}/{gr}/inspection`, `.../post` |
 | 발주 라인 단계별 수량 | `GET /receiving/sites/IC/orders/{po}/lines/{line}/status` |
-| 기준정보·발주 이력 | `GET /master/sites/IC/items`, `/vendors`, `/prices?item=&on=`, `/me`, `GET /purchase/sites/IC/purchase-history` |
+| 기준정보·발주 이력 | `GET /master/sites/IC/items` (포장단위 `pack_uom_code`·입수량 `pack_qty_milli`), `/vendors` (사용여부 `use_yn` Y/N), `/prices?item=&on=`, `/me`, `GET /purchase/sites/IC/purchase-history` (입고 반영 `received`·`last_received_at`) |
 
 ```bat
 curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://127.0.0.1:8201/erp/purchase/sites/IC/approval-requests/QP20261201001

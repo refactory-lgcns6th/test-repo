@@ -112,12 +112,12 @@ python -B mock_companies\run.py garam.purchase</pre>
     <tr><td><code>--host</code></td><td>기본 <code>127.0.0.1</code>. kind 클러스터가 같은 포트를 쓰고 있으면 <code>--host 127.0.0.2</code>로 띄우고 <code>http://127.0.0.2:8100</code>으로 엽니다.</td></tr>
     <tr><td><code>--data</code></td><td>DB 폴더. 기본 <code>mock_companies\data\</code> (서비스마다 SQLite 파일 하나, 커밋하지 않음).</td></tr>
   </table>
-  <div class="box warn"><p><b>이번 버전에서 DB 구조가 바뀌었습니다.</b> 구매요청 양식 항목(문서유형, 제목, 부서, 품목별 납기·설비, 미등록 자재), 견적요청서, 승인 이력, 첨부 칸이 생겼고, 2026-12-08에 Ven:Fit 요청 키(가람 <code>external_id</code>, 도담 <code>interface_key</code>)와 추천 견적 재전송 비교 칸이 더해졌습니다. 마이그레이션 도구가 없어서 예전 DB로 띄우면 오류가 납니다. <b>한 번은 <code>--reset</code></b>으로 띄우고, Ven:Fit E2E 데이터도 <code>--reset --demo</code>로 다시 받습니다.</p></div>
+  <div class="box warn"><p><b>이번 버전에서 DB 구조가 바뀌었습니다.</b> 구매요청 양식 항목(문서유형, 제목, 부서, 품목별 납기·설비, 미등록 자재), 견적요청서, 승인 이력, 첨부 칸이 생겼고, 2026-12-08에 Ven:Fit 요청 키(가람 <code>external_id</code>, 도담 <code>interface_key</code>)와 추천 견적 재전송 비교 칸, 같은 날 오후에 품목 포장 정보·도담 거래처 사용여부·추천 견적 ERP 접수번호 칸이 더해졌습니다. 마이그레이션 도구가 없어서 예전 DB로 띄우면 오류가 납니다. <b>한 번은 <code>--reset</code></b>으로 띄우고, Ven:Fit E2E 데이터도 <code>--reset --demo</code>로 다시 받습니다.</p></div>
 
   <h3>테스트</h3>
 <pre>cd mock_companies
 python -B -m unittest discover -s tests -t . -v</pre>
-  <p>서비스 10개를 빈 포트에 띄워 시나리오를 돌립니다 (35개, 약 30초). Ven:Fit이 하는 단계는 외부 API로, ERP 담당자가 하는 단계는 직원용 진입점으로 부릅니다.</p>
+  <p>서비스 10개를 빈 포트에 띄워 시나리오를 돌립니다 (37개, 약 30초). Ven:Fit이 하는 단계는 외부 API로, ERP 담당자가 하는 단계는 직원용 진입점으로 부릅니다.</p>
 
   <h3>Docker</h3>
 <pre>cd mock_companies
@@ -365,6 +365,7 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
     <tr><th>막힌 것</th><td colspan="2">1차·2차 승인, 견적요청서·작성 정책·첨부 내려받기, 회신 견적·응답 등록, 발주 확정·취소, 발주 등록·종결, 입고·검사, 기준정보 관리 → <b>404</b>. 가람 발주서 메일(만들기·승인·발송) → <b>403</b>.</td></tr>
     <tr><th>2026-12-07 추가</th><td colspan="2">경로·기존 필드·요청 키는 그대로이고 새 필드는 모두 선택입니다: PR의 제목·문서유형·부서·비고·첨부·품목별 납기·설비, 미등록 자재(<code>item_code</code>가 <code>null</code>). 가람 견적 비교·추천 견적은 그 PR 품목만 담고 <code>request_keys</code>, <code>rfq</code>, <code>total.charges_minor</code> 등이 붙습니다. 도담 발주의 단가출처에 <code>quote</code>가 더해졌습니다. 자세한 표는 <code>venfit-integration.md</code>.</td></tr>
     <tr><th>2026-12-08 추가</th><td colspan="2">수행계획서 v1.0(시나리오 02 PR 등록 FR-02, 시나리오 07 견적정보 전송 FR-15)에 맞췄고 모두 선택입니다: PR 요청 키(가람 <code>external_id</code>, 도담 <code>interface_key</code>), 가람 추천 견적의 견적 내용 <code>offers</code>(<code>supplier</code>, <code>external_number</code>, <code>valid_till</code>, <code>lines[].request_line·offered_qty·unit_minor·tax_bp·delivery_on</code>). 실제 ERP 근거와 출처는 <code>venfit-integration.md</code>의 "실제 ERP 근거".</td></tr>
+    <tr><th>2026-12-08 오후 추가</th><td colspan="2">수행계획서 v1.0 §3.4·FR-15·E.6의 응답 항목입니다. 경로는 그대로이고 응답 필드와 선택 필터만 더했습니다: 품목 포장 <code>pack_uom_code</code>·<code>pack_qty_milli</code>(두 회사), 거래처 사용여부 <code>use_yn</code>(도담, 가람은 기존 <code>active</code>), 도담 구매 이력의 입고 반영 <code>received</code>·<code>last_received_at</code>, 추천 견적 ERP 접수번호 <code>receipt_no</code>(가람 <code>QH-…</code>, 도담 <code>QI…</code>), 요청 키로 찾기 <code>?external_id=</code>·<code>?interface_key=</code>. 가람 시연 데이터에 지난 확정 발주 3건이 생겨 구매 이력이 비지 않습니다.</td></tr>
   </table>
 <pre><span class="c">:: 확인 예 (cmd)</span>
 curl -s -H "X-Api-Key: garam-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
@@ -405,7 +406,7 @@ curl -s -H "Authorization: Bearer dodam-demo-token" -H "X-Emp-No: E2001" http://
     <tr><td>가람·도담</td><td>Ven:Fit 가상 고객사 문서<br><span class="muted" style="font-size:8pt">구매요청서 화면 예시, 견적요청서(RFQ) 형식 및 작성 정책</span></td><td>구매요청 항목과 2단계 승인(가람)·결재이력(도담), 견적요청서 헤더·품목·유형 4종과 유형별 필수·선택·조건부 항목, 공급사 응답 항목, 부분 견적·대체품 규칙</td></tr>
     <tr><td>도담</td><td>뉴젠 K-ERP 공개 제안서<br><span class="muted" style="font-size:8pt">p.17 구매 흐름, p.19 공통 화면, p.48 그리드, p.51 종결관리</span></td><td>트리 메뉴·화면 탭·툴바·안내 줄, 청구품의등록 → 승인 → 발주등록 → 입고처리, 발주서 출력, 종결일자·종결사유 창</td></tr>
   </table>
-  <p class="muted">제품 이름, 로고, 색은 쓰지 않고 배치만 따랐습니다. 실제 ERP에 있는 기능만 넣었고, Ven:Fit만을 위한 개념(예: ERP 접수번호)은 넣지 않았습니다.</p>
+  <p class="muted">제품 이름, 로고, 색은 쓰지 않고 배치만 따랐습니다. 실제 ERP에 있는 기능만 넣었습니다. 추천 견적의 ERP 접수번호도 받은 쪽 ERP가 매기는 자기 문서 번호입니다(Ariba 견적이 S/4HANA로 넘어오면 S/4HANA 공급사 견적 번호를 받는 것과 같은 자리, 2026-12-08).</p>
 
   <h3>자주 막히는 곳</h3>
   <table>
