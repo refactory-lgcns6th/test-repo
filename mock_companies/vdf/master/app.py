@@ -70,7 +70,7 @@ def accounts(req):
     """직원용 화면의 계정 선택 목록. shortcut: 로그인 대신 계정을 고른다(web/app.py 참고), 운영이면 SSO."""
     with store.read() as c:
         return rows(c.execute(
-            "SELECT m.company_id AS company, co.name AS company_name, m.plant_code AS plant, p.name AS plant_name, m.login, m.name, m.role, m.dept_code, d.name AS dept "
+            "SELECT m.company_id AS company, co.name AS company_name, m.plant_code AS plant, p.name AS plant_name, p.purchasing_dept, m.login, m.name, m.role, m.dept_code, d.name AS dept "
             "FROM member m JOIN company co ON co.id=m.company_id JOIN plant p ON p.company_id=m.company_id AND p.code=m.plant_code "
             "JOIN department d ON d.company_id=m.company_id AND d.plant_code=m.plant_code AND d.code=m.dept_code ORDER BY 1, 3, 5"))
 
