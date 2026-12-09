@@ -501,12 +501,86 @@ def purchase_sql():
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- 받은 메일(공급사 회신)
+# 견적 회신(첨부 견적서), 일부 품목 제외, 회신 대기 공급사의 기한 연장·규격 문의, 발주서 수령 확인, 납기 변경 요청.
+# 난수는 따로 써서 위에서 만든 구매·기준정보 데이터는 그대로 둔다.
+irng = random.Random(20261209)
+REPLIERS = [("김도윤", "과장"), ("이서준", "대리"), ("박하은", "차장"), ("최지우", "대리"), ("정민재", "부장"), ("강수아", "과장"), ("윤태현", "대리"), ("장예린", "과장")]
+UNREAD_FROM = "2026-12-01"  # 이 뒤에 받은 메일은 아직 안 읽음. 견적 회신은 견적으로 등록했으니 읽음
+
+
+def shifted(when, days=0, hm=None):
+    d = (D(when[:10]) + timedelta(days=days)).isoformat()
+    return at(d, hm) if hm else f"{d} {when[11:]}"
+
+
+def inbound():
+    out = []
+    def reply(m, received, body, attachment=None, read=True):
+        v = next(x for x in B.po if x[0] == m[2])[5]
+        n, t = REPLIERS[int(v[1:]) % len(REPLIERS)]
+        text = (f"VDF디스플레이 {NAME[(m[4], m[3])]} 님께,\n\n{SUP[v]} {n} {t}입니다.\n{body}\n\n"
+                f"{SUP[v]} 영업팀 {n} {t}\n02-{3000 + int(v[1:]) * 37}-{1000 + int(v[1:]) * 211 % 9000}")
+        out.append([m[4], m[1], m[2], m[9], f"{SUP[v]} {n}", f"RE: {m[6]}", text, attachment, received, received[:11] + "17:30:00" if read else None])
+    rfq_lines = lambda rid: [x for x in B.rfql if x[1] == rid]
+    sent = {d[1]: d[6] for d in B.deliv}
+    for m in B.mail:
+        o = next(x for x in B.po if x[0] == m[2])
+        if m[5] == "RFQ":
+            off = next((f for f in B.off if f[2] == m[2]), None)
+            lines = rfq_lines(o[3])
+            if off:
+                got = {l[3]: l for l in B.offl if l[1] == off[1]}
+                rows_ = []
+                for ln in lines:
+                    if ln[2] in got:
+                        g = got[ln[2]]
+                        rows_.append(f"- {ln[5]} {ln[6]} {g[4] // 1000}{ln[9]} × {g[5]:,}원, 납기 {g[7]}")
+                    else:
+                        rows_.append(f"- {ln[5]} {ln[6]}: 당사 취급 품목이 아니어서 이번 견적에서 제외했습니다.")
+                body = (f"요청하신 견적요청 {o[4]} 건 견적서를 첨부와 같이 보내드립니다.\n\n[견적 요약] 견적번호 {off[4]}\n" + "\n".join(rows_)
+                        + f"\n배송비: {off[8]:,}원 / 부가세 별도 / 지급 조건: {off[7]} / 견적 유효기한: {off[5]}\n\n검토 후 회신 부탁드립니다. 감사합니다.")
+                reply(m, off[9], body, f"견적서_{off[4]}.pdf")
+            elif o[10] == "sent":  # 회신 대기: 기한 연장 요청 또는 규격 문의
+                r = next(x for x in B.rfq if x[0] == o[3])
+                ln = lines[0]
+                if irng.random() < 0.5:
+                    body = (f"견적요청 {o[4]} 건 관련하여 제조사 재고를 확인하고 있습니다.\n견적 제출 기한({r[10][:10]})을 "
+                            f"{(D(r[10][:10]) + timedelta(days=2)).isoformat()}까지 연장해 주실 수 있을지 문의드립니다.\n가능하시면 회신 부탁드립니다.")
+                else:
+                    body = (f"견적요청 {o[4]} 건 견적 준비 중 확인할 사항이 있어 연락드립니다.\n{ln[5]} {ln[6]}({ln[7]}) 건은 기존 설비 장착 제품과 같은 사양으로 보면 될까요?\n"
+                            "도면이나 기존 제품 사진을 보내 주시면 호환 여부를 확인해 견적드리겠습니다.")
+                received = shifted(sent[m[1]], 1, f"{irng.choice([9, 10, 13, 15]):02d}:{irng.choice([5, 25, 40]):02d}")
+                reply(m, received, body, read=received < UNREAD_FROM)
+        else:  # 발주서 메일
+            lines = [l for l in B.pol if l[1] == m[2] and l[7] > 0]
+            received = shifted(sent[m[1]], 1, f"{irng.choice([9, 10, 11, 14]):02d}:{irng.choice([0, 15, 35, 50]):02d}")
+            k = irng.random()
+            if k < 0.12 and lines:
+                l = lines[0]
+                body = (f"발주서 {o[2]} 잘 받았습니다.\n다만 {l[5]} {ITEM[l[5]][1]} 건은 제조사 입고가 늦어져 납기를 {l[10]}에서 "
+                        f"{(D(l[10]) + timedelta(days=5)).isoformat()}로 조정 요청드립니다.\n나머지 품목은 예정대로 납품하겠습니다. 양해 부탁드립니다.")
+                reply(m, received, body, read=received < UNREAD_FROM)
+            elif k < 0.75:
+                body = f"발주서 {o[2]} 잘 받았습니다.\n요청하신 납기에 맞춰 {SHIP[m[4]]}로 납품하겠습니다. 주문 확인서를 첨부합니다.\n감사합니다."
+                reply(m, received, body, f"주문확인서_{o[2]}.pdf", read=received < UNREAD_FROM)
+            due = min((l[10] for l in lines), default="")
+            if "2026-11-30" <= due <= "2026-12-08":  # 납품일 아침: 출고 안내와 거래명세서
+                body = (f"발주서 {o[2]} 건 오늘 출고하여 {SHIP[m[4]]}에 오후 중 도착 예정입니다.\n"
+                        "거래명세서를 첨부하니 입고 검수 후 이상이 있으면 알려 주십시오.")
+                reply(m, at(due, "08:" + f"{irng.choice([10, 20, 40])}"), body, f"거래명세서_{o[2]}.pdf", read=due < UNREAD_FROM)
+    out.sort(key=lambda r: (r[8], r[1]))
+    return [("C01", i, *r) for i, r in enumerate(out, 1)]
+
+
 def mail_sql():
     att = [("C01", d[1], d[2], 1, "accepted", d[6]) for d in B.deliv]
-    return "\n".join(["-- 가상 데이터. vdf/make_seed.py 로 만든 것이다. 직접 고치지 말고 생성기를 고쳐 다시 만든다: 발송된 견적요청·발주서 메일.",
+    return "\n".join(["-- 가상 데이터. vdf/make_seed.py 로 만든 것이다. 직접 고치지 말고 생성기를 고쳐 다시 만든다: 발송된 견적요청·발주서 메일과 공급사 회신.",
                       insert("mail_document", ["company_id", "id", "res_id", "author", "plant_code", "template", "subject", "body", "attachment_id", "recipient", "revision", "state"], B.mail),
                       insert("mail_delivery", ["company_id", "message_id", "recipient", "approval_key", "revision", "status"], [d[:6] for d in B.deliv]),
-                      insert("mail_attempt", ["company_id", "message_id", "recipient", "attempt", "outcome", "happened_at"], att)])
+                      insert("mail_attempt", ["company_id", "message_id", "recipient", "attempt", "outcome", "happened_at"], att),
+                      "-- 받은 메일: 공급사 회신. 첨부는 파일 이름만 있다.",
+                      insert("mail_inbound", ["company_id", "id", "plant_code", "reply_to", "res_id", "sender", "sender_name", "subject", "body", "attachment_name", "received_at", "read_at"], inbound())])
 
 
 if __name__ == "__main__":
