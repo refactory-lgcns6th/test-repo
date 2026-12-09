@@ -24,7 +24,7 @@
     <li><b>1</b>이 프로젝트는 무엇인가<span>Ven:Fit과의 관계, 구조</span></li>
     <li><b>2</b>실행하기<span>run.py · 테스트 · Docker · kind + Argo CD</span></li>
     <li><b>3</b>계정 고르기<span>로그인 대신 계정·사번 선택</span></li>
-    <li><b>4</b>VDF디스플레이 화면 쓰기<span>구매요청 → 2단계 승인 → 견적요청서 → 발주, 받은 메일</span></li>
+    <li><b>4</b>VDF디스플레이 화면 쓰기<span>구매요청 → 2단계 승인 → 견적요청서 → 발주, 메일함</span></li>
     <li><b>5</b>도담푸드 화면 쓰기<span>청구품의 → 견적요청 → 발주 → 입고</span></li>
     <li><b>6</b>Ven:Fit 연결<span>외부 API, 워크북 대응, VDF 차이</span></li>
     <li><b>7</b>화면 근거와 문제 해결<span>실제 ERP 출처, 자주 막히는 곳</span></li>
@@ -268,10 +268,15 @@ kind delete cluster --name mock-erp  <span class="c"># 지우기 (DB도 같이 �
 </section>
 
 <section>
-  <h3 style="margin-top:0">4.10 받은 메일: 공급사 회신</h3>
-  <p>구매 담당자와 승인자는 <b>받은 메일</b> 메뉴에서 공급사가 견적요청·발주서 메일에 회신한 것을 봅니다. 최근 것부터 나오고, 제목 아래에 본문 첫 줄이 보입니다. 안 읽은 메일은 제목이 굵고 상태가 <b>안 읽음</b>이며, 열면 읽음으로 바뀝니다. 검색 칸에 문서 번호(<code>RFQ-20261127-001</code> 등)를 넣으면 그 문서의 회신만 남습니다.</p>
-  <figure><div class="crop" style="aspect-ratio:1440/640"><img src="../../images/vdf/g15-inbox-list.png" alt="받은 메일 목록"></div><figcaption><b>그림 4-15</b> 받은 메일 (<code>C01/IC/park</code>). 위의 세 통은 납품일 아침에 온 출고 안내로, 아직 안 읽었습니다.</figcaption></figure>
-  <figure><div class="crop" style="aspect-ratio:1440/680"><img src="../../images/vdf/g16-inbox-detail.png" alt="받은 메일 상세"></div><figcaption><b>그림 4-16</b> 견적 회신 메일. 한 품목은 취급하지 않아 견적에서 뺐다고 적혀 있습니다. 관련 문서를 누르면 그 발송 건으로 갑니다.</figcaption></figure>
+  <h3 style="margin-top:0">4.10 메일함: 받은 메일과 보낸 메일</h3>
+  <p>구매 담당자와 승인자는 <b>메일함</b>에서 <b>받은 메일</b>(공급사 회신)과 <b>보낸 메일</b>(견적요청·발주서 메일, 초안 포함)을 탭으로 나눠 봅니다. 둘 다 최근 것부터 나오고, 검색 칸에 문서 번호(<code>RFQ-20261127-001</code> 등)를 넣으면 그 문서의 메일만 남습니다.</p>
+  <ul>
+    <li><b>받은 메일</b>: 제목 아래에 본문 첫 줄이 보입니다. 안 읽은 메일은 제목이 굵고 상태가 <b>안 읽음</b>이며, 열면 읽음으로 바뀝니다. 상세의 <b>회신한 메일</b>을 누르면 우리가 보낸 원래 메일로, <b>관련 문서</b>를 누르면 그 발송 건·발주로 갑니다.</li>
+    <li><b>보낸 메일</b>: 받는 사람, 종류(견적요청·발주서), 상태(초안·발송 승인·발송됨·닫힘), <b>회신 수</b>를 봅니다. 회신이 0인 메일이 아직 답이 없는 곳입니다. 상세 아래에 받은 회신이 모입니다.</li>
+  </ul>
+  <figure><div class="crop" style="aspect-ratio:1440/640"><img src="../../images/vdf/g15-inbox-list.png" alt="메일함 받은 메일 탭"></div><figcaption><b>그림 4-15</b> 메일함 › 받은 메일 (<code>C01/IC/park</code>). 위의 세 통은 납품일 아침에 온 출고 안내로, 아직 안 읽었습니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/680"><img src="../../images/vdf/g16-inbox-detail.png" alt="받은 메일 상세"></div><figcaption><b>그림 4-16</b> 견적 회신 메일. 한 품목은 취급하지 않아 견적에서 뺐다고 적혀 있습니다.</figcaption></figure>
+  <figure><div class="crop" style="aspect-ratio:1440/790"><img src="../../images/vdf/g17-sent-detail.png" alt="보낸 메일 상세와 회신"></div><figcaption><b>그림 4-17</b> 보낸 발주서 메일과 그 회신 두 통(주문 확인, 출고 안내).</figcaption></figure>
   <div class="box"><p>메일에 적힌 단가는 자동으로 등록되지 않습니다. 회신 견적은 4.6처럼 발송 건의 <b>회신 견적</b> 탭에서 등록합니다. 시연 데이터의 회신은 견적서를 첨부한 견적 회신(일부 품목 제외 포함), 견적 제출 기한 연장·규격 문의, 발주서 수령 확인(주문확인서), 납기 변경 요청, 납품일 출고 안내(거래명세서)입니다. 실제 메일 수신은 없고 첨부는 파일 이름만 있습니다.</p></div>
 </section>
 

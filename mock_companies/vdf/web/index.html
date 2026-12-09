@@ -164,7 +164,7 @@
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
 
 <script>
-const MENUS = { pr: "구매요청", rfq: "견적요청", po: "발주", inbox: "받은 메일", cfg: "기준정보" };
+const MENUS = { pr: "구매요청", rfq: "견적요청", po: "발주", inbox: "메일함", cfg: "기준정보" };
 const PR_STEPS = [["10", "등록"], ["20", "1차 승인(팀장)"], ["30", "2차 승인(구매팀)"]];
 const PR_FLOW = [...PR_STEPS, ["done", "발주 완료"]];  // 화면의 진행 단계: 2차 승인 뒤 잔량이 0 이 되면 발주 완료
 const prStep = pr => pr.status.code === "30" && pr.lines.every(l => l.remaining === 0) ? "done" : pr.status.code;
@@ -274,6 +274,7 @@ async function render() {
     else if (v.rfq) await (v.rfq === "new" ? rfqNew(v) : rfqForm(v));
     else if (v.order) await orderForm(v);
     else if (v.mail) await inboxForm(v);
+    else if (v.sent) await sentForm(v);
     else await { pr: prList, rfq: rfqList, po: orderList, inbox: inboxList, cfg: cfgView }[v.menu](v);
   } catch (e) { fail(e); }
   $("#crumbs").innerHTML = trail.map((x, i) => { const label = esc(x.label || MENUS[x.menu]);
@@ -532,20 +533,42 @@ function mailItem(m) {
   const sent = m.deliveries.some(d => d.status === "accepted"), at = m.attempts.at(-1)?.happened_at;
   const next = me.role !== "buyer" ? "" : m.state === "draft" ? btn("mail-open", "작성 이어서", 0, `data-id="${m.id}"`)
     : m.state === "queued" && !sent ? btn("mail-send", "다시 보내기", 0, `data-id="${m.id}"`) : "";
-  return `<li><b>${m.template === "PO" ? "발주서" : "견적요청"} 메일</b> <span class="badge ${sent ? "accepted" : m.state}">${sent ? "발송됨" : MAIL[m.state] || m.state}</span>
+  return `<li><b>${mailKind(m.template)} 메일</b> ${mailBadge(m)}
     <small>${esc(at || "")}</small><div class="mail"><small>받는 사람 ${esc(m.recipient)} · 버전 ${m.revision}</small><br>${esc(m.subject)}</div>${next}</li>`;
 }
 
-// ---------- 받은 메일: 공급사가 견적요청·발주서 메일에 회신한 것 ----------
+// ---------- 메일함: 받은 메일(공급사 회신)과 보낸 메일(견적요청·발주서) ----------
 const READ = [["unread", "안 읽음"], ["read", "읽음"]];
 const readBadge = m => m.read_at ? '<span class="badge">읽음</span>' : '<span class="badge unread">안 읽음</span>';
+const sentAt = m => m.attempts.at(-1)?.happened_at || "";
+const mailKind = t => t === "PO" ? "발주서" : "견적요청";
+const mailBadge = m => { const sent = m.deliveries.some(d => d.status === "accepted"); return `<span class="badge ${sent ? "accepted" : m.state}">${sent ? "발송됨" : MAIL[m.state] || m.state}</span>`; };
+const preview = body => `<br><small class="muted">${esc(body.split("\n").filter(Boolean)[2] || "")}</small>`;  // 인사·자기소개 다음 줄 미리 보기
 async function inboxList(v) {
-  const all = await api("GET", "/mail/inbox");
-  const rows = all.filter(m => (!v.read || (v.read === "unread") === !m.read_at) && match(v.q, m.sender_name, m.sender, m.subject));
-  searchBox(v, "보낸 사람, 제목, 문서 번호", `<label>상태 <select data-f="read"><option value="">전체</option>${READ.map(([c, l]) => `<option value="${c}" ${v.read === c ? "selected" : ""}>${l}</option>`).join("")}</select></label>`);
-  $("#main").innerHTML = tbar("받은 메일", rows.length) + (rows.length ? listTable([["받은 일시", m => esc(m.received_at.slice(0, 16)), "nw"],
-    ["보낸 사람", m => `${esc(m.sender_name)}<br><small>${esc(m.sender)}</small>`], ["제목", m => `${m.read_at ? esc(m.subject) : `<b>${esc(m.subject)}</b>`}<br><small class="muted">${esc(m.body.split("\n").filter(Boolean)[2] || "")}</small>`],  // 인사·자기소개 다음 줄 미리 보기
-    ["첨부", m => esc(m.attachment_name || "")], ["상태", readBadge]], rows, m => `data-mail="${m.id}"`) : empty("받은 메일이 없습니다."));
+  const [inbox, sent] = await Promise.all([api("GET", "/mail/inbox"), api("GET", "/mail/documents")]);
+  const got = inbox.filter(m => (!v.read || (v.read === "unread") === !m.read_at) && match(v.q, m.sender_name, m.sender, m.subject));
+  const out = sent.filter(m => match(v.q, m.recipient, m.subject)).sort((a, b) => (sentAt(b) || "9").localeCompare(sentAt(a) || "9"));  // 초안(아직 안 보냄)이 맨 위
+  searchBox(v, "보낸 사람·받는 사람, 제목, 문서 번호", `<label>받은 메일 <select data-f="read"><option value="">전체</option>${READ.map(([c, l]) => `<option value="${c}" ${v.read === c ? "selected" : ""}>${l}</option>`).join("")}</select></label>`);
+  $("#main").innerHTML = tabs([
+    [`받은 메일 (${got.length})`, got.length ? listTable([["받은 일시", m => esc(m.received_at.slice(0, 16)), "nw"],
+      ["보낸 사람", m => `${esc(m.sender_name)}<br><small>${esc(m.sender)}</small>`], ["제목", m => `${m.read_at ? esc(m.subject) : `<b>${esc(m.subject)}</b>`}${preview(m.body)}`],
+      ["첨부", m => esc(m.attachment_name || "")], ["상태", readBadge]], got, m => `data-mail="${m.id}"`) : empty("받은 메일이 없습니다.")],
+    [`보낸 메일 (${out.length})`, out.length ? listTable([["보낸 일시", m => esc(sentAt(m).slice(0, 16)) || '<span class="muted">-</span>', "nw"],
+      ["받는 사람", m => esc(m.recipient)], ["종류", m => mailKind(m.template)], ["제목", m => esc(m.subject)], ["상태", mailBadge],
+      ["회신", m => m.replies || '<span class="muted">0</span>', "num"]], out, m => `data-sent="${m.id}"`) : empty("보낸 메일이 없습니다.")],
+  ], v);
+}
+async function sentForm(v) {
+  const m = await api("GET", `/mail/documents/${v.sent}`);
+  const [o, replies] = await Promise.all([api("GET", `/purchase/purchase-orders/${m.order_id}`).catch(() => null), api("GET", `/mail/inbox?order_id=${m.order_id}`)]);
+  const mine = replies.filter(r => r.reply_to === m.id);
+  v.label = m.subject;
+  $("#main").innerHTML = ohead("보낸 메일", esc(m.subject), [], [["받는 사람", esc(m.recipient)], ["보낸 일시", esc(sentAt(m).slice(0, 16)) || "-"],
+      ["관련 문서", o ? `<button type="button" class="link" data-order="${o.order_id}">${esc(o.name)}</button> ${docBadge(o.state)}` : "-"]])
+    + `<div class="sheet">${grp([["종류", `${mailKind(m.template)} 메일`], ["상태", mailBadge(m)], ["보낸 사람", esc(pname(me.plant_code, m.author))], ["버전", m.revision]])}
+    <h2>본문</h2><p class="pre">${esc(m.body)}</p>
+    <h2>회신 (${mine.length})</h2>${mine.length ? listTable([["받은 일시", r => esc(r.received_at.slice(0, 16)), "nw"], ["보낸 사람", r => esc(r.sender_name)],
+      ["내용", r => `${esc(r.subject)}${preview(r.body)}`], ["상태", readBadge]], mine, r => `data-mail="${r.id}"`) : '<p class="muted">아직 회신이 없습니다.</p>'}</div>`;
 }
 async function inboxForm(v) {
   let m = await api("GET", `/mail/inbox/${v.mail}`);
@@ -555,7 +578,7 @@ async function inboxForm(v) {
   const docLink = o && `<button type="button" class="link" data-order="${o.order_id}">${esc(o.name)}</button>`;
   $("#main").innerHTML = ohead("받은 메일", esc(m.subject), [], [["보낸 사람", `${esc(m.sender_name)} <small>${esc(m.sender)}</small>`], ["받은 일시", esc(m.received_at.slice(0, 16))],
       ["관련 문서", o ? `${docLink} ${docBadge(o.state)}` : "-"]])
-    + `<div class="sheet">${grp([["회신한 메일", m.reply_to_subject ? `${m.reply_to_template === "PO" ? "발주서" : "견적요청"} 메일 · ${esc(m.reply_to_subject)}` : "-"],
+    + `<div class="sheet">${grp([["회신한 메일", m.reply_to ? `${mailKind(m.reply_to_template)} 메일 · <button type="button" class="link" data-sent="${m.reply_to}">${esc(m.reply_to_subject)}</button>` : "-"],
       ["첨부", esc(m.attachment_name || "없음")]])}
     <h2>본문</h2><p class="pre">${esc(m.body)}</p></div>`;
 }
@@ -659,8 +682,8 @@ document.addEventListener("change", e => {
 });
 document.addEventListener("click", e => {
   const t = e.target, v = trail.at(-1);
-  const row = t.closest("tr[data-pr], button[data-pr], tr[data-order], button[data-order], tr[data-rfq], button[data-rfq], tr[data-mail]");
-  if (row && !t.closest("button[data-act]")) { const d = row.dataset; return go(d.pr ? { pr: d.pr } : d.rfq ? { rfq: +d.rfq } : d.mail ? { mail: +d.mail } : { order: +d.order }, true); }
+  const row = t.closest("tr[data-pr], button[data-pr], tr[data-order], button[data-order], tr[data-rfq], button[data-rfq], tr[data-mail], tr[data-sent], button[data-sent]");
+  if (row && !t.closest("button[data-act]")) { const d = row.dataset; return go(d.pr ? { pr: d.pr } : d.rfq ? { rfq: +d.rfq } : d.mail ? { mail: +d.mail } : d.sent ? { sent: +d.sent } : { order: +d.order }, true); }
   if (t.closest("[data-back]")) { trail = trail.slice(0, -1); return render(); }
   if (t.closest("button[data-file]")) return download(t.closest("button[data-file]").dataset.file).catch(fail);
   const tab = t.closest("[role=tab]");

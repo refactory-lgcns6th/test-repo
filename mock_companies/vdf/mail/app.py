@@ -49,6 +49,7 @@ def doc_view(c, d: dict) -> dict:
     out["order_id"] = out.pop("res_id")
     out["deliveries"] = rows(c.execute("SELECT recipient, approval_key, revision, status FROM mail_delivery WHERE company_id=? AND message_id=?", (d["company_id"], d["id"])))
     out["attempts"] = rows(c.execute("SELECT recipient, attempt, outcome, happened_at FROM mail_attempt WHERE company_id=? AND message_id=? ORDER BY attempt", (d["company_id"], d["id"])))
+    out["replies"] = c.execute("SELECT COUNT(*) FROM mail_inbound WHERE company_id=? AND reply_to=?", (d["company_id"], d["id"])).fetchone()[0]
     return out
 
 
@@ -110,13 +111,13 @@ def create_draft(req):
 
 @app.route("GET", "/documents")
 def list_docs(req):
-    """RFQ 문서(order_id)별 메일 목록. 직원용 화면에서 쓴다."""
+    """보낸 메일(초안 포함) 목록. 직원용 화면에서 쓴다. order_id 를 주면 그 구매 문서(RFQ 발송 건·발주)의 메일만."""
     user = resolve_user(req)
-    (order_id,) = need(req.query, "order_id")
+    sql, args = "SELECT * FROM mail_document WHERE company_id=? AND plant_code=?", [user.company, user.plant]
+    if "order_id" in req.query:
+        sql += " AND res_id=?"; args.append(int(req.query["order_id"]) if req.query["order_id"].isdigit() else -1)
     with store.read() as c:
-        docs = rows(c.execute("SELECT * FROM mail_document WHERE company_id=? AND plant_code=? AND res_id=? ORDER BY id",
-                              (user.company, user.plant, int(order_id) if order_id.isdigit() else -1)))
-        return [doc_view(c, d) for d in docs]
+        return [doc_view(c, d) for d in rows(c.execute(sql + " ORDER BY id", args))]
 
 
 @app.route("GET", "/documents/{doc_id}")

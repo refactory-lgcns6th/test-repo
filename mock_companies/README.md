@@ -224,7 +224,7 @@ mock_companies/
 | 첨부 내려받기 | `GET /purchase/attachments/{id}` |
 | 견적요청·발주 목록 | `GET /purchase/purchase-orders?state=draft,sent` (`state`는 `draft`·`sent`·`purchase`·`cancel`을 쉼표로) |
 | 메일 초안 → 수정 → 승인 → 발송 | `POST /mail/documents {order_id, template}` (`RFQ` 기본, 발주서는 `PO`), `PUT /mail/documents/{id}`, `POST .../approve {approval_key, revision}`, `POST .../dispatch {outcome}` |
-| 받은 메일 (공급사 회신, 직원 화면만) | `GET /mail/inbox` (최근 것부터, `?order_id=`로 그 문서의 회신만), `GET /mail/inbox/{id}`, `POST /mail/inbox/{id}/read`. 실제 수신은 없고 시연 데이터만 있음 |
+| 메일함 (직원 화면만): 받은 메일 / 보낸 메일 | 받은 메일(공급사 회신) `GET /mail/inbox` (최근 것부터, `?order_id=`로 그 문서의 회신만), `GET /mail/inbox/{id}`, `POST /mail/inbox/{id}/read`. 실제 수신은 없고 시연 데이터만 있음. 보낸 메일 `GET /mail/documents` (`?order_id=` 없으면 사업장 전체, 회신 수 `replies`) |
 | 회신 견적 등록 / 비교 | `POST /purchase/purchase-orders/{id}/offers`, `GET /purchase/purchase-requests/{key}/offers` |
 | **추천 견적 수신** (발주 안 만듦) | `POST /purchase/quote-handoffs` `{request_key, approval_key, selection_reason, offer_ids:[1순위, 2순위]}` 또는 `offer_ids` 대신 견적 내용 `offers:[{supplier, external_number, valid_till, lines:[{request_line, offered_qty, unit_minor, tax_bp, delivery_on}]}]`(견적요청서·회신 견적을 ERP가 만듦). 응답·목록(`GET /purchase/quote-handoffs?request_key=`)에 ERP 접수번호 `receipt_no`(`QH-YYYYMMDD-NNN`) |
 | 회신 견적으로 발주 (ERP 구매 담당자) / 취소 | `POST /purchase/purchase-orders/{id}/award {offer_id, lines:[{order_line, qty, item_code}]}`, `/cancel`. 미등록 자재 줄은 `item_code`가 없으면 409 |
