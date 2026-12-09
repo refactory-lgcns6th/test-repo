@@ -242,5 +242,22 @@ class VdfFlowTest(unittest.TestCase):
         self.assertIn(("V12", 6, 98000, "2026-11-25"), [(r["supplier"], r["qty"], r["unit_minor"], r["delivery_on"]) for r in hist], "시연 데이터의 지난 확정 발주")
 
 
+    def test_9_inbox(self):
+        st, inbox = self.park("GET", "/mail/inbox")
+        self.assertEqual(st, 200, inbox)
+        self.assertGreater(len(inbox), 30, "시연 데이터의 공급사 회신")
+        self.assertEqual(inbox, sorted(inbox, key=lambda m: m["received_at"], reverse=True), "최근 것부터")
+        quote = next(m for m in inbox if m["reply_to_template"] == "RFQ" and m["attachment_name"])
+        self.assertTrue(quote["subject"].startswith("RE: [VDF디스플레이] 견적 요청"))
+        mine = self.park("GET", f"/mail/inbox?order_id={quote['order_id']}")[1]
+        self.assertIn(quote["id"], [m["id"] for m in mine])
+        self.assertTrue(all(m["order_id"] == quote["order_id"] for m in mine))
+        unread = next(m for m in inbox if m["read_at"] is None)
+        st, m = self.park("POST", f"/mail/inbox/{unread['id']}/read", {})
+        self.assertTrue(m["read_at"])
+        self.assertEqual(self.park("POST", f"/mail/inbox/{unread['id']}/read", {})[1]["read_at"], m["read_at"], "처음 읽은 시각 유지")
+        self.assertEqual(self.web("GET", f"/mail/inbox/{unread['id']}", X_Erp_User="C01/PT/lee")[0], 404, "다른 사업장 메일은 안 보인다")
+        self.assertEqual(self.vf_park("GET", "/mail/inbox")[0], 404, "Ven:Fit 대응표 밖 경로")
+
 if __name__ == "__main__":
     unittest.main()

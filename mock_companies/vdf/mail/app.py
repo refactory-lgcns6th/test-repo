@@ -3,6 +3,7 @@
 실제 SMTP 발송은 하지 않는다. dispatch 의 outcome 으로 성공·실패를 흉내 낸다.
 첫 발송이 성공하면 MailDispatched 이벤트로 구매 서비스에 알린다(RFQ 문서 draft → sent).
 구매 서비스가 발주 확정·취소를 알려 오면(PurchaseOrderAwarded/Confirmed/Cancelled) 그 문서의 견적요청(RFQ) 메일을 closed 로 닫는다.
+공급사가 회신한 메일은 받은 메일(/inbox)로 본다. 실제 수신은 없고 시연 데이터만 있다.
 발주서(PO) 메일은 발주가 확정된 문서에만 쓴다. 견적요청 본문({rfq})은 구매 서비스가 RFQ 작성 정책대로 만들어 준다.
 """
 import base64
@@ -194,3 +195,43 @@ def dispatch(req):
             emit(c, "vdf.mail.events", "MailDispatched", d["res_id"],
                  {"company": user.company, "plant": user.plant, "login": user.login, "order_id": d["res_id"], "message_id": d["id"]})
         return doc_view(c, load_doc(c, user, req.params["doc_id"]))
+
+
+INBOX = ("SELECT i.id, i.reply_to, d.template AS reply_to_template, d.subject AS reply_to_subject, i.res_id AS order_id, i.sender, i.sender_name, "
+         "i.subject, i.body, i.attachment_name, i.received_at, i.read_at FROM mail_inbound i LEFT JOIN mail_document d ON d.id=i.reply_to "
+         "WHERE i.company_id=? AND i.plant_code=?")
+
+
+@app.route("GET", "/inbox")
+def inbox(req):
+    """받은 메일(공급사 회신), 최근 것부터. order_id 를 주면 그 구매 문서의 회신만."""
+    user = resolve_user(req)
+    sql, args = INBOX, [user.company, user.plant]
+    if "order_id" in req.query:
+        sql += " AND i.res_id=?"; args.append(int(req.query["order_id"]) if req.query["order_id"].isdigit() else -1)
+    with store.read() as c:
+        return rows(c.execute(sql + " ORDER BY i.received_at DESC, i.id DESC", args))
+
+
+def load_inbound(c, user, mail_id: str) -> dict:
+    m = one(c.execute(INBOX + " AND i.id=?", (user.company, user.plant, int(mail_id) if mail_id.isdigit() else -1)))
+    if not m:
+        raise HttpError(404, "받은 메일을 찾을 수 없습니다.")
+    return m
+
+
+@app.route("GET", "/inbox/{mail_id}")
+def get_inbound(req):
+    user = resolve_user(req)
+    with store.read() as c:
+        return load_inbound(c, user, req.params["mail_id"])
+
+
+@app.route("POST", "/inbox/{mail_id}/read")
+def read_inbound(req):
+    """읽음 표시. 이미 읽은 메일은 처음 읽은 시각을 그대로 둔다."""
+    user = resolve_user(req)
+    with store.write() as c:
+        m = load_inbound(c, user, req.params["mail_id"])
+        c.execute("UPDATE mail_inbound SET read_at=CURRENT_TIMESTAMP WHERE id=? AND read_at IS NULL", (m["id"],))
+        return load_inbound(c, user, req.params["mail_id"])
