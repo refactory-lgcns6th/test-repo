@@ -68,6 +68,48 @@
   .badge.draft, .badge.s10 { color: var(--warn); } .badge.s20, .badge.sent, .badge.queued { color: var(--info); }
   .badge.purchase, .badge.s30, .badge.accepted { color: var(--ok); } .badge.urgent { color: var(--bad); }
   .badge.unread { color: var(--p); font-weight: 600; }
+  /* 메일함: 네이버 메일·Gmail 배치 */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .mailbox { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .folders { display: flex; flex-direction: column; gap: 2px; }
+  .folders button { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 0; border-radius: 0 18px 18px 0; background: none; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
+  .folders button:hover { background: var(--hover); }
+  .folders button[aria-current="page"] { background: color-mix(in srgb, var(--p) 10%, #fff); color: var(--p); font-weight: 600; }
+  .folders b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .mlist { background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .mbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .mbar h2 { margin: 0; color: var(--ink); font-size: 15px; } .mbar > span { display: flex; align-items: center; gap: 16px; }
+  .mbar label { display: flex; align-items: center; gap: 6px; } .mbar select { min-height: 30px; }
+  .mrow { display: grid; grid-template-columns: 8px 210px minmax(0, 1fr) 16px 72px; gap: 12px; align-items: center; width: 100%; height: 44px; padding: 0 16px;
+    border: 0; border-bottom: 1px solid var(--line); background: #fff; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+  .mrow:last-child { border-bottom: 0; } .mrow:hover { background: var(--hover); }
+  .mrow .nm, .mrow .line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mrow .line small, .mrow .nm small { color: var(--muted); font-size: 13px; font-weight: 400; }
+  .mrow .dot { width: 8px; height: 8px; border-radius: 9999px; } .mrow.unread .dot { background: var(--p); }
+  .mrow.unread .nm, .mrow.unread .line { font-weight: 600; }
+  .mrow .clip { display: flex; color: var(--muted); }
+  .mrow time { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; } .mrow.unread time { color: var(--ink); font-weight: 600; }
+  .mrow em.draft { color: var(--bad); font-style: normal; }
+  .mempty { margin: 0; padding: 48px 16px; color: var(--muted); text-align: center; }
+  .pager { display: flex; justify-content: center; gap: 4px; margin-top: 16px; font-variant-numeric: tabular-nums; }
+  .pager button { min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--ink); cursor: pointer; }
+  .pager button:hover:not(:disabled) { background: var(--hover); }
+  .pager button[aria-current="page"] { border-color: var(--p); color: var(--p); font-weight: 600; }
+  .pager button:disabled { color: var(--line-2); cursor: default; }
+  .mread { padding: 20px 28px 28px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+  .mread h1 { margin: 12px 0 20px; font-size: 22px; font-weight: 500; }
+  .mlabel { margin-left: 6px; padding: 2px 6px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 500; vertical-align: middle; }
+  .mfrom { display: flex; align-items: flex-start; gap: 12px; } .mfrom > div { flex: 1; } .mfrom small { color: var(--muted); } .mfrom time { color: var(--muted); font-size: 13px; }
+  .ava { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 9999px; background: #E6E8EC; color: var(--ink); font-weight: 600; }
+  .mread .mbody { margin: 20px 0 20px 48px; line-height: 1.7; }
+  .att { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 20px 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; }
+  .att span { color: var(--ink); }
+  .mref { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0 0 0 48px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; }
+  .mref div { display: flex; gap: 10px; } .mref dt { color: var(--muted); } .mref dd { margin: 0; }
+  .mthread { margin: 28px 0 8px 48px; font-size: 14px; }
+  .mcard { grid-template-columns: 28px 160px minmax(0, 1fr) 72px; margin-left: 48px; width: calc(100% - 48px); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; }
+  .mcard:last-child { border-bottom: 1px solid var(--line); }
+  .mcard .ava { width: 28px; height: 28px; font-size: 12px; }
   .badge.live { color: var(--p); font-weight: 600; animation: live 2.4s ease-in-out infinite; }  /* 진행 중인 문서: 상세의 진행 단계와 같은 마젠타 깜빡임 */
   .tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   .tiles button { width: 176px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); text-align: left; cursor: pointer; }
@@ -142,7 +184,8 @@
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   @media (max-width: 1024px) { .form { grid-template-columns: 1fr; } .navbar { overflow-x: auto; } .ctx { display: none; }
-    .app { margin-right: 16px; } .navbar nav button { padding: 0 10px; } .who { margin-left: auto; } .who span { display: none; } .who select { max-width: 160px; } }
+    .app { margin-right: 16px; } .navbar nav button { padding: 0 10px; } .who { margin-left: auto; } .who span { display: none; } .who select { max-width: 160px; }
+    .mailbox { grid-template-columns: 1fr; } .folders { flex-direction: row; } .mrow { grid-template-columns: 8px 120px minmax(0, 1fr) 64px; } .mrow .clip { display: none; } }
   @media print {
     .navbar, .cp, .chatter, [role="tablist"], #toast, .alert, .noprint { display: none !important; }
     body { background: #fff; } main { padding: 0; } .ohead { margin: 0 0 12px; padding: 0; border: 0; } .ohead-acts { display: none; } .form { display: block; } .sheet { border: 0; }
@@ -537,50 +580,82 @@ function mailItem(m) {
     <small>${esc(at || "")}</small><div class="mail"><small>받는 사람 ${esc(m.recipient)} · 버전 ${m.revision}</small><br>${esc(m.subject)}</div>${next}</li>`;
 }
 
-// ---------- 메일함: 받은 메일(공급사 회신)과 보낸 메일(견적요청·발주서) ----------
+// ---------- 메일함: 네이버 메일·Gmail 배치. 왼쪽 메일함 목록, 한 줄짜리 메일 목록, 아래 쪽 번호, 읽기 화면 ----------
 const READ = [["unread", "안 읽음"], ["read", "읽음"]];
-const readBadge = m => m.read_at ? '<span class="badge">읽음</span>' : '<span class="badge unread">안 읽음</span>';
+const SIZES = [10, 20, 30, 50];
+const BOXES = [["in", "받은 메일함"], ["sent", "보낸 메일함"], ["draft", "임시 보관함"]];
 const sentAt = m => m.attempts.at(-1)?.happened_at || "";
 const mailKind = t => t === "PO" ? "발주서" : "견적요청";
 const mailBadge = m => { const sent = m.deliveries.some(d => d.status === "accepted"); return `<span class="badge ${sent ? "accepted" : m.state}">${sent ? "발송됨" : MAIL[m.state] || m.state}</span>`; };
-const preview = body => `<br><small class="muted">${esc(body.split("\n").filter(Boolean)[2] || "")}</small>`;  // 인사·자기소개 다음 줄 미리 보기
+const isDraft = m => m.state === "draft";
+const firstLine = (body, skip) => body.split("\n").filter(Boolean)[skip] || "";  // 인사 줄을 건너뛴 본문 미리 보기
+const when = s => { if (!s) return ""; const d = s.slice(0, 10), y = today().slice(0, 4);  // 오늘은 시각, 올해는 월·일, 그 전은 연도까지
+  return d === today() ? s.slice(11, 16) : d.startsWith(y) ? `${+d.slice(5, 7)}월 ${+d.slice(8)}일` : `${d.replaceAll("-", ". ")}.`; };
+const longWhen = s => s ? new Date(s.replace(" ", "T")).toLocaleString("ko-KR", { dateStyle: "medium", timeStyle: "short" }) : "";
+const timeTag = s => `<time datetime="${esc(s)}" title="${esc(longWhen(s))}">${when(s)}</time>`;
+const CLIP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="첨부 있음" role="img"><path d="M21 11.5 12.4 20a5 5 0 0 1-7.1-7.1l8.6-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.5a1.7 1.7 0 0 1-2.4-2.4l7.9-7.8"/></svg>';
+const FILE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+const ava = name => `<span class="ava" aria-hidden="true">${esc((name || "?").slice(0, 1))}</span>`;
+async function mailData() {
+  const [inbox, docs] = await Promise.all([api("GET", "/mail/inbox"), api("GET", "/mail/documents")]);
+  const byTime = (a, b) => (sentAt(b) || b.id).toString().localeCompare((sentAt(a) || a.id).toString());
+  return { in: inbox, sent: docs.filter(m => !isDraft(m)).sort(byTime), draft: docs.filter(isDraft).reverse() };
+}
+const folders = (d, box) => `<nav class="folders" aria-label="메일함">${BOXES.map(([k, l]) => {
+  const n = k === "in" ? d.in.filter(m => !m.read_at).length : k === "draft" ? d.draft.length : 0;  // 받은 메일함은 안 읽은 수, 임시 보관함은 전체 수
+  return `<button type="button" data-box="${k}" ${k === box ? 'aria-current="page"' : ""}><span>${l}</span>${n ? `<b>${n}</b>` : ""}</button>`; }).join("")}</nav>`;
+// 쪽 나누기: size 개씩 잘라 보여 주고 아래에 쪽 번호를 단다. shortcut: 화면에서 자른다(메일 수백 통 규모), 많아지면 API 에 limit·offset 을 연다
+function paged(list, size, page) {
+  const pages = Math.max(1, Math.ceil(list.length / size)), cur = Math.min(page, pages);
+  const from = Math.max(1, Math.min(cur - 2, pages - 4)), nums = Array.from({ length: Math.min(5, pages) }, (_, i) => from + i);
+  const b = (n, label, name) => `<button type="button" data-page="${n}" aria-label="${name || `${n}쪽`}" ${!name && n === cur ? 'aria-current="page"' : ""}
+    ${n < 1 || n > pages || (name && n === cur) ? "disabled" : ""}>${label}</button>`;
+  return [list.slice((cur - 1) * size, cur * size), pages < 2 ? "" : `<nav class="pager" aria-label="쪽 이동">${b(1, "«", "처음")}${b(cur - 1, "‹", "이전")}${nums.map(n => b(n, n)).join("")}${b(cur + 1, "›", "다음")}${b(pages, "»", "마지막")}</nav>`,
+    list.length ? `${(cur - 1) * size + 1}–${Math.min(cur * size, list.length)} / ${list.length}` : "0"];
+}
+const inRow = m => `<button type="button" class="mrow${m.read_at ? "" : " unread"}" data-mail="${m.id}"><span class="dot">${m.read_at ? "" : '<span class="sr">안 읽음</span>'}</span>
+  <span class="nm">${esc(m.sender_name)}</span><span class="line">${esc(m.subject)}<small> - ${esc(firstLine(m.body, 2))}</small></span>
+  <span class="clip">${m.attachment_name ? CLIP : ""}</span>${timeTag(m.received_at)}</button>`;
+const outRow = m => `<button type="button" class="mrow" data-sent="${m.id}"><span class="dot"></span>
+  <span class="nm">${isDraft(m) ? '<em class="draft">임시 보관</em> ' : ""}${esc(m.recipient)}${m.replies ? ` <small>· 회신 ${m.replies}</small>` : ""}</span>
+  <span class="line">${esc(m.subject)}<small> - ${esc(firstLine(m.body, 1))}</small></span><span class="clip"></span>${timeTag(sentAt(m))}</button>`;
 async function inboxList(v) {
-  const [inbox, sent] = await Promise.all([api("GET", "/mail/inbox"), api("GET", "/mail/documents")]);
-  const got = inbox.filter(m => (!v.read || (v.read === "unread") === !m.read_at) && match(v.q, m.sender_name, m.sender, m.subject));
-  const out = sent.filter(m => match(v.q, m.recipient, m.subject)).sort((a, b) => (sentAt(b) || "9").localeCompare(sentAt(a) || "9"));  // 초안(아직 안 보냄)이 맨 위
-  searchBox(v, "보낸 사람·받는 사람, 제목, 문서 번호", `<label>받은 메일 <select data-f="read"><option value="">전체</option>${READ.map(([c, l]) => `<option value="${c}" ${v.read === c ? "selected" : ""}>${l}</option>`).join("")}</select></label>`);
-  $("#main").innerHTML = tabs([
-    [`받은 메일 (${got.length})`, got.length ? listTable([["받은 일시", m => esc(m.received_at.slice(0, 16)), "nw"],
-      ["보낸 사람", m => `${esc(m.sender_name)}<br><small>${esc(m.sender)}</small>`], ["제목", m => `${m.read_at ? esc(m.subject) : `<b>${esc(m.subject)}</b>`}${preview(m.body)}`],
-      ["첨부", m => esc(m.attachment_name || "")], ["상태", readBadge]], got, m => `data-mail="${m.id}"`) : empty("받은 메일이 없습니다.")],
-    [`보낸 메일 (${out.length})`, out.length ? listTable([["보낸 일시", m => esc(sentAt(m).slice(0, 16)) || '<span class="muted">-</span>', "nw"],
-      ["받는 사람", m => esc(m.recipient)], ["종류", m => mailKind(m.template)], ["제목", m => esc(m.subject)], ["상태", mailBadge],
-      ["회신", m => m.replies || '<span class="muted">0</span>', "num"]], out, m => `data-sent="${m.id}"`) : empty("보낸 메일이 없습니다.")],
-  ], v);
+  const d = await mailData(), box = v.box || "in", name = Object.fromEntries(BOXES)[box];
+  const list = d[box].filter(m => (box !== "in" || !v.read || (v.read === "unread") === !m.read_at) && match(v.q, m.sender_name, m.sender, m.recipient, m.subject));
+  const size = +v.size || SIZES[0], key = [box, v.q, v.read, size].join("|");
+  if (v.pkey !== key) { v.pkey = key; v.page = 1; }  // 메일함·검색·필터·개수를 바꾸면 첫 쪽부터
+  const [rows, nav, range] = paged(list, size, v.page);
+  searchBox(v, "보낸 사람·받는 사람, 제목, 문서 번호", box === "in" ? `<label>보기 <select data-f="read"><option value="">전체</option>${READ.map(([c, l]) => `<option value="${c}" ${v.read === c ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : "");
+  $("#main").innerHTML = `<div class="mailbox">${folders(d, box)}<div><section class="mlist" aria-label="${name}">
+    <div class="mbar"><h2>${name} <small>${list.length}</small></h2><span>${range}<label>목록 개수 <select data-mf="size">${SIZES.map(n => `<option value="${n}" ${n === size ? "selected" : ""}>${n}개</option>`).join("")}</select></label></span></div>
+    ${rows.length ? rows.map(box === "in" ? inRow : outRow).join("") : `<p class="mempty">${box === "draft" ? "임시 보관한 메일이 없습니다." : "메일이 없습니다."}</p>`}</section>${nav}</div></div>`;
 }
-async function sentForm(v) {
-  const m = await api("GET", `/mail/documents/${v.sent}`);
-  const [o, replies] = await Promise.all([api("GET", `/purchase/purchase-orders/${m.order_id}`).catch(() => null), api("GET", `/mail/inbox?order_id=${m.order_id}`)]);
-  const mine = replies.filter(r => r.reply_to === m.id);
-  v.label = m.subject;
-  $("#main").innerHTML = ohead("보낸 메일", esc(m.subject), [], [["받는 사람", esc(m.recipient)], ["보낸 일시", esc(sentAt(m).slice(0, 16)) || "-"],
-      ["관련 문서", o ? `<button type="button" class="link" data-order="${o.order_id}">${esc(o.name)}</button> ${docBadge(o.state)}` : "-"]])
-    + `<div class="sheet">${grp([["종류", `${mailKind(m.template)} 메일`], ["상태", mailBadge(m)], ["보낸 사람", esc(pname(me.plant_code, m.author))], ["버전", m.revision]])}
-    <h2>본문</h2><p class="pre">${esc(m.body)}</p>
-    <h2>회신 (${mine.length})</h2>${mine.length ? listTable([["받은 일시", r => esc(r.received_at.slice(0, 16)), "nw"], ["보낸 사람", r => esc(r.sender_name)],
-      ["내용", r => `${esc(r.subject)}${preview(r.body)}`], ["상태", readBadge]], mine, r => `data-mail="${r.id}"`) : '<p class="muted">아직 회신이 없습니다.</p>'}</div>`;
-}
+// 읽기 화면(Gmail): 제목과 종류, 보낸 사람 줄, 본문, 첨부, 관련 문서, 아래에 대화(회신)
+const reader = r => `<article class="mread"><button type="button" class="link" data-back>‹ 목록으로</button>
+  <h1>${esc(r.subject)} <span class="mlabel">${r.kind}</span></h1>
+  <div class="mfrom">${ava(r.name)}<div><b>${esc(r.name)}</b> <small>${r.from}</small><br><small>${r.to}</small></div>${r.at ? `<time datetime="${esc(r.at)}">${longWhen(r.at)}</time>` : ""}</div>
+  <p class="pre mbody">${esc(r.body)}</p>${r.file ? `<div class="att">${FILE}<span>${esc(r.file)}</span></div>` : ""}
+  <dl class="mref">${r.refs.map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join("")}</dl>${r.thread || ""}</article>`;
+const docRef = o => o ? `<button type="button" class="link" data-order="${o.order_id}">${esc(o.name)}</button> ${docBadge(o.state)}` : "-";
 async function inboxForm(v) {
   let m = await api("GET", `/mail/inbox/${v.mail}`);
   if (!m.read_at) m = await api("POST", `/mail/inbox/${v.mail}/read`, {});  // 열면 읽음
-  const o = m.order_id ? await api("GET", `/purchase/purchase-orders/${m.order_id}`).catch(() => null) : null;
+  const [d, o] = await Promise.all([mailData(), m.order_id ? api("GET", `/purchase/purchase-orders/${m.order_id}`).catch(() => null) : null]);
   v.label = m.subject;
-  const docLink = o && `<button type="button" class="link" data-order="${o.order_id}">${esc(o.name)}</button>`;
-  $("#main").innerHTML = ohead("받은 메일", esc(m.subject), [], [["보낸 사람", `${esc(m.sender_name)} <small>${esc(m.sender)}</small>`], ["받은 일시", esc(m.received_at.slice(0, 16))],
-      ["관련 문서", o ? `${docLink} ${docBadge(o.state)}` : "-"]])
-    + `<div class="sheet">${grp([["회신한 메일", m.reply_to ? `${mailKind(m.reply_to_template)} 메일 · <button type="button" class="link" data-sent="${m.reply_to}">${esc(m.reply_to_subject)}</button>` : "-"],
-      ["첨부", esc(m.attachment_name || "없음")]])}
-    <h2>본문</h2><p class="pre">${esc(m.body)}</p></div>`;
+  $("#main").innerHTML = `<div class="mailbox">${folders(d, "in")}${reader({ subject: m.subject, kind: mailKind(m.reply_to_template), name: m.sender_name, from: `&lt;${esc(m.sender)}&gt;`,
+    to: `받는 사람: 나`, at: m.received_at, body: m.body, file: m.attachment_name, refs: [["관련 문서", docRef(o)],
+      ["회신한 메일", m.reply_to ? `<button type="button" class="link" data-sent="${m.reply_to}">${esc(m.reply_to_subject)}</button>` : "-"]] })}</div>`;
+}
+async function sentForm(v) {
+  const m = await api("GET", `/mail/documents/${v.sent}`);
+  const [d, o, replies] = await Promise.all([mailData(), api("GET", `/purchase/purchase-orders/${m.order_id}`).catch(() => null), api("GET", `/mail/inbox?order_id=${m.order_id}`)]);
+  const mine = replies.filter(r => r.reply_to === m.id);
+  const author = person(me.plant_code, m.author);
+  v.label = m.subject;
+  $("#main").innerHTML = `<div class="mailbox">${folders(d, isDraft(m) ? "draft" : "sent")}${reader({ subject: m.subject, kind: mailKind(m.template), name: author?.name || m.author,
+    from: esc(author ? `${author.dept} · ${author.plant_name}` : m.author), to: `받는 사람: ${esc(m.recipient)}`, at: sentAt(m), body: m.body, refs: [["상태", mailBadge(m)], ["관련 문서", docRef(o)]],
+    thread: `<h2 class="mthread">회신 ${mine.length}</h2>${mine.length ? mine.map(r => `<button type="button" class="mrow mcard${r.read_at ? "" : " unread"}" data-mail="${r.id}">${ava(r.sender_name)}
+      <span class="nm">${esc(r.sender_name)}</span><span class="line">${esc(firstLine(r.body, 2))}</span>${timeTag(r.received_at)}</button>`).join("") : '<p class="muted">아직 회신이 없습니다.</p>'}` })}</div>`;
 }
 
 // ---------- 창(dialog): 승인 의견, 공급사 추가, 미등록 자재 지정, 메일 작성 ----------
@@ -677,18 +752,23 @@ $("#who").addEventListener("change", () => switchAccount().catch(fail));
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("tr[tabindex]")) e.target.click(); });
 document.addEventListener("change", e => {
   const t = e.target;
+  if (t.matches("[data-mf]")) { trail.at(-1)[t.dataset.mf] = t.value; render(); }
   if (t.matches("[data-retype]")) { trail.at(-1).type = t.value; render(); }
   if (t.matches("#pr-lines select[name=item]")) t.closest("tr").querySelector(".loose").hidden = !!t.value;
 });
 document.addEventListener("click", e => {
   const t = e.target, v = trail.at(-1);
-  const row = t.closest("tr[data-pr], button[data-pr], tr[data-order], button[data-order], tr[data-rfq], button[data-rfq], tr[data-mail], tr[data-sent], button[data-sent]");
+  const row = t.closest("tr[data-pr], button[data-pr], tr[data-order], button[data-order], tr[data-rfq], button[data-rfq], button[data-mail], button[data-sent]");
   if (row && !t.closest("button[data-act]")) { const d = row.dataset; return go(d.pr ? { pr: d.pr } : d.rfq ? { rfq: +d.rfq } : d.mail ? { mail: +d.mail } : d.sent ? { sent: +d.sent } : { order: +d.order }, true); }
   if (t.closest("[data-back]")) { trail = trail.slice(0, -1); return render(); }
   if (t.closest("button[data-file]")) return download(t.closest("button[data-file]").dataset.file).catch(fail);
   const tab = t.closest("[role=tab]");
   if (tab) { v.tab = +tab.dataset.tab; document.querySelectorAll("[role=tab]").forEach(x => x.setAttribute("aria-selected", x === tab));
     document.querySelectorAll("[role=tabpanel]").forEach((p, i) => p.hidden = i !== v.tab); return; }
+  const pg = t.closest("button[data-page]");
+  if (pg) { v.page = +pg.dataset.page; scrollTo(0, 0); return render(); }
+  const box = t.closest("button[data-box]");
+  if (box) { say(""); return go({ menu: "inbox", box: box.dataset.box }); }
   const tile = t.closest("button[data-tile]");
   if (tile) { v.state = v.state === tile.dataset.tile ? "" : tile.dataset.tile; return render(); }
   const ent = t.closest("button[data-ent]");
