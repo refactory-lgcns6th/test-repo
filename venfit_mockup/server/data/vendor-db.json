@@ -1,0 +1,39 @@
+{
+  "_note": "공통 업체 DB(중앙 서버) 자리에 둔 예시 데이터. 업체·근거·수집일은 가상이다.",
+  "candidates": [
+    {
+      "name": "세라원테크", "email": "sales@cerawon.example", "bizStatus": "계속사업자", "bizCheckedAt": "2026-12-07 10:02",
+      "items": ["MAT-100110"],
+      "evidence": [
+        { "title": "품목 취급", "verdict": "ok", "quote": "알루미나 세라믹 리프트 핀, Ø4–Ø8, 길이 80–150mm 주문 제작", "source": "업체 홈페이지 제품 카탈로그 p.12 · 11월 20일 수집" },
+        { "title": "소재", "verdict": "ok", "quote": "Al₂O₃ 99.5% 소결체", "source": "같은 카탈로그 p.12 · 11월 20일 수집" },
+        { "title": "품질 인증", "verdict": "ok", "quote": "ISO 9001:2015, 유효기간 2027년 3월", "source": "인증기관 공개 DB · 12월 7일 확인" },
+        { "title": "납기 대응", "verdict": "unknown", "quote": "공개 자료에서 찾지 못했어요. 견적요청 회신으로 확인할 수 있어요." }
+      ],
+      "quote": { "unitRate": 1.02, "leadDays": 14, "pay": "납품 후 30일 현금", "moq": 10 }
+    },
+    {
+      "name": "한빛파인세라믹", "email": "biz@hanbit-fc.example", "bizStatus": "계속사업자", "bizCheckedAt": "2026-12-07 10:02",
+      "items": ["MAT-100110"],
+      "evidence": [
+        { "title": "품목 취급", "verdict": "ok", "quote": "알루미나 핀 Ø4–Ø8 주문 제작", "source": "업체 홈페이지 · 11월 18일 수집" },
+        { "title": "소재", "verdict": "ok", "quote": "고순도 알루미나(99.5%)", "source": "업체 홈페이지 · 11월 18일 수집" },
+        { "title": "품질 인증", "verdict": "unknown", "quote": "인증 정보를 찾지 못했어요." }
+      ],
+      "quote": { "unitRate": 0.97, "leadDays": 18, "pay": "월말 마감 익월 60일", "moq": 50 }
+    },
+    {
+      "name": "동진정밀소재", "email": "sales@dongjin-pm.example", "bizStatus": "계속사업자", "bizCheckedAt": "2026-12-07 10:02",
+      "items": ["MAT-100110"],
+      "evidence": [
+        { "title": "품목 취급", "verdict": "unknown", "quote": "카탈로그 1건. 길이 80–100mm만 확인, 120mm 근거는 없어요", "source": "업체 카탈로그 · 11월 12일 수집" }
+      ],
+      "quote": null
+    }
+  ],
+  "terms": {
+    "V14": { "pay": "월말 마감 익월 30일 현금", "moq": 10 },
+    "V16": { "pay": "납품 후 60일 현금", "moq": 30 },
+    "V01": { "pay": "납품 후 30일 현금", "moq": 10 }
+  }
+}
