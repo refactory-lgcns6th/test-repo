@@ -4,6 +4,7 @@ import { ChatScreen } from '../components/ChatScreen'
 import type { SidebarProps } from '../components/Sidebar'
 import { api, stamp } from './api'
 import { BriefList } from './cards'
+import { FlowText } from './FlowText'
 
 // 새 대화 첫 화면: 구매 담당자는 05 브리핑, 요청자는 00-B 모양
 export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (sessionId: string, text: string) => void }) {
@@ -57,10 +58,11 @@ export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (se
       )}
     >
       {home && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 24 }} aria-labelledby="home-title">
+        <section style={{ position: 'relative', isolation: 'isolate', display: 'flex', flexDirection: 'column', gap: 24 }} aria-labelledby="home-title">
+          <div className="home-aurora" aria-hidden="true" />
           <div className="msg-bot-lead" style={{ alignItems: 'center' }}>
             <img src="/brand/mascot/venfit-mascot-a-idle.svg" alt="" />
-            <h2 id="home-title" className="t-greeting" style={{ margin: 0 }}>{home.greeting}</h2>
+            <h2 id="home-title" className="t-greeting" style={{ margin: 0 }}><FlowText text={home.greeting} /></h2>
           </div>
           {home.items.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column' }}>

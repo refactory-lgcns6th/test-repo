@@ -3,6 +3,7 @@ import type { Card as CardData, CardAction } from '../../shared/contract'
 import { IconChevronRight, IconExternal } from '../components/Icons'
 import { Btn, Card, DoneActions, Evidence, KV, Verdict } from '../components/ui'
 import { stamp } from './api'
+import { QuoteBars, SuccessMark } from './Work'
 
 // 상세 패널에 띄울 대상. 내용은 늘 최신 카드에서 다시 그림(카드가 갱신돼도 패널이 따라감)
 export type PanelRef = { cardId: string; key: string }
@@ -193,12 +194,13 @@ export function CardView(p: Props) {
       const hasSrc = c.rows.some((r) => r.source)
       return (
         <Card title={c.title} meta={c.meta} linked={panel?.cardId === c.id}>
+          {c.title.startsWith('견적 비교') && <QuoteBars rows={c.rows} />}
           <div className="tbl-wrap">
             <table className="tbl num">
               <thead><tr>{c.columns.map((h) => <th key={h}>{h}</th>)}{hasSrc && <th>원본</th>}</tr></thead>
               <tbody>
                 {c.rows.map((r, i) => (
-                  <tr key={i}>
+                  <tr key={i} className={i === 0 && c.title.startsWith('견적 비교') ? 'is-best' : undefined}>
                     {r.cells.map((v, j) => <td key={j}>{v}</td>)}
                     {hasSrc && (
                       <td>
@@ -225,6 +227,7 @@ export function CardView(p: Props) {
     case 'result':
       return (
         <Card title={c.title}>
+          {c.tone === 'ok' && <SuccessMark />}
           {c.tone === 'fail' && <p className="t-meta c-danger" style={{ margin: 0, fontWeight: 600 }}>× 실패</p>}
           <KV rows={c.rows.map((r) => [r.label, r.value])} />
           {c.note && <span className="t-caption">{c.note}</span>}

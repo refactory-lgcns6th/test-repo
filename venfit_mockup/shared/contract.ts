@@ -20,6 +20,7 @@ export type SessionSummary = {
   noticeText?: string // '회신 2'
   prKey?: string
   archived?: boolean // 보관함으로 옮긴 세션. 목록에서는 '보관함' 묶음에만 보임
+  stage?: { steps: string[]; at: number } // 구매 진행 단계. at은 끝낸 마지막 단계 번호(-1이면 시작 전)
 }
 
 export type Mascot = 'idle' | 'thinking' | 'working' | 'awaiting-approval' | 'completed' | 'needs-review' | 'error'
@@ -98,8 +99,12 @@ export type ChatMessage = {
   next?: { question: string; actions: string[] } // 버튼을 누르면 그 문장을 보냄. 첫 버튼이 추천
   chips?: string[] // 입력창 위 추천 칩, 자동완성 후보
   mascot?: Mascot
+  trace?: TraceStep[] // 이 답을 만들며 에이전트가 한 일(도구 호출 순서)
+  took?: number // 답을 만드는 데 걸린 시간(ms)
   at: string // ISO
 }
+
+export type TraceStep = { text: string; ms: number }
 
 export type Session = SessionSummary & { messages: ChatMessage[] }
 

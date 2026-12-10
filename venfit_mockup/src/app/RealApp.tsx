@@ -4,6 +4,7 @@ import type { SidebarProps } from '../components/Sidebar'
 import { api, getUserId, isToday, logout, setUserId } from './api'
 import { Conversation } from './Conversation'
 import { Home } from './Home'
+import { Toasts, type Toast } from './Work'
 
 const roleName = { requester: '요청자', buyer: '구매 담당자' } as const
 
@@ -50,6 +51,23 @@ function Workspace({ sessionId }: { sessionId?: string }) {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const pending = useRef<{ id: string; text: string } | null>(null)
 
+  // 업체 회신이 새로 붙으면(목록 폴링으로 알게 됨) 오른쪽 위 알림. 처음 불러올 때는 띄우지 않음
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const seen = useRef<Map<string, string> | null>(null)
+  useEffect(() => {
+    const now = new Map(sessions.map((s) => [s.id, s.notice === 'reply' ? s.noticeText ?? '회신' : '']))
+    if (seen.current) {
+      const fresh = sessions.filter((s) => now.get(s.id) && now.get(s.id) !== seen.current!.get(s.id))
+        .map((s) => ({ id: `${s.id}-${now.get(s.id)}`, title: '업체 회신이 도착했어요', text: `${s.title} · ${s.noticeText ?? ''}`, href: `#/c/${encodeURIComponent(s.id)}` }))
+      if (fresh.length) {
+        setToasts((t) => [...t, ...fresh])
+        fresh.forEach((f) => setTimeout(() => setToasts((t) => t.filter((x) => x.id !== f.id)), 7000))
+      }
+    }
+    if (sessions.length) seen.current = now
+  }, [sessions])
+  const closeToast = (id: string) => setToasts((t) => t.filter((x) => x.id !== id))
+
   const refresh = useCallback(() => { api.sessions().then(setSessions).catch(() => {}) }, [])
 
   useEffect(() => {
@@ -86,16 +104,17 @@ function Workspace({ sessionId }: { sessionId?: string }) {
     newChatHref: '#/home',
   }
 
+  const toastLayer = <Toasts items={toasts} onClose={closeToast} />
   if (!sessionId) {
     return (
-      <Home
+      <>{toastLayer}<Home
         sidebar={sidebar}
         onStart={(id, text) => { pending.current = { id, text }; refresh(); location.hash = `#/c/${encodeURIComponent(id)}` }}
-      />
+      /></>
     )
   }
   return (
-    <Conversation
+    <>{toastLayer}<Conversation
       key={sessionId}
       id={sessionId}
       role={me?.role}
@@ -109,7 +128,7 @@ function Workspace({ sessionId }: { sessionId?: string }) {
       }}
       onSummary={onSummary}
       refresh={refresh}
-    />
+    /></>
   )
 }
 

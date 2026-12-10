@@ -8,9 +8,10 @@ export function UserMsg({ children }: { children: ReactNode }) {
 }
 
 // 벤핏 응답: 말풍선 없이 본문 → 카드 → 다음 할 일 → 시각 (FEPART 6.2)
-export function BotMsg({ lead, mascot = 'idle', time, children }: { lead: ReactNode; mascot?: MascotState; time?: string; children?: ReactNode }) {
+export function BotMsg({ pre, lead, mascot = 'idle', time, children }: { pre?: ReactNode; lead: ReactNode; mascot?: MascotState; time?: string; children?: ReactNode }) {
   return (
     <article className="msg-bot">
+      {pre}
       <div className="msg-bot-lead">
         <img src={`/brand/mascot/venfit-mascot-a-${mascot}.svg`} alt="" />
         <p className="t-body">{lead}</p>

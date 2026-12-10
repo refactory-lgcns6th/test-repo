@@ -34,11 +34,12 @@ type Props = {
   onPanelShownChange?: (open: boolean) => void
   onSend?: (text: string) => void // 실제 앱: 칩·입력창 문장을 화면이 받아 보냄
   above?: ReactNode // 실제 앱: 입력창 위 한 줄 안내
+  top?: ReactNode // 실제 앱: 헤더 아래 구매 진행 단계
 }
 
 const panelQueryClosed = () => new URLSearchParams(location.hash.split('?')[1] ?? '').get('panel') === '0'
 
-export function ChatScreen({ sidebar, title, workMenu = true, headerRight, children, chips = [], predictions = [], initialTyped, note = '메일 발송과 ERP 전송은 승인한 뒤에만 실행돼요.', attach = true, panel, panelOpen = true, composerDisabled, center, placeholder, panelOpenLabel, panelShown, onPanelShownChange, onSend, above }: Props) {
+export function ChatScreen({ sidebar, title, workMenu = true, headerRight, children, chips = [], predictions = [], initialTyped, note = '메일 발송과 ERP 전송은 승인한 뒤에만 실행돼요.', attach = true, panel, panelOpen = true, composerDisabled, center, placeholder, panelOpenLabel, panelShown, onPanelShownChange, onSend, above, top }: Props) {
   const [sent, setSent] = useState<string[]>([])
   const [menu, setMenu] = useState(false)
   const [side, setSide] = useState(false)
@@ -69,6 +70,7 @@ export function ChatScreen({ sidebar, title, workMenu = true, headerRight, child
             {panel && !showPanel && <button type="button" className="btn btn-text" onClick={() => setShowPanel(true)}>{panelOpenLabel ?? `${panel.title} 열기`}</button>}
           </div>
         </header>
+        {top && <div className="shell-top">{top}</div>}
         <div className="shell-scroll" style={center ? { display: 'flex', flexDirection: 'column', justifyContent: 'center' } : undefined}>
           <div className="shell-column" style={center ? { width: '100%' } : undefined}>
             {children}
@@ -81,8 +83,8 @@ export function ChatScreen({ sidebar, title, workMenu = true, headerRight, child
             {chips.length > 0 && (
               <div className="chips" aria-label="추천 대화">
                 {chips.slice(0, 3).map((c) => typeof c === 'string'
-                  ? <button key={c} type="button" className="chip" disabled={onSend && composerDisabled} onClick={() => send(c)}>{c}</button>
-                  : <a key={c.label} className="chip" href={c.href}>{c.label}</a>)}
+                  ? <button key={c} type="button" className="chip" disabled={onSend && composerDisabled} onClick={() => send(c)}><span className="chip-lens" aria-hidden="true" />{c}</button>
+                  : <a key={c.label} className="chip" href={c.href}><span className="chip-lens" aria-hidden="true" />{c.label}</a>)}
               </div>
             )}
             <Composer predictions={preds} ghostWhenEmpty={predictions.length > 0} placeholder={placeholder} initialTyped={initialTyped} attach={attach} disabled={composerDisabled} onSend={send} />

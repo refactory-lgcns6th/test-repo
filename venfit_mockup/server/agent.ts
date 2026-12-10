@@ -147,7 +147,7 @@ export const tools: Record<string, Tool> = {
       const { line } = await prLine(c.user, request_key, line_no)
       const suppliers = await vdf.suppliers(c.user)
       for (const v of vendors as string[]) {
-        const sup = suppliers.find((s) => s.code === v)
+        const sup = suppliers.find((s) => s.code === v || s.name === v) // 모델이 코드 대신 이름을 줄 때도 찾음
         const db = vendorDb.candidates.find((x: any) => x.name === v)
         if (!sup && !db) continue
         const name = sup?.name ?? db.name
@@ -205,7 +205,7 @@ export const tools: Record<string, Tool> = {
     def: { name: 'prepare_erp_handoff', description: 'ERP로 보낼 최종 견적 묶음 승인 카드를 만든다. ERP에 등록된 업체(V로 시작하는 코드)의 받은 견적만, 추천 순서대로.', input_schema: obj({ request_key: str('PR 번호'), line_no: num('품목행'), vendors: strs('업체 코드, 추천 순서대로'), reason: str('추천 사유, 비교표 숫자 그대로') }) },
     run: async (i, c) => {
       const { pr, line } = await prLine(c.user, i.request_key, i.line_no)
-      const picked = (i.vendors as string[]).map((v) => quotes().find((q) => q.vendor === v && q.requestKey === pr.request_key && q.lineNo === line.line_no)).filter(Boolean) as ReturnType<typeof quotes>
+      const picked = (i.vendors as string[]).map((v) => quotes().find((q) => (q.vendor === v || q.vendorName === v) && q.requestKey === pr.request_key && q.lineNo === line.line_no)).filter(Boolean) as ReturnType<typeof quotes>
       if (!picked.length) return { error: '받은 견적 중 ERP 등록 업체가 없어요.' }
       const id = newId('c')
       const top = picked[0]
@@ -284,6 +284,16 @@ function system(user: User) {
 마지막 답은 정해진 JSON 형식으로만 쓴다.`
 }
 
+// 진행 문구에 무엇을 보고 있는지 붙임. 예: '업체 후보와 근거 찾는 중 · PR-1043 10행'
+function stepLabel(status: string, input: any) {
+  const key = input?.request_key ?? input?.key
+  const what = key ? `${key}${input?.line_no ? ` ${input.line_no}행` : ''}`
+    : input?.query ? `'${input.query}'`
+    : Array.isArray(input?.keywords) ? input.keywords.slice(0, 3).join('·')
+    : Array.isArray(input?.vendors) ? `${input.vendors.length}곳` : ''
+  return what ? `${status} · ${what}` : status
+}
+
 // ---------- 한 턴 실행 ----------
 export async function runTurn(user: User, s: StoredSession, text: string, emit: Emit) {
   const ctx: Ctx = { user, s, cards: [], emit }
@@ -298,6 +308,8 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
   s.api.push({ role: 'user', content: [...notes, state + text].join('\n') })
   const allowed = Object.values(tools).filter((t) => t.roles.includes(user.role))
   let calls = 0
+  const trace: { text: string; ms: number }[] = []
+  const began = Date.now()
   let final: any
   try {
     for (;;) {
@@ -328,7 +340,9 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
       for (const u of uses) {
         calls++
         const tool = allowed.find((t) => t.def.name === u.name)
-        emit({ type: 'status', text: tool?.status ?? '처리 중' })
+        const label = stepLabel(tool?.status ?? '처리 중', u.input)
+        emit({ type: 'status', text: label })
+        const t0 = Date.now()
         let out: unknown
         let isError = false
         if (!tool) { out = '이 사용자 역할로는 쓸 수 없는 도구예요.'; isError = true }
@@ -336,6 +350,7 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
         else {
           try { out = await tool.run(u.input, ctx) } catch (e) { isError = true; out = e instanceof ErpError ? `ERP 오류: ${e.message}` : String(e) }
         }
+        trace.push({ text: label.replace(/ 중$/, ''), ms: Date.now() - t0 })
         results.push({ type: 'tool_result', tool_use_id: u.id, content: typeof out === 'string' ? out : JSON.stringify(out), is_error: isError })
       }
       if (calls >= MAX_TOOL_CALLS && !ctx.cards.some((c) => c.type === 'human_check')) ctx.cards.push(humanCheck(ctx.s.title, `도구 호출이 상한 ${MAX_TOOL_CALLS}회에 닿았어요`, '아래 답에 정리했어요'))
@@ -354,6 +369,7 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
     role: 'assistant', text: final.text ?? '', cards: ctx.cards, mascot: (final.mascot as Mascot) ?? 'idle',
     next: final.next_question && final.next_actions?.length ? { question: final.next_question, actions: final.next_actions.slice(0, 3) } : undefined,
     chips: (final.chips ?? []).slice(0, 3),
+    trace: trace.length ? trace : undefined, took: Date.now() - began,
   }
   emit({ type: 'message', message: addMessage(s, m) })
   emit({ type: 'session', session: summary(s) })

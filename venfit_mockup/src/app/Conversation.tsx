@@ -6,6 +6,7 @@ import { BotMsg, NextStep, UserMsg } from '../components/ui'
 import { api, hhmm } from './api'
 import { CardView, panelFor, type PanelRef } from './cards'
 import { FlowText } from './FlowText'
+import { StageBar, TraceSummary, WorkLive } from './Work'
 
 type Props = {
   id: string
@@ -26,7 +27,7 @@ const pre = (text: string) => <span style={{ whiteSpace: 'pre-line' }}>{text}</s
 export function Conversation({ id, role, sidebar, stampFromList, takePending, onSummary, refresh }: Props) {
   const [session, setSession] = useState<Session | null>(null)
   const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState('')
+  const [steps, setSteps] = useState<string[]>([]) // 이번 답을 만드는 동안 받은 진행 문구
   const [panel, setPanel] = useState<PanelRef | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
@@ -45,7 +46,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const fail = (text: string) => append(local('assistant', text, 'error'))
 
   const onEvent = (e: StreamEvent) => {
-    if (e.type === 'status') setStatus(e.text)
+    if (e.type === 'status') setSteps((s) => (s[s.length - 1] === e.text ? s : [...s, e.text]))
     else if (e.type === 'error') fail(e.text)
     else if (e.type === 'message') {
       if (e.message.role === 'assistant') fresh.current.add(e.message.id)
@@ -70,11 +71,10 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const run = async (go: () => Promise<void>) => {
     busyRef.current = true
     setBusy(true)
-    setStatus('')
+    setSteps([])
     try { await go() } catch (err) { fail((err as Error).message) }
     busyRef.current = false
     setBusy(false)
-    setStatus('')
   }
 
   const send = (text: string) => {
@@ -138,15 +138,17 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       panel={panelSpec ?? undefined}
       panelShown={!!panelSpec}
       onPanelShownChange={(open) => { if (!open) setPanel(null) }}
+      top={session?.stage ? <StageBar stage={session.stage} /> : undefined}
     >
       {msgs.map((m) => {
         if (m.role === 'user') return <UserMsg key={m.id}>{pre(m.text)}</UserMsg>
         if (m.role === 'event') return <p key={m.id} className="t-caption" style={{ margin: 0, textAlign: 'center' }}>{m.text}</p>
         const flowing = fresh.current.has(m.id) && !flowed.has(m.id)
         const lead = fresh.current.has(m.id) ? <FlowText text={m.text} onTick={follow} onDone={() => { setFlowed((f) => new Set(f).add(m.id)); requestAnimationFrame(() => toBottom()) }} /> : pre(m.text)
-        if (flowing) return <BotMsg key={m.id} lead={lead} mascot={m.mascot} />
+        const pre_ = m.trace ? <TraceSummary trace={m.trace} took={m.took} /> : undefined
+        if (flowing) return <BotMsg key={m.id} pre={pre_} lead={lead} mascot={m.mascot} />
         return (
-          <BotMsg key={m.id} lead={lead} mascot={m.mascot} time={m.at ? hhmm(m.at) : undefined}>
+          <BotMsg key={m.id} pre={pre_} lead={lead} mascot={m.mascot} time={m.at ? hhmm(m.at) : undefined}>
             {m.cards.map((c) => (
               <CardView key={c.id} card={c} busy={busy} panel={panel} onAct={act} onSend={send} onPanel={setPanel} />
             ))}
@@ -157,7 +159,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
         )
       })}
       <div ref={end} aria-live="polite">
-        {busy && <div className="is-thinking"><BotMsg lead={status ? status.replace(/(…|\.\.\.)?$/, '…') : '생각하는 중…'} mascot="thinking" /></div>}
+        {busy && <WorkLive steps={steps} />}
       </div>
     </ChatScreen>
   )

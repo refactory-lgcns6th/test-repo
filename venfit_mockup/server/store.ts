@@ -62,7 +62,28 @@ export const now = () => new Date().toISOString()
 
 export function summary(s: StoredSession): SessionSummary {
   const { id, title, updatedAt, notice, noticeText, prKey, archived } = s
-  return { id, title, updatedAt, notice, noticeText, prKey, archived }
+  return { id, title, updatedAt, notice, noticeText, prKey, archived, stage: stageOf(s) }
+}
+
+// 대화에 나온 카드와 발송함으로 구매 진행 단계를 셈. 구매 담당 흐름과 요청자 흐름이 다름
+function stageOf(s: StoredSession): SessionSummary['stage'] {
+  const cards = s.messages.flatMap((m) => m.cards)
+  const has = (f: (c: Card) => boolean) => cards.some(f)
+  const sent = db.outbox.filter((o) => o.sessionId === s.id)
+  if (has((c) => ['vendors', 'mail', 'bundle'].includes(c.type))) {
+    const done = [
+      has((c) => c.type === 'vendors'),
+      sent.length > 0,
+      sent.some((o) => o.replyAt),
+      has((c) => c.type === 'table' && c.title.startsWith('견적 비교')),
+      has((c) => c.type === 'result' && c.tone === 'ok'),
+    ]
+    return { steps: ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송'], at: done.lastIndexOf(true) }
+  }
+  if (has((c) => c.type === 'kv' || c.type === 'erp_item')) {
+    const done = [true, !!s.prKey]
+    return { steps: ['요청 정리', 'ERP 등록', '구매팀 진행'], at: done.lastIndexOf(true) }
+  }
 }
 
 export const sessionsOf = (owner: string) => db.sessions.filter((s) => s.owner === owner).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
