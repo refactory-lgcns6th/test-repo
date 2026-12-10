@@ -31,16 +31,16 @@ export function Menu({ label, onClose, style, children }: Props) {
   )
 }
 
-export function SessionMenu({ onClose, prLinked, style }: { onClose: () => void; prLinked: boolean; style?: React.CSSProperties }) {
+export function SessionMenu({ onClose, prLinked, style, archived, onArchive }: { onClose: () => void; prLinked: boolean; style?: React.CSSProperties; archived?: boolean; onArchive?: () => void }) {
   return (
     <Menu label="세션 메뉴" onClose={onClose} style={style}>
       <button role="menuitem" disabled={!prLinked} onClick={onClose}>ERP에서 PR 열기</button>
       <button role="menuitem" disabled={!prLinked} onClick={onClose}>구매요청 번호 복사</button>
       <button role="menuitem" onClick={onClose}>세션 이름 변경</button>
       <button role="menuitem" onClick={onClose}>세션 고정</button>
-      <button role="menuitem" onClick={onClose}>세션 보관</button>
+      <button role="menuitem" onClick={() => { onClose(); onArchive?.() }}>{archived ? '보관 해제' : '세션 보관'}</button>
       <button role="menuitem" className="danger" onClick={onClose}>세션 삭제</button>
-      <p className="menu-note t-caption" style={{ margin: 0 }}>세션 변경 기능은 FE 연결이 필요해요.</p>
+      <p className="menu-note t-caption" style={{ margin: 0 }}>{onArchive ? '보관한 세션은 목록 아래 보관함에 있어요.' : '세션 변경 기능은 FE 연결이 필요해요.'}</p>
     </Menu>
   )
 }

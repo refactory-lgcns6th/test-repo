@@ -16,7 +16,8 @@
   --color-accent-pressed: #344D70;
   --color-navigation-hover: #E8EFF8;
   --color-navigation-selected: #DDE8FA;
-  --color-glass-canvas: #E2EAF6;
+  --color-glass-canvas: #D3DCEA; /* 채도 낮춘 회청색 */
+  --color-glass-canvas-mid: #ECF0F6;
   --color-glass-surface: #FFFFFFD1;
   --color-accent-subtle: #ECEAE3;
   --color-on-accent: #FFFFFF;
@@ -26,6 +27,11 @@
   --color-notice-reply: #304E79;        /* 6.1 회신 알림 점·글자 */
   --color-notice-wait-dot: #DD770A;     /* 6.1 승인 대기 점 */
   --color-notice-wait-text: #714700;    /* 6.1 승인 대기 글자 */
+  /* 사용자 말풍선은 아래 --color-user-bubble* */
+  --color-text-placeholder: #A9AEB8; /* 입력창 예시·자동완성 고스트 */
+  --color-user-bubble: #F1F6FD; /* 진해진 파랑 바탕 위에서 한 단계 밝게 떠 보이게 */
+  --color-user-bubble-border: #C6D6EF;
+  --color-user-bubble-text: #1A2B47;
   --color-choice-bg: #E8EFF9;           /* 6.4 conversation choice */
   --color-choice-border: #B8C9DF;
   --color-choice-text: #263B58;
@@ -55,5 +61,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+  * { transition-duration: 0ms !important; animation-duration: 0ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; }
 }

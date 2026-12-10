@@ -69,13 +69,19 @@ function Workspace({ sessionId }: { sessionId?: string }) {
   }, [])
 
   const sorted = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const row = (s: SessionSummary) => ({ id: s.id, title: s.title || '새 대화', href: `#/c/${encodeURIComponent(s.id)}`, notice: s.notice, noticeText: s.noticeText, current: s.id === sessionId, prLinked: !!s.prKey })
+  const archive = (s: SessionSummary) => api.archive(s.id, !s.archived).then((sum) => {
+    onSummary(sum)
+    if (sum.archived && s.id === sessionId) location.hash = '#/home' // 보고 있던 세션을 보관하면 첫 화면으로
+  }).catch(() => {})
+  const row = (s: SessionSummary) => ({ id: s.id, title: s.title || '새 대화', href: `#/c/${encodeURIComponent(s.id)}`, notice: s.notice, noticeText: s.noticeText, current: s.id === sessionId, prLinked: !!s.prKey, archived: s.archived, onArchive: () => archive(s) })
+  const live = sorted.filter((s) => !s.archived)
   const sidebar: SidebarProps = {
     user: me ?? { name: '', dept: '' },
     onLogout: logout,
     logo: { href: '#/home', label: 'Ven:Fit 새 대화로' },
-    today: sorted.filter((s) => isToday(s.updatedAt)).map(row),
-    past: sorted.filter((s) => !isToday(s.updatedAt)).map(row),
+    today: live.filter((s) => isToday(s.updatedAt)).map(row),
+    past: live.filter((s) => !isToday(s.updatedAt)).map(row),
+    archived: sorted.filter((s) => s.archived).map(row),
     newChatCurrent: !sessionId,
     newChatHref: '#/home',
   }

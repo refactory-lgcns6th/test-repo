@@ -53,7 +53,7 @@ async function home(user: User): Promise<Home> {
         title: `${p.request_key} ${p.title}${p.lines.length > 1 ? ` · 품목 ${p.lines.length}건` : ''}`,
         sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '업체 추천 보기', send: `${p.request_key} 업체 추천 보여 줘`,
       }))
-      for (const s of sessionsOf(user.id).filter((x) => x.notice)) items.unshift({ title: `${s.title} · ${s.noticeText ?? ''}`, sub: '새 알림', action: '열기', send: `#/c/${s.id}` })
+      for (const s of sessionsOf(user.id).filter((x) => x.notice && !x.archived)) items.unshift({ title: `${s.title} · ${s.noticeText ?? ''}`, sub: '새 알림', action: '열기', send: `#/c/${s.id}` })
     } else {
       items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => ({ title: `${p.request_key} ${p.title}`, sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '진행 보기', send: `${p.request_key} 진행 상황 알려 줘` }))
     }
@@ -80,12 +80,14 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (req.method === 'GET' && path === '/sessions') return json(res, 200, sessionsOf(user.id).map(summary)), true
     if (req.method === 'POST' && path === '/sessions') { const s = createSession(user.id); return json(res, 200, { ...summary(s), messages: [] }), true }
 
-    const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read))?$/)
+    const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read|archive))?$/)
     const s = m && getSession(user.id, m[1])
     if (!m || !s) return json(res, 404, { error: '대화를 찾지 못했어요.' }), true
     if (req.method === 'GET' && !m[3]) return json(res, 200, { ...summary(s), messages: s.messages }), true
     if (req.method === 'POST' && m[3] === 'read') { setNotice(s); return json(res, 200, summary(s)), true }
     const body = await readBody(req)
+    // 보관은 대화 내용을 그대로 두고 표시만 바꿈. updatedAt은 건드리지 않아 목록 순서가 유지됨
+    if (req.method === 'POST' && m[3] === 'archive') { s.archived = body.archived !== false; save(); return json(res, 200, summary(s)), true }
     if (req.method === 'POST' && m[3] === 'messages') {
       const text = String(body.text ?? '').trim().slice(0, 2000)
       if (!text) return json(res, 400, { error: '보낼 말이 없어요.' }), true

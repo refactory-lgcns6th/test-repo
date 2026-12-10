@@ -12,6 +12,8 @@ export type Session = {
   noticeText?: string // '회신 2' 처럼 짧은 말. 없으면 기본 문구
   current?: boolean
   prLinked?: boolean // ERP에 등록된 PR이 있어야 메뉴의 ERP 항목이 켜짐
+  archived?: boolean
+  onArchive?: () => void // 실제 앱: 보관·보관 해제
 }
 
 const noticeLabel: Record<Notice, { text: string; sr: string; cls: string }> = {
@@ -42,13 +44,13 @@ function Row({ s }: { s: Session }) {
           <IconDots size={16} />
         </button>
       )}
-      {menu && <SessionMenu prLinked={!!s.prLinked} onClose={() => setMenu(false)} style={{ top: 'calc(100% + 4px)', right: 0 }} />}
+      {menu && <SessionMenu prLinked={!!s.prLinked} archived={s.archived} onArchive={s.onArchive} onClose={() => setMenu(false)} style={{ top: 'calc(100% + 4px)', right: 0 }} />}
     </div>
   )
 }
 
-function Group({ label, sessions }: { label: string; sessions: Session[] }) {
-  const [open, setOpen] = useState(true)
+function Group({ label, sessions, defaultOpen = true }: { label: string; sessions: Session[]; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
   if (!sessions.length) return null
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -67,12 +69,13 @@ export type SidebarProps = {
   logo?: { href: string; label: string }
   today?: Session[]
   past?: Session[]
+  archived?: Session[] // 보관함. 접힌 채로 목록 맨 아래
   newChatCurrent?: boolean
   newChatHref?: string
   open?: boolean
 }
 
-export function Sidebar({ persona = 'requester', user, onLogout, logo = { href: '#/screens', label: 'Ven:Fit 화면 목록으로' }, today = [], past = [], newChatCurrent, newChatHref = '#', open }: SidebarProps) {
+export function Sidebar({ persona = 'requester', user, onLogout, logo = { href: '#/screens', label: 'Ven:Fit 화면 목록으로' }, today = [], past = [], archived = [], newChatCurrent, newChatHref = '#', open }: SidebarProps) {
   const p = user ?? people[persona]
   return (
     <nav className={`side${open ? ' is-open' : ''}`} aria-label="대화 목록">
@@ -85,6 +88,7 @@ export function Sidebar({ persona = 'requester', user, onLogout, logo = { href: 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <Group label="오늘" sessions={today} />
         <Group label="지난 세션" sessions={past} />
+        <Group label={`보관함 ${archived.length}`} sessions={archived} defaultOpen={archived.some((s) => s.current)} />
       </div>
       <div className="side-foot">
         <a href="http://localhost:8100" target="_blank" rel="noreferrer" className="side-item">

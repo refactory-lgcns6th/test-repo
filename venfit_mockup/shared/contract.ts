@@ -19,6 +19,7 @@ export type SessionSummary = {
   notice?: Notice
   noticeText?: string // '회신 2'
   prKey?: string
+  archived?: boolean // 보관함으로 옮긴 세션. 목록에서는 '보관함' 묶음에만 보임
 }
 
 export type Mascot = 'idle' | 'thinking' | 'working' | 'awaiting-approval' | 'completed' | 'needs-review' | 'error'

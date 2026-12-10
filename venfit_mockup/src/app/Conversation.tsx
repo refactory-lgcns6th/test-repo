@@ -5,6 +5,7 @@ import type { SidebarProps } from '../components/Sidebar'
 import { BotMsg, NextStep, UserMsg } from '../components/ui'
 import { api, hhmm } from './api'
 import { CardView, panelFor, type PanelRef } from './cards'
+import { FlowText } from './FlowText'
 
 type Props = {
   id: string
@@ -29,7 +30,17 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const [panel, setPanel] = useState<PanelRef | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
+  const fresh = useRef(new Set<string>()) // 이 화면에서 방금 도착한 답: 글자를 흘려 보여 줌
+  const [flowed, setFlowed] = useState<Set<string>>(new Set())
 
+  // 대화 칸만 스크롤함(scrollIntoView는 창 전체까지 끌어내려서 쓰지 않음)
+  const scroller = () => end.current?.closest('.shell-scroll') as HTMLElement | null
+  const toBottom = (behavior: ScrollBehavior = 'smooth') => { const el = scroller(); el?.scrollTo({ top: el.scrollHeight, behavior }) }
+  // 글자가 흐르는 동안 아래를 보고 있던 사람만 따라 내려 줌
+  const follow = () => {
+    const el = scroller()
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 200) toBottom('auto')
+  }
   const append = (m: ChatMessage) => setSession((s) => s && { ...s, messages: [...s.messages, m] })
   const fail = (text: string) => append(local('assistant', text, 'error'))
 
@@ -37,6 +48,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     if (e.type === 'status') setStatus(e.text)
     else if (e.type === 'error') fail(e.text)
     else if (e.type === 'message') {
+      if (e.message.role === 'assistant') fresh.current.add(e.message.id)
       setSession((s) => {
         if (!s) return s
         // 서버가 사용자 말을 되돌려 주면 먼저 붙여 둔 말풍선과 바꿈
@@ -102,7 +114,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   }, [stampFromList])
 
   const count = session?.messages.length ?? 0
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [count, busy])
+  useEffect(() => { toBottom() }, [count, busy])
 
   const msgs = session?.messages ?? []
   const last = [...msgs].reverse().find((m) => m.role === 'assistant' && !m.id.startsWith('local-'))
@@ -130,8 +142,11 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       {msgs.map((m) => {
         if (m.role === 'user') return <UserMsg key={m.id}>{pre(m.text)}</UserMsg>
         if (m.role === 'event') return <p key={m.id} className="t-caption" style={{ margin: 0, textAlign: 'center' }}>{m.text}</p>
+        const flowing = fresh.current.has(m.id) && !flowed.has(m.id)
+        const lead = fresh.current.has(m.id) ? <FlowText text={m.text} onTick={follow} onDone={() => { setFlowed((f) => new Set(f).add(m.id)); requestAnimationFrame(() => toBottom()) }} /> : pre(m.text)
+        if (flowing) return <BotMsg key={m.id} lead={lead} mascot={m.mascot} />
         return (
-          <BotMsg key={m.id} lead={pre(m.text)} mascot={m.mascot} time={m.at ? hhmm(m.at) : undefined}>
+          <BotMsg key={m.id} lead={lead} mascot={m.mascot} time={m.at ? hhmm(m.at) : undefined}>
             {m.cards.map((c) => (
               <CardView key={c.id} card={c} busy={busy} panel={panel} onAct={act} onSend={send} onPanel={setPanel} />
             ))}
@@ -142,7 +157,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
         )
       })}
       <div ref={end} aria-live="polite">
-        {busy && <BotMsg lead={status ? status.replace(/(…|\.\.\.)?$/, '…') : '생각하는 중…'} mascot="thinking" />}
+        {busy && <div className="is-thinking"><BotMsg lead={status ? status.replace(/(…|\.\.\.)?$/, '…') : '생각하는 중…'} mascot="thinking" /></div>}
       </div>
     </ChatScreen>
   )

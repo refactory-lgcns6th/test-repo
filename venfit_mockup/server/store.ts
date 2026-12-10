@@ -61,8 +61,8 @@ export const newId = (p: string) => `${p}${(db.seq++).toString(36)}${Date.now().
 export const now = () => new Date().toISOString()
 
 export function summary(s: StoredSession): SessionSummary {
-  const { id, title, updatedAt, notice, noticeText, prKey } = s
-  return { id, title, updatedAt, notice, noticeText, prKey }
+  const { id, title, updatedAt, notice, noticeText, prKey, archived } = s
+  return { id, title, updatedAt, notice, noticeText, prKey, archived }
 }
 
 export const sessionsOf = (owner: string) => db.sessions.filter((s) => s.owner === owner).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

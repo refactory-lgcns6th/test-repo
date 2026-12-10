@@ -52,6 +52,7 @@ export const api = {
   createSession: () => json<Session>('POST', '/api/sessions'),
   session: (id: string) => json<Session>('GET', s(id)),
   read: (id: string) => call('POST', `${s(id)}/read`).then(() => undefined),
+  archive: (id: string, archived: boolean) => json<SessionSummary>('POST', `${s(id)}/archive`, { archived }),
   send: (id: string, text: string, on: (e: StreamEvent) => void) => call('POST', `${s(id)}/messages`, { text }).then((r) => readStream(r, on)),
   act: (id: string, body: { cardId: string; action: string; payload?: unknown }, on: (e: StreamEvent) => void) =>
     call('POST', `${s(id)}/act`, body).then((r) => readStream(r, on)),
