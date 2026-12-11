@@ -1,0 +1,74 @@
+import { useEffect, useState } from 'react'
+import type { Home as HomeData } from '../../shared/contract'
+import { ChatScreen } from '../components/ChatScreen'
+import type { SidebarProps } from '../components/Sidebar'
+import { api, stamp } from './api'
+import { BriefList } from './cards'
+import { FlowText } from './FlowText'
+
+const today = () => new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' })
+
+// 새 대화 첫 화면: 인사 한 줄, 내 차례 목록, 추천 칩과 입력창
+export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (sessionId: string, text: string) => void }) {
+  const [home, setHome] = useState<HomeData | null>(null)
+  const [at, setAt] = useState('')
+  const [error, setError] = useState('')
+  const [starting, setStarting] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    api.home().then((h) => { if (live) { setHome(h); setAt(new Date().toISOString()) } }).catch((e: Error) => live && setError(e.message))
+    return () => { live = false }
+  }, [])
+
+  const start = async (text: string) => {
+    if (starting || !text.trim()) return
+    if (text.startsWith('#/')) { location.hash = text; return } // 알림 행은 기존 대화로 바로 감
+    setStarting(true)
+    setError('')
+    try {
+      const s = await api.createSession()
+      onStart(s.id, text)
+    } catch (e) {
+      setError((e as Error).message)
+      setStarting(false)
+    }
+  }
+
+  const buyer = home?.user.role === 'buyer'
+  const warn = [
+    home && !home.erpOk && 'VDF ERP에 연결하지 못했어요. mock ERP를 먼저 띄워 주세요.',
+    home && !home.llmOk && 'Claude API 키가 없어요. ANTHROPIC_API_KEY를 설정해 주세요.',
+    error,
+  ].filter(Boolean) as string[]
+
+  return (
+    <ChatScreen
+      sidebar={sidebar}
+      header={<span className="top-meta">{today()}</span>}
+      home
+      note={buyer ? undefined : '등록 버튼을 누르기 전에는 ERP에 아무것도 올라가지 않아요.'}
+      chips={home?.chips ?? []}
+      predictions={home?.chips ?? []}
+      placeholder=""
+      composerDisabled={starting}
+      onSend={start}
+      above={warn.length > 0 && <div className="warn-box" role="status">{warn.map((w) => <p key={w}>{w}</p>)}</div>}
+    >
+      {home && (
+        <>
+          <div className="hello enter">
+            <h2><FlowText text={home.greeting} /></h2>
+            <p className="num">{stamp(at)} 기준</p>
+          </div>
+          {home.items.length > 0 && (
+            <section className="todo enter" style={{ animationDelay: '60ms' }}>
+              <h3>{buyer ? '내 차례' : '최근 내 요청'}</h3>
+              <BriefList items={home.items} busy={starting} onSend={start} />
+            </section>
+          )}
+        </>
+      )}
+    </ChatScreen>
+  )
+}

@@ -1,0 +1,56 @@
+// Claude 없이 도구·카드 버튼·ERP 연동을 끝까지 돌려 보는 점검. mock ERP(VDF)가 떠 있어야 한다.
+// 실행: VENFIT_STORE=/tmp/venfit-check.json VENFIT_REPLY_MS=200 node server/selfcheck.ts
+import assert from 'node:assert/strict'
+import type { Card, StreamEvent } from '../shared/contract.ts'
+
+process.env.ANTHROPIC_API_KEY = '' // 모델 호출 없이 버튼 처리만 본다
+const { USERS } = await import('./api.ts')
+const { tools } = await import('./agent.ts')
+const { act } = await import('./actions.ts')
+const store = await import('./store.ts')
+
+const buyer = USERS.find((u) => u.role === 'buyer')!
+const s = store.createSession(buyer.id)
+const events: StreamEvent[] = []
+const emit = (e: StreamEvent) => events.push(e)
+const turn = async (name: string, input: unknown) => {
+  const cards: Card[] = []
+  const out = await tools[name].run(input, { user: buyer, s, cards, emit })
+  const msg = store.addMessage(s, { role: 'assistant', text: name, cards })
+  return { out, cards, msg }
+}
+
+const vendors = await turn('recommend_vendors', { request_key: 'PR-1043', line_no: 10 })
+const vcard = vendors.cards[0] as Extract<Card, { type: 'vendors' }>
+assert.equal(vcard.type, 'vendors')
+const picked = vcard.rows.filter((r) => r.selected).map((r) => r.code)
+assert.deepEqual(picked, ['V14', 'V16'], '단가 낮은 기존 거래처 2곳이 미리 골라져야 함')
+
+const mails = await turn('draft_rfq_mails', { request_key: 'PR-1043', line_no: 10, vendors: picked, due: '12월 11일 (금) 18:00' })
+assert.equal(mails.cards.length, 2)
+await act(buyer, s, mails.cards[0].id, 'edit', { subject: '수정한 제목' }, emit)
+assert.equal((store.findCard(s, mails.cards[0].id)!.card as any).version, 2)
+for (const c of mails.cards) await act(buyer, s, c.id, 'approve', undefined, emit)
+await new Promise((r) => setTimeout(r, 1500))
+assert.equal(store.quotes().filter((q) => q.requestKey === 'PR-1043').length, 2, '두 곳 회신이 와야 함')
+assert.equal(s.notice, 'reply')
+
+const cmp = await turn('compare_quotes', { request_key: 'PR-1043', line_no: 10 })
+assert.equal((cmp.cards[0] as any).rows.length, 2)
+
+const bundle = await turn('prepare_erp_handoff', { request_key: 'PR-1043', line_no: 10, vendors: ['V14', 'V16'], reason: '단가 우위' })
+await act(buyer, s, bundle.cards[0].id, 'approve', undefined, emit)
+const result = s.messages.flatMap((m) => m.cards).find((c) => c.type === 'result') as Extract<Card, { type: 'result' }>
+assert.ok(result, 'ERP 전송 결과 카드가 있어야 함')
+console.log(result.tone === 'ok' ? `ERP 접수 ${result.rows.find((r) => r.label === '접수번호')?.value}` : `ERP 거절: ${result.rows[0].value}`)
+// 요청자: 확인 카드 → 등록 버튼 → VDF에 PR 생성
+const requester = USERS.find((u) => u.role === 'requester')!
+const rs = store.createSession(requester.id)
+const rcards: Card[] = []
+await tools.propose_pr.run({ item_code: 'MAT-100110', qty: 20, need_by: '2026-12-24', equipment: 'TFE 증착기 A', reason: '정기 교체', note: '' }, { user: requester, s: rs, cards: rcards, emit })
+store.addMessage(rs, { role: 'assistant', text: 'propose', cards: rcards })
+await act(requester, rs, rcards[0].id, 'register', undefined, emit)
+assert.match(rs.prKey ?? '', /^PR-\d+$/, 'ERP PR 번호가 붙어야 함')
+console.log(`PR 등록 ${rs.prKey}`)
+console.log('selfcheck ok')
+process.exit(0)

@@ -1,0 +1,139 @@
+// 세션·대화·발송함·회신 견적을 JSON 파일 하나에 둔다.
+// shortcut: 파일 하나에 통째로 쓰므로 사용자 몇 명의 시연용. 여러 사람이 동시에 쓰면 DB로 바꾼다.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type Anthropic from '@anthropic-ai/sdk'
+import type { Card, ChatMessage, Notice, Session, SessionSummary } from '../shared/contract.ts'
+
+const FILE = process.env.VENFIT_STORE ?? join(dirname(fileURLToPath(import.meta.url)), 'data', 'store.json')
+
+export type Quote = {
+  vendor: string // 업체 코드(V14) 또는 신규 업체 이름
+  vendorName: string
+  requestKey: string
+  lineNo: number
+  qty: number
+  unit: number // 원, 부가세 별도
+  leadDate: string // YYYY-MM-DD
+  leadEstimated: boolean
+  pay: string
+  moq: number
+  receivedAt: string
+  source: { title: string; lines: string[] }
+  version: number
+}
+
+export type Outbox = {
+  id: string
+  sessionId: string
+  cardId: string
+  vendor: string
+  vendorName: string
+  kind: string
+  to: string
+  subject: string
+  body: string
+  version: number
+  requestKey: string
+  lineNo: number
+  sentAt: string
+  replyAt?: string
+}
+
+export type StoredSession = Session & {
+  owner: string
+  api: Anthropic.Beta.BetaMessageParam[] // 모델에 그대로 다시 보내는 대화 (블록을 고치지 않음)
+  context: { requestKey?: string; lineNo?: number; erpExternalId?: string }
+}
+
+type Db = { sessions: StoredSession[]; outbox: Outbox[]; quotes: Quote[]; seq: number }
+
+let db: Db = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : { sessions: [], outbox: [], quotes: [], seq: 1 }
+
+export function save() {
+  mkdirSync(dirname(FILE), { recursive: true })
+  writeFileSync(FILE + '.tmp', JSON.stringify(db))
+  renameSync(FILE + '.tmp', FILE)
+}
+
+export const newId = (p: string) => `${p}${(db.seq++).toString(36)}${Date.now().toString(36).slice(-4)}`
+export const now = () => new Date().toISOString()
+
+export function summary(s: StoredSession): SessionSummary {
+  const { id, title, updatedAt, notice, noticeText, prKey, archived } = s
+  return { id, title, updatedAt, notice, noticeText, prKey, archived, stage: stageOf(s) }
+}
+
+// 대화에 나온 카드와 발송함으로 구매 진행 단계를 셈. 구매 담당 흐름과 요청자 흐름이 다름
+function stageOf(s: StoredSession): SessionSummary['stage'] {
+  const cards = s.messages.flatMap((m) => m.cards)
+  const has = (f: (c: Card) => boolean) => cards.some(f)
+  const sent = db.outbox.filter((o) => o.sessionId === s.id)
+  if (has((c) => ['vendors', 'mail', 'bundle'].includes(c.type))) {
+    const done = [
+      has((c) => c.type === 'vendors'),
+      sent.length > 0,
+      sent.some((o) => o.replyAt),
+      has((c) => c.type === 'table' && c.title.startsWith('견적 비교')),
+      has((c) => c.type === 'result' && c.tone === 'ok'),
+    ]
+    return { steps: ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송'], at: done.lastIndexOf(true) }
+  }
+  if (has((c) => c.type === 'kv' || c.type === 'erp_item')) {
+    const done = [true, !!s.prKey]
+    return { steps: ['요청 정리', 'ERP 등록', '구매팀 진행'], at: done.lastIndexOf(true) }
+  }
+}
+
+export const sessionsOf = (owner: string) => db.sessions.filter((s) => s.owner === owner).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+export const getSession = (owner: string, id: string) => db.sessions.find((s) => s.id === id && s.owner === owner)
+export const findSession = (id: string) => db.sessions.find((s) => s.id === id)
+
+export function createSession(owner: string, title = '새 대화'): StoredSession {
+  const s: StoredSession = { id: newId('s'), owner, title, updatedAt: now(), messages: [], api: [], context: {} }
+  db.sessions.push(s)
+  save()
+  return s
+}
+
+export function addMessage(s: StoredSession, m: Omit<ChatMessage, 'id' | 'at'>): ChatMessage {
+  const msg: ChatMessage = { ...m, id: newId('m'), at: now() }
+  s.messages.push(msg)
+  s.updatedAt = msg.at
+  save()
+  return msg
+}
+
+export function findCard(s: StoredSession, cardId: string): { msg: ChatMessage; card: Card } | undefined {
+  for (const msg of s.messages) {
+    const card = msg.cards.find((c) => c.id === cardId)
+    if (card) return { msg, card }
+  }
+}
+
+export function replaceCard(s: StoredSession, msgId: string, card: Card) {
+  const msg = s.messages.find((m) => m.id === msgId)
+  if (msg) msg.cards = msg.cards.map((c) => (c.id === card.id ? card : c))
+  save()
+}
+
+export function setNotice(s: StoredSession, notice?: Notice, text?: string) {
+  s.notice = notice
+  s.noticeText = text
+  save()
+}
+
+export const outbox = () => db.outbox
+export const quotes = () => db.quotes
+export function addOutbox(o: Outbox) { db.outbox.push(o); save() }
+export function addQuote(q: Quote) {
+  db.quotes = db.quotes.filter((x) => !(x.vendor === q.vendor && x.requestKey === q.requestKey && x.lineNo === q.lineNo))
+  db.quotes.push(q)
+  save()
+}
+
+export function reset() {
+  db = { sessions: [], outbox: [], quotes: [], seq: 1 }
+  save()
+}
