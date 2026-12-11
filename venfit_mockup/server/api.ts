@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Home, StreamEvent, User } from '../shared/contract.ts'
 import { act, resumeReplies } from './actions.ts'
 import { llmReady, mmdd, runTurn } from './agent.ts'
-import { addMessage, createSession, getSession, reset, save, sessionsOf, setNotice, summary } from './store.ts'
+import { addMessage, createSession, getSession, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 
 // VDF 시연 계정(mock_companies/vdf/make_seed.py MEMBERS). 회사 SSO 자리.
@@ -98,7 +98,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       return true
     }
     if (req.method === 'POST' && m[3] === 'act') {
-      await stream(res, s.id, (emit) => act(user, s, String(body.cardId), String(body.action), body.payload, emit).then(() => emit({ type: 'session', session: summary(s) })))
+      await stream(res, s.id, (emit) => act(user, s, String(body.cardId), String(body.action), body.payload, emit).then(() => { syncPending(s); emit({ type: 'session', session: summary(s) }) }))
       return true
     }
     return json(res, 405, { error: '지원하지 않는 요청이에요.' }), true

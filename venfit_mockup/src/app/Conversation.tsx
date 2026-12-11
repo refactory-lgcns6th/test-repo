@@ -123,6 +123,15 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     if (always || s.notice) api.read(id).then(refresh).catch(() => {})
   }
 
+  // 보고 있는 대화에 알림(승인 대기 등)이 붙으면 바로 읽음 처리. 다른 앱을 보던 중이면 이 창으로 돌아올 때 처리
+  useEffect(() => {
+    if (!session?.notice) return
+    const read = () => { markRead(session); setSession((x) => x && { ...x, notice: undefined, noticeText: undefined }) }
+    if (document.hasFocus()) { read(); return }
+    addEventListener('focus', read, { once: true })
+    return () => removeEventListener('focus', read)
+  }, [session?.notice, session?.noticeText])
+
   // 처음 열 때: 불러오고, 알림 지우고, 첫 화면에서 넘어온 문장이 있으면 보냄
   useEffect(() => {
     let live = true

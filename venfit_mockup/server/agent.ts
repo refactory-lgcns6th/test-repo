@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Card, ChatMessage, Mascot, StreamEvent, User } from '../shared/contract.ts'
-import { addMessage, newId, outbox, quotes, save, summary, type StoredSession } from './store.ts'
+import { addMessage, newId, outbox, quotes, save, summary, type StoredSession, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -372,5 +372,6 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
     trace: trace.length ? trace : undefined, took: Date.now() - began,
   }
   emit({ type: 'message', message: addMessage(s, m) })
+  syncPending(s)
   emit({ type: 'session', session: summary(s) })
 }

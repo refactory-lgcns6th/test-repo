@@ -28,6 +28,8 @@ assert.deepEqual(picked, ['V14', 'V16'], '단가 낮은 기존 거래처 2곳이
 
 const mails = await turn('draft_rfq_mails', { request_key: 'PR-1043', line_no: 10, vendors: picked, due: '12월 11일 (금) 18:00' })
 assert.equal(mails.cards.length, 2)
+store.syncPending(s)
+assert.equal(s.noticeText, '승인 대기 2', '메일 승인 카드 2장이 승인 대기 알림이 돼야 함')
 await act(buyer, s, mails.cards[0].id, 'edit', { subject: '수정한 제목' }, emit)
 assert.equal((store.findCard(s, mails.cards[0].id)!.card as any).version, 2)
 for (const c of mails.cards) await act(buyer, s, c.id, 'approve', undefined, emit)
@@ -51,6 +53,8 @@ await tools.propose_pr.run({ item_code: 'MAT-100110', qty: 20, need_by: '2026-12
 store.addMessage(rs, { role: 'assistant', text: 'propose', cards: rcards })
 await act(requester, rs, rcards[0].id, 'register', undefined, emit)
 assert.match(rs.prKey ?? '', /^PR-\d+$/, 'ERP PR 번호가 붙어야 함')
+store.syncPending(rs)
+assert.equal(rs.notice, undefined, '등록을 마치면 승인 대기 알림이 지워져야 함')
 console.log(`PR 등록 ${rs.prKey}`)
 console.log('selfcheck ok')
 process.exit(0)
