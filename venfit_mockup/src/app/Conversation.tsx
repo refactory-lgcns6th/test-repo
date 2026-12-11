@@ -184,7 +184,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
           : m.text
         return (
           <div key={m.id} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
-            <span className="ai-mark" aria-hidden="true" />
+            <span className="ai-mark" data-m={m.mascot} aria-hidden="true" />
             <div className="ai-body">
               {m.trace && <TraceSummary trace={m.trace} took={m.took} />}
               {m.text && <p>{lead}</p>}

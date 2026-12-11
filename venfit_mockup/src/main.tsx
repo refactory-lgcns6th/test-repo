@@ -4,6 +4,7 @@ import './styles/app.css'
 import './styles/theme-team.css'
 import './styles/theme-light.css'
 import './styles/theme-dark.css'
+import './styles/mascot.css'
 import App from './App'
 import { applyMode, savedMode } from './app/mode'
 

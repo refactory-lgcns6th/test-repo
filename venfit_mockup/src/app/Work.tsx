@@ -101,7 +101,7 @@ export function Toasts({ items, onClose }: { items: Toast[]; onClose: (id: strin
     <div className="toasts" role="status" aria-live="polite">
       {items.map((t) => (
         <a key={t.id} className="toast" href={t.href} onClick={() => onClose(t.id)}>
-          <span className="ai-mark" aria-hidden="true" />
+          <span className="ai-mark" data-m="completed" aria-hidden="true" />
           <span><b>{t.title}</b>{t.text}</span>
         </a>
       ))}
