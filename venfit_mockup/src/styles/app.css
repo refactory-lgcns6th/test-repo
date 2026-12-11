@@ -503,3 +503,5 @@ html:has(.app) { overflow: hidden; }
 .work-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-meta { flex: none; white-space: nowrap; }
 .composer-field textarea:focus-visible { box-shadow: none; }
+.hello-name { font-weight: 700; color: var(--ink); }
+.hello-rest { color: var(--ink-2); }
