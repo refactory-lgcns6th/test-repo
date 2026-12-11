@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('venfit', {
   notify: (n) => ipcRenderer.send('venfit:notify', n),
   open: (href) => ipcRenderer.send('venfit:open', href),
   hover: (on) => ipcRenderer.send('venfit:hover', on),
+  drag: (phase) => ipcRenderer.send('venfit:drag', phase),
   onNotice: (fn) => ipcRenderer.on('venfit:notice', (_, n) => fn(n)),
 })
 ipcRenderer.on('venfit:go', (_, href) => { location.hash = href })

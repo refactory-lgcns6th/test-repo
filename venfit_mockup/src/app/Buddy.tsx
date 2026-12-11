@@ -6,17 +6,33 @@ import { applyMode, savedMode } from './mode'
 const faceOf: Record<DesktopNotice['kind'], Mascot> = { reply: 'completed', wait: 'awaiting-approval', check: 'needs-review' }
 const ACTS = ['hop', 'stroll', 'think', 'look'] as const
 
+// 눈을 깜박이려면 SVG를 직접 그려야 해서(배경 이미지는 눈만 움직일 수 없음) 모드·표정별 SVG를 받아 둠
+const setOf = () => { const t = document.documentElement.dataset.theme ?? ''; return t.includes('dark') ? 'dark' : t.includes('light') ? 'light' : 'default' }
+const svgCache = new Map<string, Promise<string>>()
+function useMascotSvg(set: string, face: Mascot) {
+  const [svg, setSvg] = useState('')
+  useEffect(() => {
+    const url = `/brand/mascot/${set}/${face}.svg`
+    if (!svgCache.has(url)) svgCache.set(url, fetch(url).then((r) => r.text()))
+    let live = true
+    svgCache.get(url)!.then((t) => { if (live) setSvg(t) }).catch(() => {})
+    return () => { live = false }
+  }, [set, face])
+  return svg
+}
+
 // 데스크톱 오버레이(#/buddy): 앱 창 밖에서 마스코트가 혼자 놀다가, 알림이 오면 말풍선을 띄움.
 // 마스코트나 말풍선을 누르면 벤핏 앱 창으로 돌아감
 export function Buddy() {
   const [notices, setNotices] = useState<DesktopNotice[]>([])
   const [bubble, setBubble] = useState(false)
   const [act, setAct] = useState<string>('')
+  const [set, setSet] = useState(setOf)
   const hide = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => {
     document.documentElement.classList.add('buddy-page')
-    const sync = () => applyMode(savedMode()) // 앱 창에서 모드를 바꾸면 따라감
+    const sync = () => { applyMode(savedMode()); setSet(setOf()) } // 앱 창에서 모드를 바꾸면 따라감
     addEventListener('storage', sync)
     desktop?.onNotice((n) => {
       setNotices((list) => [n, ...list.filter((x) => x.id !== n.id)])
@@ -45,8 +61,36 @@ export function Buddy() {
     setNotices([])
     setBubble(false)
   }
-  const hit = { onMouseEnter: () => desktop?.hover(true), onMouseLeave: () => desktop?.hover(false) }
+  // 끌어서 옮기기: 4px 넘게 움직이면 끌기, 아니면 클릭. 끄는 동안은 마우스가 잠깐 벗어나도 클릭 통과로 바꾸지 않음
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const dragged = useRef(false)
+  const [dragging, setDragging] = useState(false)
+  const grab = {
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0) return
+      e.currentTarget.setPointerCapture(e.pointerId)
+      drag.current = { x: e.screenX, y: e.screenY, moved: false }
+      desktop?.drag('start')
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => {
+      const d = drag.current
+      if (!d) return
+      const dx = e.screenX - d.x
+      const dy = e.screenY - d.y
+      if (!d.moved && Math.hypot(dx, dy) < 4) return
+      if (!d.moved) { d.moved = true; setDragging(true); setAct('') }
+      desktop?.drag('move')
+    },
+    onPointerUp: () => {
+      dragged.current = !!drag.current?.moved
+      if (dragged.current) desktop?.drag('end')
+      drag.current = null
+      setDragging(false)
+    },
+  }
+  const hit = { onMouseEnter: () => desktop?.hover(true), onMouseLeave: () => { if (!drag.current) desktop?.hover(false) } }
   const face: Mascot = latest ? faceOf[latest.kind] : act === 'think' ? 'thinking' : 'idle'
+  const svg = useMascotSvg(set, face)
 
   return (
     <div className="buddy">
@@ -59,13 +103,15 @@ export function Buddy() {
       )}
       <button
         type="button"
-        className={`buddy-mascot ${act}`}
+        className={`buddy-mascot ${dragging ? 'dragging' : act}`}
         aria-label={latest ? `벤핏 열기, 새 알림 ${notices.length}건` : '벤핏 열기'}
+        title="눌러서 열기 · 끌어서 옮기기"
         {...hit}
-        onClick={() => open(latest?.href)}
+        {...grab}
+        onClick={() => { if (dragged.current) { dragged.current = false; return } open(latest?.href) }}
         onAnimationEnd={(e) => { if (e.target === e.currentTarget) setAct('') }}
       >
-        <span className="ai-mark" data-m={face} aria-hidden="true" />
+        <span className="buddy-face" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />
         {notices.length > 0 && <i className="buddy-badge">{notices.length}</i>}
       </button>
     </div>

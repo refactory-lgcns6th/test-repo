@@ -8,6 +8,7 @@ export const desktop = (window as unknown as {
     notify: (n: DesktopNotice) => void
     open: (href?: string) => void
     hover: (on: boolean) => void
+    drag: (phase: 'start' | 'move' | 'end') => void
     onNotice: (fn: (n: DesktopNotice) => void) => void
   }
 }).venfit
