@@ -6,6 +6,14 @@ import { api, stamp } from './api'
 import { BriefList } from './cards'
 import { FlowText } from './FlowText'
 
+// 인사의 이름 부분('박민수 님,')만 굵고 진하게, 나머지는 한 단계 옅게 흘려 보여 줌
+function Greeting({ text, name }: { text: string; name: string }) {
+  const i = name ? text.indexOf(name) : -1
+  const comma = i < 0 ? -1 : text.indexOf(',', i)
+  if (i !== 0 || comma < 0) return <FlowText text={text} />
+  return <><b className="hello-name">{text.slice(0, comma + 1)}</b> <span className="hello-rest"><FlowText text={text.slice(comma + 1).trim()} /></span></>
+}
+
 const today = () => new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' })
 
 // 새 대화 첫 화면: 인사 한 줄, 내 차례 목록, 추천 칩과 입력창
@@ -58,7 +66,7 @@ export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (se
       {home && (
         <>
           <div className="hello enter">
-            <h2><FlowText text={home.greeting} /></h2>
+            <h2><Greeting text={home.greeting} name={home.user.name} /></h2>
             <p className="num">{stamp(at)} 기준</p>
           </div>
           {home.items.length > 0 && (

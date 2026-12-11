@@ -5,15 +5,16 @@ export const getUserId = () => localStorage.getItem(KEY)
 export const setUserId = (id: string) => localStorage.setItem(KEY, id)
 export const logout = () => { localStorage.removeItem(KEY); location.hash = '#/login' }
 
-async function call(method: string, path: string, body?: unknown): Promise<Response> {
+async function call(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const id = getUserId()
   const headers: Record<string, string> = {}
   if (id) headers['X-Venfit-User'] = id
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   let res: Response
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
-  } catch {
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+  } catch (e) {
+    if (signal?.aborted) throw e
     throw new Error('서버에 연결하지 못했어요. 벤핏 서버가 켜져 있는지 확인해 주세요.')
   }
   if (!res.ok) {
@@ -53,9 +54,9 @@ export const api = {
   session: (id: string) => json<Session>('GET', s(id)),
   read: (id: string) => call('POST', `${s(id)}/read`).then(() => undefined),
   archive: (id: string, archived: boolean) => json<SessionSummary>('POST', `${s(id)}/archive`, { archived }),
-  send: (id: string, text: string, on: (e: StreamEvent) => void) => call('POST', `${s(id)}/messages`, { text }).then((r) => readStream(r, on)),
-  act: (id: string, body: { cardId: string; action: string; payload?: unknown }, on: (e: StreamEvent) => void) =>
-    call('POST', `${s(id)}/act`, body).then((r) => readStream(r, on)),
+  send: (id: string, text: string, on: (e: StreamEvent) => void, signal?: AbortSignal) => call('POST', `${s(id)}/messages`, { text }, signal).then((r) => readStream(r, on)),
+  act: (id: string, body: { cardId: string; action: string; payload?: unknown }, on: (e: StreamEvent) => void, signal?: AbortSignal) =>
+    call('POST', `${s(id)}/act`, body, signal).then((r) => readStream(r, on)),
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')

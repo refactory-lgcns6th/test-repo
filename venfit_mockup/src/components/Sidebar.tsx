@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import type { SessionSummary } from '../../shared/contract'
-import { applyMode, MODES, savedMode, type Mode } from '../app/mode'
+import { flowMode, MODES, savedMode, type Mode } from '../app/mode'
 import { IconChevron, IconDots, IconErp, IconExternal, IconPlus } from './Icons'
 import { Menu } from './Menu'
 
@@ -61,9 +61,10 @@ function Group({ label, list, props, collapsible }: { label: string; list: Sessi
 function ModeSwitch() {
   const [mode, setMode] = useState<Mode>(savedMode)
   return (
-    <div className="mode" role="group" aria-label="화면 모드">
+    <div className="mode" role="group" aria-label="화면 모드" style={{ '--i': MODES.findIndex((m) => m.value === mode) } as CSSProperties}>
+      <span className="mode-thumb" aria-hidden="true" />
       {MODES.map((m) => (
-        <button key={m.value} type="button" aria-pressed={mode === m.value} onClick={() => { applyMode(m.value); setMode(m.value) }}>{m.label}</button>
+        <button key={m.value} type="button" aria-pressed={mode === m.value} onClick={(e) => { if (m.value !== mode) { flowMode(m.value, e.currentTarget); setMode(m.value) } }}>{m.label}</button>
       ))}
     </div>
   )
@@ -79,7 +80,7 @@ export function Sidebar(props: SidebarProps) {
   const initials = props.user.name.slice(-2)
   return (
     <nav className="side" aria-label="대화 목록">
-      <a className="brand" href="#/home" aria-label="벤핏 첫 화면으로"><img className="logo logo-on-dark" src="/brand/logo/venfit-web-96x24-on-dark.svg" width={96} height={24} alt="벤핏" /><img className="logo logo-on-light" src="/brand/logo/venfit-web-96x24.svg" width={96} height={24} alt="" /><small>VDF디스플레이</small></a>
+      <a className="brand" href="#/home" aria-label="벤핏 첫 화면으로"><img className="brand-icon" src="/brand/logo/venfit-favicon-32.svg" width={24} height={24} alt="" />Ven:Fit<small>VDF디스플레이</small></a>
       <a className="new-btn" href="#/home"><IconPlus /> 새 구매요청</a>
       <div className="side-scroll">
         <Group label="내 차례" list={mine} props={props} />

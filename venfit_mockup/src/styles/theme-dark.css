@@ -50,6 +50,3 @@
 [data-theme~="dark"] .card.decide { box-shadow: 0 10px 28px -18px rgba(0, 0, 0, 0.7); }
 [data-theme~="dark"] .composer { box-shadow: 0 6px 20px -12px rgba(0, 0, 0, 0.6); }
 [data-theme~="dark"] .shimmer { background-image: linear-gradient(90deg, var(--ink-2) 0%, var(--ink-2) 35%, #FFFFFF 50%, var(--ink-2) 65%, var(--ink-2) 100%); }
-[data-theme~="dark"] .ai-mark { --mascot: url(/brand/mascot/avatar-32-dark/venfit-mascot-a-idle.svg); --mascot-working: url(/brand/mascot/avatar-32-dark/venfit-mascot-a-working.svg); }
-[data-theme~="dark"] .login-brand .for-light { display: none; }
-[data-theme~="dark"] .login-brand .for-dark { display: block; }
