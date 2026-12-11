@@ -23,6 +23,7 @@ npm run dev            # http://localhost:5180 (화면 + /api)
 - `#/login`에서 회사 계정(김민준 요청자, 박민수 구매 담당자)을 골라 들어갑니다. VDF 시연 계정과 같습니다.
 - 사이드바 아래 버튼으로 기본·라이트·다크 모드를 바꿉니다. 고른 모드는 브라우저에 저장됩니다.
 - `npm run build && npm start`는 빌드한 화면과 /api를 한 포트(5180)에서 띄웁니다.
+- 데스크톱 앱: 5180을 띄운 채로 `npm run desktop`. 앱 창에서 다른 앱으로 넘어가면 화면 오른쪽 아래에 마스코트가 나오고, 새 알림(회신·대기·확인)을 말풍선으로 띄웁니다. 마스코트나 말풍선을 누르면 앱 창으로 돌아갑니다. 다른 주소는 `VENFIT_URL`로 지정합니다.
 - Claude 없이 버튼 처리와 ERP 연동만 점검: `VENFIT_STORE=/tmp/venfit-check.json VENFIT_REPLY_MS=200 node server/selfcheck.ts` (VDF에 PR과 추천 견적이 실제로 기록됨)
 
 ## 어떻게 움직이나

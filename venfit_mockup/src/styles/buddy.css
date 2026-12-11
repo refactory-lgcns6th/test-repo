@@ -1,0 +1,36 @@
+/* 데스크톱 마스코트 오버레이(#/buddy): 창은 투명, 마스코트와 말풍선만 보임 */
+html.buddy-page, html.buddy-page body { background: transparent; overflow: hidden; }
+.buddy { position: fixed; inset: 0; }
+.buddy-mascot {
+  position: absolute; right: 22px; bottom: 18px; width: 76px; height: 76px; padding: 6px;
+  border: 0; background: none; cursor: pointer;
+}
+.buddy-mascot .ai-mark { display: block; width: 64px; height: 64px; animation: buddy-float 3.2s ease-in-out infinite; filter: drop-shadow(0 6px 10px rgba(20, 22, 31, 0.22)); }
+.buddy-mascot:hover .ai-mark { animation-play-state: paused; transform: translateY(-3px) scale(1.06); transition: transform 160ms var(--ease); }
+.buddy-mascot.hop { animation: buddy-hop 620ms cubic-bezier(.3, .7, .3, 1); }
+.buddy-mascot.stroll { animation: buddy-stroll 2600ms ease-in-out; }
+.buddy-mascot.look { animation: buddy-look 1400ms ease-in-out; }
+.buddy-badge {
+  position: absolute; top: 4px; right: 4px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+  background: var(--risk, #D93A3A); color: #fff; font: 600 11px/20px inherit; font-style: normal; text-align: center;
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.buddy-bubble {
+  position: absolute; right: 70px; bottom: 96px; width: max-content; max-width: 250px;
+  display: flex; flex-direction: column; gap: 2px; padding: 11px 14px; text-align: left;
+  border: 1px solid var(--line); border-radius: 16px 16px 4px 16px; background: var(--canvas); color: var(--ink);
+  box-shadow: var(--shadow-float); cursor: pointer; font: inherit;
+  transform-origin: 100% 100%; animation: buddy-pop 420ms cubic-bezier(.3, 1.4, .5, 1) both;
+}
+.buddy-bubble b { font-size: 13.5px; font-weight: 600; }
+.buddy-bubble span { font-size: 12.5px; color: var(--ink-2); }
+.buddy-bubble small { margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+.buddy-bubble:hover { border-color: var(--line-strong); }
+@keyframes buddy-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes buddy-hop { 0%, 100% { transform: none; } 30% { transform: translateY(-22px) scale(.96, 1.06); } 60% { transform: translateY(0) scale(1.08, .92); } 80% { transform: translateY(-4px); } }
+@keyframes buddy-stroll { 0%, 100% { transform: none; } 30%, 45% { transform: translateX(-46px) rotate(-4deg); } 70% { transform: translateX(-46px) rotate(3deg) scaleX(-1); } }
+@keyframes buddy-look { 0%, 100% { transform: none; } 25% { transform: rotate(-10deg); } 60% { transform: rotate(8deg); } }
+@keyframes buddy-pop { from { opacity: 0; transform: scale(.4) translateY(10px); } }
+@media (prefers-reduced-motion: reduce) {
+  .buddy-mascot .ai-mark, .buddy-mascot.hop, .buddy-mascot.stroll, .buddy-mascot.look, .buddy-bubble { animation: none; }
+}
