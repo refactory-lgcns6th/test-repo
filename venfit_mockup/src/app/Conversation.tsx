@@ -3,10 +3,10 @@ import type { ChatMessage, Role, Session, SessionSummary, StreamEvent } from '..
 import { ChatScreen } from '../components/ChatScreen'
 import type { SidebarProps } from '../components/Sidebar'
 import { NextStep } from '../components/ui'
-import { api, hhmm } from './api'
+import { api } from './api'
 import { CardView, panelFor, type PanelRef } from './cards'
 import { FlowText } from './FlowText'
-import { StageBar, TraceSummary, WorkLive } from './Work'
+import { StageBar, TraceSummary, WorkLive, type LiveStep } from './Work'
 
 type Props = {
   id: string
@@ -38,10 +38,11 @@ const firstPanel = (msgs: ChatMessage[]): PanelRef | null => {
 export function Conversation({ id, role, sidebar, stampFromList, takePending, onSummary, onBusy, refresh }: Props) {
   const [session, setSession] = useState<Session | null>(null)
   const [busy, setBusy] = useState(false)
-  const [steps, setSteps] = useState<string[]>([]) // 이번 답을 만드는 동안 받은 진행 문구
+  const [steps, setSteps] = useState<LiveStep[]>([]) // 이번 답을 만드는 동안 받은 진행 문구와 받은 시각
   const [panel, setPanel] = useState<PanelRef | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
+  const abort = useRef<AbortController | null>(null)
   const fresh = useRef(new Set<string>()) // 이 화면에서 방금 도착한 답: 글자를 흘려 보여 줌
   const [flowed, setFlowed] = useState<Set<string>>(new Set())
 
@@ -57,7 +58,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const fail = (text: string) => append(local('assistant', text, 'error'))
 
   const onEvent = (e: StreamEvent) => {
-    if (e.type === 'status') setSteps((s) => (s[s.length - 1] === e.text ? s : [...s, e.text]))
+    if (e.type === 'status') setSteps((s) => (s[s.length - 1]?.text === e.text ? s : [...s, { text: e.text, at: Date.now() }]))
     else if (e.type === 'error') fail(e.text)
     else if (e.type === 'message') {
       if (e.message.role === 'assistant') fresh.current.add(e.message.id)
@@ -79,25 +80,33 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     }
   }
 
-  const run = async (go: () => Promise<void>) => {
+  const run = async (go: (signal: AbortSignal) => Promise<void>) => {
     busyRef.current = true
     setBusy(true)
     onBusy(true)
-    setSteps([])
-    try { await go() } catch (err) { fail((err as Error).message) }
+    setSteps([{ text: '요청을 읽는 중', at: Date.now() }])
+    const ctl = new AbortController()
+    abort.current = ctl
+    try { await go(ctl.signal) } catch (err) {
+      if (ctl.signal.aborted) append(local('event', '기다리기를 멈췄어요 · 이미 시작한 일은 끝나면 여기에 나타나요'))
+      else fail((err as Error).message)
+    }
+    abort.current = null
     busyRef.current = false
     setBusy(false)
     onBusy(false)
   }
+  // 멈추기: 이 화면이 답을 기다리는 것만 그만둠(서버가 하던 일은 끝까지 가고, 목록 폴링으로 다시 불러옴)
+  const stop = () => abort.current?.abort()
 
   const send = (text: string) => {
     if (busyRef.current || !text.trim()) return
     append(local('user', text))
-    run(() => api.send(id, text, onEvent))
+    run((signal) => api.send(id, text, onEvent, signal))
   }
   const act = (cardId: string, action: string, payload?: unknown) => {
     if (busyRef.current) return
-    run(() => api.act(id, { cardId, action, payload }, onEvent))
+    run((signal) => api.act(id, { cardId, action, payload }, onEvent, signal))
   }
 
   // 열어 본 세션은 알림을 지우고 사이드바에도 바로 반영
@@ -115,7 +124,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       const first = takePending(id)
       if (first) send(first)
     }).catch((e: Error) => live && setSession({ id, title: '', updatedAt: '', messages: [local('assistant', e.message, 'error')] }))
-    return () => { live = false; onBusy(false) }
+    return () => { live = false; abort.current?.abort(); onBusy(false) }
   }, [id])
 
   // 폴링으로 목록의 updatedAt이 바뀌었는데 지금 보내는 중이 아니면 다시 불러옴
@@ -150,21 +159,22 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       placeholder={busy ? '벤핏이 일하는 동안에도 다음 요청을 쓸 수 있어요' : undefined}
       composerDisabled={busy || !session}
       onSend={send}
+      onStop={busy ? stop : undefined}
       panel={panelSpec}
       onClosePanel={() => setPanel(null)}
       onTogglePanel={canPanel ? () => setPanel(panelSpec ? null : canPanel) : undefined}
     >
       {msgs.map((m) => {
-        if (m.role === 'user') return <div key={m.id} className="msg-user">{m.text}</div>
-        if (m.role === 'event') return <div key={m.id} className="msg-event">{m.text}</div>
+        if (m.role === 'user') return <div key={m.id} className="msg-user enter">{m.text}</div>
+        if (m.role === 'event') return <div key={m.id} className="msg-event enter">{m.text}</div>
         const isFresh = fresh.current.has(m.id)
         const flowing = isFresh && !flowed.has(m.id)
         const lead = isFresh
           ? <FlowText text={m.text} onTick={follow} onDone={() => { setFlowed((f) => new Set(f).add(m.id)); requestAnimationFrame(() => toBottom()) }} />
           : m.text
         return (
-          <div key={m.id} className={`msg-ai${m.mascot === 'error' ? ' error' : ''}${isFresh ? ' enter' : ''}`}>
-            <span className="ai-mark" aria-hidden="true" />
+          <div key={m.id} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
+            <span className="ai-mark" data-m={m.mascot} aria-hidden="true" />
             <div className="ai-body">
               {m.trace && <TraceSummary trace={m.trace} took={m.took} />}
               {m.text && <p>{lead}</p>}
@@ -172,7 +182,6 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
                 <>
                   {m.cards.map((c) => <CardView key={c.id} card={c} busy={busy} panel={panel} onAct={act} onSend={send} onPanel={setPanel} />)}
                   {m.next && m.next.actions.length > 0 && <NextStep question={m.next.question} actions={m.next.actions} busy={busy} onSend={send} />}
-                  {m.at && <span className="msg-time num">{hhmm(m.at)}</span>}
                 </>
               )}
             </div>

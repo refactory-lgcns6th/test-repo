@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { IconAttach, IconSend } from './Icons'
 
 type Props = {
@@ -7,17 +7,26 @@ type Props = {
   disabled?: boolean // 보내기만 막음. 일하는 중에도 다음 문장은 쓸 수 있음
   working?: boolean // 벤핏이 일하는 중: 테두리를 따라 빛이 돎
   placeholder?: string
+  fill?: { text: string; n: number } // 추천 칩을 누르면 그 문장을 입력창에 채움(보내지는 않음)
   onSend: (text: string) => void
+  onStop?: () => void // 일하는 중이면 보내기 대신 멈추기
 }
 
 // 자동완성: 회색 고스트를 Tab으로 받고, Esc로 숨김. Enter 보내기, Shift+Enter 줄바꿈
-export function Composer({ predictions, ghostWhenEmpty = true, disabled, working, placeholder = '무엇을 도와 드릴까요?', onSend }: Props) {
+export function Composer({ predictions, ghostWhenEmpty = true, disabled, working, placeholder = '무엇을 도와 드릴까요?', fill, onSend, onStop }: Props) {
   const [typed, setTyped] = useState('')
   const [dismissed, setDismissed] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   const id = useId()
   const hit = dismissed || (!typed && !ghostWhenEmpty) ? undefined : predictions.find((p) => p.startsWith(typed) && p !== typed)
   const ghost = hit ? hit.slice(typed.length) : ''
+
+  useEffect(() => {
+    if (!fill) return
+    setTyped(fill.text)
+    setDismissed(false)
+    ta.current?.focus()
+  }, [fill])
 
   // 줄이 늘면 입력창도 같이 늘어남(최대 6줄쯤)
   useLayoutEffect(() => {
@@ -59,8 +68,10 @@ export function Composer({ predictions, ghostWhenEmpty = true, disabled, working
       </div>
       <div className="composer-bar">
         <button type="button" className="btn btn-ghost btn-sm btn-ico" aria-label="파일 붙이기"><IconAttach /></button>
-        <span className="hint">{working ? '벤핏이 일하는 중이에요. 끝나면 보낼 수 있어요' : 'Enter 보내기 · Shift+Enter 줄바꿈'}</span>
-        <button type="submit" className="send" aria-label="보내기" disabled={disabled || !typed.trim()}><IconSend /></button>
+        <span className="hint">Enter 보내기 · Shift+Enter 줄바꿈</span>
+        {onStop
+          ? <button type="button" className="stop" onClick={onStop}><i />멈추기</button>
+          : <button type="submit" className="send" aria-label="보내기" disabled={disabled || !typed.trim()}><IconSend /></button>}
       </div>
     </form>
   )

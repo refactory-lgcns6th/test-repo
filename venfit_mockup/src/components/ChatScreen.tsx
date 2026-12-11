@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Composer } from './Composer'
 import { IconClose, IconPanel } from './Icons'
 import { Sidebar, type SidebarProps } from './Sidebar'
@@ -18,6 +18,7 @@ type Props = {
   working?: boolean
   composerDisabled?: boolean
   onSend: (text: string) => void
+  onStop?: () => void // 일하는 중 멈추기
   above?: ReactNode // 칩 위 한 줄 안내(연결 오류 등)
   note?: string // 입력창 아래 안내
   panel?: PanelSpec | null
@@ -27,6 +28,7 @@ type Props = {
 
 // 뼈대: 사이드바 | 본문(머리줄 · 대화 · 입력창) | 상세 패널
 export function ChatScreen(p: Props) {
+  const [fill, setFill] = useState<{ text: string; n: number }>()
   return (
     <div className={`app${p.panel ? '' : ' no-panel'}`}>
       <Sidebar {...p.sidebar} />
@@ -47,7 +49,7 @@ export function ChatScreen(p: Props) {
           {p.above}
           {!!p.chips?.length && (
             <div className="chips" aria-label="추천 문장">
-              {p.chips.slice(0, 3).map((c) => <button key={c} type="button" className="chip" disabled={p.composerDisabled} onClick={() => p.onSend(c)}>{c}</button>)}
+              {p.chips.slice(0, 3).map((c) => <button key={c} type="button" className="chip" onClick={() => setFill({ text: c, n: (fill?.n ?? 0) + 1 })}>{c}</button>)}
             </div>
           )}
           <Composer
@@ -56,7 +58,9 @@ export function ChatScreen(p: Props) {
             placeholder={p.placeholder}
             working={p.working}
             disabled={p.composerDisabled}
+            fill={fill}
             onSend={p.onSend}
+            onStop={p.onStop}
           />
           {p.note && <p className="dock-note">{p.note}</p>}
         </div></div>

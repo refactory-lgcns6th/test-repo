@@ -79,7 +79,7 @@ export function Sidebar(props: SidebarProps) {
   const initials = props.user.name.slice(-2)
   return (
     <nav className="side" aria-label="대화 목록">
-      <a className="brand" href="#/home" aria-label="벤핏 첫 화면으로"><img className="logo logo-on-dark" src="/brand/logo/venfit-web-96x24-on-dark.svg" width={96} height={24} alt="벤핏" /><img className="logo logo-on-light" src="/brand/logo/venfit-web-96x24.svg" width={96} height={24} alt="" /><small>VDF디스플레이</small></a>
+      <a className="brand" href="#/home" aria-label="벤핏 첫 화면으로"><span className="brand-mascot" aria-hidden="true" />Ven:Fit<small>VDF디스플레이</small></a>
       <a className="new-btn" href="#/home"><IconPlus /> 새 구매요청</a>
       <div className="side-scroll">
         <Group label="내 차례" list={mine} props={props} />

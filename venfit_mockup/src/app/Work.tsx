@@ -1,45 +1,74 @@
 import type { SessionSummary, TraceStep } from '../../shared/contract'
 import { IconCheck, IconChevronRight } from '../components/Icons'
 
-const past = (s: string) => s.replace(/ 중( ·|$)/, '$1')
+// '찾는 중' → '찾음'처럼 끝난 단계는 짧은 과거형으로(시안의 '읽음·찾음·만듦')
+const VERB: Record<string, string> = { 하는: '함', 찾는: '찾음', 쓰는: '씀', 만드는: '만듦', 읽는: '읽음', 뽑는: '뽑음', 보는: '봄', 모으는: '모음', 고르는: '고름', 맞추는: '맞춤', 보내는: '보냄' }
+export const past = (text: string) => {
+  const [head, ...rest] = text.split(' · ')
+  const m = head.match(/^(.*?)(\S+) 중$/)
+  if (!m) return text
+  const [, before, w] = m
+  const done = VERB[w] ?? (w.endsWith('하는') ? `${w.slice(0, -2)}함` : `${w}함`)
+  return [before + done, ...rest].join(' · ')
+}
+const secs = (ms: number) => (ms < 100 ? '0.1초 미만' : `${(ms / 1000).toFixed(1)}초`)
 
-// 답을 만드는 동안: 지금 하는 일은 빛이 지나가는 한 줄, 그 아래로 끝난 단계가 쌓임
-export function WorkLive({ steps }: { steps: string[] }) {
-  const list = steps.length ? steps : ['요청을 읽는 중']
+export type LiveStep = { text: string; at: number } // at: 그 단계를 받은 시각(ms)
+
+// 답을 만드는 동안: 지금 하는 일은 빛이 지나가는 한 줄, 끝난 단계는 걸린 시간과 함께 쌓이고
+// 그 아래 '만드는 중' 카드가 테두리를 따라 흐르며 행이 채워지는 모습을 보여 줌
+export function WorkLive({ steps }: { steps: LiveStep[] }) {
+  const list = steps.length ? steps : [{ text: '요청을 읽는 중', at: Date.now() }]
   const now = list[list.length - 1]
   return (
     <div className="msg-ai working enter" aria-label="벤핏 작업 과정">
       <span className="ai-mark" aria-hidden="true" />
       <div className="ai-body">
-        <div className="work live-head" role="status" aria-live="polite"><span className="shimmer">{now}</span></div>
+        <div className="work live-head" role="status" aria-live="polite"><span className="shimmer">{now.text}</span></div>
         <ol className="steps">
           {list.map((s, i) => {
             const active = i === list.length - 1
             return (
-              <li key={i} className={`step ${active ? 'now' : 'done'}`}>
+              <li key={i} className={`step ${active ? 'now' : 'done'}${i === list.length - 2 ? ' enter' : ''}`}>
                 <span className="ic">{!active && <IconCheck />}</span>
-                <span className="x">{active ? s : past(s)}</span>
-                <span className="t" />
+                <span className="x">{active ? s.text : past(s.text)}</span>
+                <span className="t">{active ? '' : `${((list[i + 1].at - s.at) / 1000).toFixed(1)}초`}</span>
               </li>
             )
           })}
         </ol>
+        {list.length > 1 && (
+          <div className="card drafting enter" aria-hidden="true">
+            <div className="card-head"><h4>답 정리하는 중</h4><span className="meta">만드는 중</span></div>
+            <div className="tbl-wrap"><table><tbody>
+              {[0, 1].map((r) => (
+                <tr key={r}>
+                  <td><div className="sk" style={{ width: 84 }} /></td>
+                  <td><div className="sk" style={{ width: 70, marginLeft: 'auto' }} /></td>
+                  <td><div className="sk" style={{ width: 90, marginLeft: 'auto' }} /></td>
+                  <td><div className="sk" style={{ width: 140 }} /></td>
+                </tr>
+              ))}
+            </tbody></table></div>
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
-// 답이 끝난 뒤: '작업 n단계 · 몇 초' 한 줄로 접어 두고, 누르면 단계를 펼쳐 봄
+// 답이 끝난 뒤: '무엇을 했는지 · n단계 · 몇 초' 한 줄로 접어 두고, 누르면 단계와 걸린 시간을 펼쳐 봄
 export function TraceSummary({ trace, took }: { trace: TraceStep[]; took?: number }) {
+  const what = [...new Set(trace.map((s) => past(s.text).split(' · ')[0]))].join(' · ')
   return (
     <details className="work">
-      <summary><span className="chev"><IconChevronRight /></span>작업 {trace.length}단계{took ? ` · ${(took / 1000).toFixed(1)}초` : ''}</summary>
+      <summary><span className="chev"><IconChevronRight /></span><span className="work-what">{what}</span><span className="work-meta">· {trace.length}단계{took ? ` · ${(took / 1000).toFixed(1)}초` : ''}</span></summary>
       <ol className="steps">
         {trace.map((s, i) => (
           <li key={i} className="step done">
             <span className="ic"><IconCheck /></span>
-            <span className="x">{s.text}</span>
-            <span className="t">{(s.ms / 1000).toFixed(1)}초</span>
+            <span className="x">{past(s.text)}</span>
+            <span className="t">{secs(s.ms)}</span>
           </li>
         ))}
       </ol>
@@ -72,7 +101,7 @@ export function Toasts({ items, onClose }: { items: Toast[]; onClose: (id: strin
     <div className="toasts" role="status" aria-live="polite">
       {items.map((t) => (
         <a key={t.id} className="toast" href={t.href} onClick={() => onClose(t.id)}>
-          <span className="ai-mark" aria-hidden="true" />
+          <span className="ai-mark" data-m="completed" aria-hidden="true" />
           <span><b>{t.title}</b>{t.text}</span>
         </a>
       ))}
