@@ -124,6 +124,19 @@ export function setNotice(s: StoredSession, notice?: Notice, text?: string) {
   save()
 }
 
+// 아직 처리하지 않은 카드로 알림을 맞춤: 쓰기 승인 카드(ERP 등록·메일 발송·ERP 전송)는 '승인 대기',
+// 사람 확인 카드는 '확인 필요'. 안 읽은 업체 회신 알림은 덮지 않음
+const APPROVAL = new Set<Card['type']>(['erp_item', 'mail', 'bundle'])
+export function syncPending(s: StoredSession) {
+  if (s.notice === 'reply') return
+  const open = s.messages.flatMap((m) => m.cards).filter((c) => 'actions' in c && !c.done)
+  const wait = open.filter((c) => APPROVAL.has(c.type)).length
+  const check = open.filter((c) => c.type === 'human_check').length
+  if (wait) setNotice(s, 'wait', `승인 대기 ${wait}`)
+  else if (check) setNotice(s, 'check', `확인 필요 ${check}`)
+  else if (s.notice) setNotice(s)
+}
+
 export const outbox = () => db.outbox
 export const quotes = () => db.quotes
 export function addOutbox(o: Outbox) { db.outbox.push(o); save() }

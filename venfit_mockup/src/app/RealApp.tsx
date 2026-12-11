@@ -67,12 +67,12 @@ function Workspace({ sessionId }: { sessionId?: string }) {
   }, [sessions])
   const closeToast = (id: string) => setToasts((t) => t.filter((x) => x.id !== id))
 
-  // 데스크톱 앱이면 새 알림(회신·대기·확인)을 마스코트 말풍선으로도 보냄. 처음 불러올 때는 보내지 않음
+  // 데스크톱 앱이면 새 알림(회신·승인 대기·확인 필요)을 마스코트 말풍선으로도 보냄. 처음 불러올 때는 보내지 않음
   const seenDesk = useRef<Map<string, string> | null>(null)
   useEffect(() => {
     if (!desktop) return
     const now = new Map(sessions.map((s) => [s.id, s.notice ? `${s.notice}|${s.noticeText ?? ''}` : '']))
-    if (seenDesk.current) {
+    if (seenDesk.current && !document.hasFocus()) { // 앱 창을 보고 있으면 말풍선은 안 보냄
       sessions.filter((s) => s.notice && now.get(s.id) !== seenDesk.current!.get(s.id)).forEach((s) => desktop!.notify({
         id: `${s.id}-${now.get(s.id)}`, kind: s.notice!, title: noticeTitle[s.notice!],
         text: `${s.title}${s.noticeText ? ` · ${s.noticeText}` : ''}`, href: `#/c/${encodeURIComponent(s.id)}`,
