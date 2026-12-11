@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatMessage, Role, Session, SessionSummary, StreamEvent } from '../../shared/contract'
 import { ChatScreen } from '../components/ChatScreen'
 import type { SidebarProps } from '../components/Sidebar'
@@ -136,7 +136,13 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   }, [stampFromList])
 
   const count = session?.messages.length ?? 0
-  useEffect(() => { toBottom() }, [count, busy])
+  // 세션을 열면 스크롤 없이 바로 마지막 대화에서 시작하고, 그 뒤 새로 붙는 말만 부드럽게 따라 내려감
+  const placed = useRef(false)
+  useLayoutEffect(() => {
+    if (!count) return
+    if (!placed.current) { placed.current = true; toBottom('auto'); return }
+    toBottom()
+  }, [count, busy])
 
   const msgs = session?.messages ?? []
   const last = [...msgs].reverse().find((m) => m.role === 'assistant' && !m.id.startsWith('local-'))
