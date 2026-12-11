@@ -32,7 +32,7 @@ export function WorkLive({ steps }: { steps: LiveStep[] }) {
               <li key={i} className={`step ${active ? 'now' : 'done'}${i === list.length - 2 ? ' enter' : ''}`}>
                 <span className="ic">{!active && <IconCheck />}</span>
                 <span className="x">{active ? s.text : past(s.text)}</span>
-                <span className="t">{active ? '' : `${((list[i + 1].at - s.at) / 1000).toFixed(1)}초`}</span>
+                <span className="t">{active ? '' : secs(list[i + 1].at - s.at)}</span>
               </li>
             )
           })}
@@ -101,7 +101,7 @@ export function Toasts({ items, onClose }: { items: Toast[]; onClose: (id: strin
     <div className="toasts" role="status" aria-live="polite">
       {items.map((t) => (
         <a key={t.id} className="toast" href={t.href} onClick={() => onClose(t.id)}>
-          <span className="ai-mark" data-m="completed" aria-hidden="true" />
+          <span className="ai-mark" aria-hidden="true" />
           <span><b>{t.title}</b>{t.text}</span>
         </a>
       ))}

@@ -46,14 +46,21 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const fresh = useRef(new Set<string>()) // 이 화면에서 방금 도착한 답: 글자를 흘려 보여 줌
   const [flowed, setFlowed] = useState<Set<string>>(new Set())
 
-  // 대화 칸만 스크롤함(scrollIntoView는 창 전체까지 끌어내려서 쓰지 않음)
+  // 맨 아래에 붙어 있기: 아래를 보고 있으면(위로 올려 읽는 중이 아니면) 대화 열이 자랄 때마다 바로 맨 아래로.
+  // 부드러운 스크롤은 내용이 계속 자라면 중간에 멈춰 작업 표시가 입력창 밑에 걸치므로 쓰지 않음
+  const stick = useRef(true)
   const scroller = () => end.current?.closest('.thread') as HTMLElement | null
-  const toBottom = (behavior: ScrollBehavior = 'smooth') => { const el = scroller(); el?.scrollTo({ top: el.scrollHeight, behavior }) }
-  // 글자가 흐르는 동안 아래를 보고 있던 사람만 따라 내려 줌
-  const follow = () => {
+  const toBottom = () => { const el = scroller(); if (el) el.scrollTop = el.scrollHeight }
+  useEffect(() => {
     const el = scroller()
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 200) toBottom('auto')
-  }
+    const col = el?.firstElementChild
+    if (!el || !col) return
+    const onScroll = () => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }
+    const ro = new ResizeObserver(() => { if (stick.current) toBottom() })
+    el.addEventListener('scroll', onScroll, { passive: true })
+    ro.observe(col)
+    return () => { el.removeEventListener('scroll', onScroll); ro.disconnect() }
+  }, [])
   const append = (m: ChatMessage) => setSession((s) => s && { ...s, messages: [...s.messages, m] })
   const fail = (text: string) => append(local('assistant', text, 'error'))
 
@@ -101,11 +108,13 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
 
   const send = (text: string) => {
     if (busyRef.current || !text.trim()) return
+    stick.current = true // 보내면 다시 맨 아래를 따라감
     append(local('user', text))
     run((signal) => api.send(id, text, onEvent, signal))
   }
   const act = (cardId: string, action: string, payload?: unknown) => {
     if (busyRef.current) return
+    stick.current = true
     run((signal) => api.act(id, { cardId, action, payload }, onEvent, signal))
   }
 
@@ -136,13 +145,8 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   }, [stampFromList])
 
   const count = session?.messages.length ?? 0
-  // 세션을 열면 스크롤 없이 바로 마지막 대화에서 시작하고, 그 뒤 새로 붙는 말만 부드럽게 따라 내려감
-  const placed = useRef(false)
-  useLayoutEffect(() => {
-    if (!count) return
-    if (!placed.current) { placed.current = true; toBottom('auto'); return }
-    toBottom()
-  }, [count, busy])
+  // 세션을 열면 스크롤 없이 바로 마지막 대화에서 시작
+  useLayoutEffect(() => { if (stick.current) toBottom() }, [count, busy])
 
   const msgs = session?.messages ?? []
   const last = [...msgs].reverse().find((m) => m.role === 'assistant' && !m.id.startsWith('local-'))
@@ -176,11 +180,11 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
         const isFresh = fresh.current.has(m.id)
         const flowing = isFresh && !flowed.has(m.id)
         const lead = isFresh
-          ? <FlowText text={m.text} onTick={follow} onDone={() => { setFlowed((f) => new Set(f).add(m.id)); requestAnimationFrame(() => toBottom()) }} />
+          ? <FlowText text={m.text} onDone={() => setFlowed((f) => new Set(f).add(m.id))} />
           : m.text
         return (
           <div key={m.id} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
-            <span className="ai-mark" data-m={m.mascot} aria-hidden="true" />
+            <span className="ai-mark" aria-hidden="true" />
             <div className="ai-body">
               {m.trace && <TraceSummary trace={m.trace} took={m.took} />}
               {m.text && <p>{lead}</p>}
