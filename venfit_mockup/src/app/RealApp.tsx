@@ -18,7 +18,7 @@ function Login() {
   return (
     <main className="login">
       <section className="login-card">
-        <div className="login-brand"><span className="brand-mascot" aria-hidden="true" />Ven:Fit</div>
+        <div className="login-brand"><img className="brand-icon" src="/brand/logo/venfit-favicon-32.svg" width={24} height={24} alt="" />Ven:Fit</div>
         <div>
           <h1>{users ? '로그인할 계정을 골라 주세요' : '채팅으로 끝내는 구매 업무'}</h1>
           <p>{users ? 'VDF디스플레이 회사 계정이에요.' : '구매요청 등록부터 업체 추천, 견적 비교까지 벤핏이 대화 속에서 도와드려요.'}</p>

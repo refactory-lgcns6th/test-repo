@@ -29,7 +29,7 @@
   --m-needs-review: url(/brand/mascot/dark/needs-review.svg);
   --m-error: url(/brand/mascot/dark/error.svg);
 }
-.ai-mark, .brand-mascot { background: var(--m-idle) center / contain no-repeat; }
+.ai-mark { background: var(--m-idle) center / contain no-repeat; }
 .ai-mark[data-m="typing"] { background-image: var(--m-typing); }
 .ai-mark[data-m="thinking"] { background-image: var(--m-thinking); }
 .ai-mark[data-m="working"] { background-image: var(--m-working); }
@@ -38,7 +38,3 @@
 .ai-mark[data-m="needs-review"] { background-image: var(--m-needs-review); }
 .ai-mark[data-m="error"] { background-image: var(--m-error); }
 .msg-ai.working .ai-mark { background-image: var(--m-working); }
-/* 사이드바 로고는 바탕이 어두운 기본·다크 모드에서 흰 유리, 밝은 라이트 모드에서 하늘색 */
-:root { --logo: url(/brand/mascot/dark/idle.svg); }
-:root[data-theme~="light"] { --logo: url(/brand/mascot/light/idle.svg); }
-.side .brand-mascot { background-image: var(--logo); }
