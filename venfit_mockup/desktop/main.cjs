@@ -74,5 +74,10 @@ ipcMain.on('venfit:open', (_, href) => {
   if (typeof href === 'string' && href.startsWith('#/')) win.webContents.send('venfit:go', href)
 })
 
-app.whenReady().then(createWindows)
+// 한 번만 뜸: 다시 실행하면 새로 띄우지 않고 떠 있는 앱 창을 앞으로 가져옴
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() } })
+  app.whenReady().then(createWindows)
+}
 app.on('window-all-closed', () => app.quit())
