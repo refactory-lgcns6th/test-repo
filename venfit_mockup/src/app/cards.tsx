@@ -1,7 +1,7 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Card as CardData, CardAction } from '../../shared/contract'
 import { IconChevronRight, IconExternal } from '../components/Icons'
-import { Btn, Card, DoneActions, Evidence, KV, Verdict } from '../components/ui'
+import { Actions, Card, Evidence, KV, Verdict } from '../components/ui'
 import { stamp } from './api'
 import { QuoteBars, SuccessMark } from './Work'
 
@@ -17,90 +17,66 @@ type Props = {
   onPanel: (p: PanelRef) => void
 }
 
-type Done = { action: string; label: string; by: string; at: string }
+const numeric = (v: string) => /^[\d,.\s]+(원|일|EA|%)?$/.test(v.trim()) || /^[—-]$/.test(v.trim())
+const statusText = (s: string) => (s === 'ok' || s === '확인' ? <span className="v ok">확인</span> : s === 'unknown' || s === '미확인' ? <span className="v unk">미확인</span> : s)
 
-function Actions({ actions, done, busy, onPress }: { actions: CardAction[]; done?: Done; busy: boolean; onPress: (a: CardAction) => void }) {
-  if (done) return <DoneActions done={done.label} rest={actions.filter((a) => a.id !== done.action).map((a) => a.label)} by={`${done.by} · ${stamp(done.at)}`} />
-  if (!actions.length) return null
-  const marked = actions.some((a) => a.kind)
+// 첫 화면 '내 차례'와 briefing 카드가 같이 쓰는 목록. 누르면 그 문장을 보냄
+export function BriefList({ items, busy, onSend }: { items: { title: string; sub: string; action: string; send: string }[]; busy: boolean; onSend: (text: string) => void }) {
   return (
-    <div className="card-actions">
-      {actions.map((a, i) => (
-        <Btn key={a.id} kind={a.kind ?? (!marked && i === 0 ? 'primary' : 'secondary')} disabled={busy} onClick={() => onPress(a)}>{a.label}</Btn>
-      ))}
-    </div>
-  )
-}
-
-const statusText = (s: string) => (s === 'ok' || s === '확인' ? '✓ 확인' : s === 'unknown' || s === '미확인' ? '? 미확인' : s)
-
-// 05 브리핑·00-B 최근 요청 목록 모양. 첫 화면과 briefing 카드가 같이 씀
-export function BriefList({ items, numbered, busy, onSend }: { items: { title: string; sub: string; action: string; send: string }[]; numbered: boolean; busy: boolean; onSend: (text: string) => void }) {
-  const List = numbered ? 'ol' : 'ul'
-  return (
-    <List style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+    <ul className="brief">
       {items.map((t, i) => (
-        <li key={`${t.title}-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '16px 0', borderBottom: '1px solid var(--color-border)' }}>
-          {numbered && <span className="t-caption num" style={{ width: 24, flex: 'none' }}>{i + 1}</span>}
-          <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-            <span className="t-body-strong num">{t.title}</span>
-            <span className="t-meta c-secondary num">{t.sub}</span>
-          </div>
-          {t.action && (
-            <button type="button" className="btn btn-text" style={{ color: 'var(--color-text)' }} disabled={busy} onClick={() => onSend(t.send)}>
-              {t.action} <IconChevronRight />
-            </button>
-          )}
+        <li key={`${t.title}-${i}`}>
+          <button type="button" className="todo-row" disabled={busy} onClick={() => onSend(t.send)}>
+            <div><b className="num">{t.title}</b><span className="num">{t.sub}</span></div>
+            {t.action && <em>{t.action} <IconChevronRight /></em>}
+          </button>
         </li>
       ))}
-    </List>
+    </ul>
   )
 }
-
-const linkBtn: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 4, border: 0, background: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline', whiteSpace: 'nowrap' }
-const field: CSSProperties = { width: '100%', minHeight: 44, padding: '10px 12px', border: '1px solid var(--color-border-strong)', borderRadius: 'var(--radius-control)', background: 'var(--color-surface-raised)', fontSize: 15, lineHeight: 1.6 }
 
 function Vendors({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<CardData, { type: 'vendors' }> }) {
   const [picked, setPicked] = useState(() => new Set(c.rows.filter((r) => r.selected).map((r) => r.code)))
   const hasCheck = c.rows.some((r) => r.selectable)
   // columns가 업체·판정까지 담아 오면 그대로, cells 머리글만 오면 앞 두 열을 붙임
-  const head = c.columns.length === (c.rows[0]?.cells.length ?? 0) + 2 ? c.columns : ['업체', '판정', ...c.columns]
+  const head = c.columns.length === (c.rows[0]?.cells.length ?? 0) + 2 ? c.columns.slice(2) : c.columns
   const open = (code: string) => onPanel({ cardId: c.id, key: code })
   const toggle = (code: string) => { const n = new Set(picked); if (n.has(code)) n.delete(code); else n.add(code); setPicked(n) }
+  const right = head.map((_, i) => c.rows.every((r) => numeric(r.cells[i] ?? '')))
   return (
     <Card title={c.title} meta={c.meta} linked={panel?.cardId === c.id}>
       <div className="tbl-wrap">
-        <table className="tbl">
+        <table>
           <thead>
             <tr>
-              {hasCheck && <th style={{ width: 36 }}><span className="sr-only">견적 요청 선택</span></th>}
-              {head.map((h) => <th key={h}>{h}</th>)}
-              <th><span className="sr-only">평가 근거</span></th>
+              {hasCheck && <th style={{ width: 40 }}><span className="sr">견적 요청 선택</span></th>}
+              <th>업체</th><th>판정</th>
+              {head.map((h, i) => <th key={h} className={right[i] ? 'r' : undefined}>{h}</th>)}
+              <th><span className="sr">근거</span></th>
             </tr>
           </thead>
           <tbody>
             {c.rows.map((r) => {
               const shown = panel?.cardId === c.id && panel.key === r.code
               return (
-                <tr key={r.code} className={shown ? 'is-focus' : undefined} onClick={() => open(r.code)} style={{ cursor: 'pointer' }}>
+                <tr key={r.code} className={`click${shown ? ' on' : ''}${r.verdict === 'fail' ? ' dim' : ''}`} onClick={() => open(r.code)}>
                   {hasCheck && (
                     <td onClick={(e) => e.stopPropagation()}>
-                      {r.selectable && <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.code)} disabled={busy || !!c.done} onChange={() => toggle(r.code)} />}
+                      {r.selectable && <input className="chk" type="checkbox" aria-label={`${r.name} 견적 요청`} checked={picked.has(r.code)} disabled={busy || !!c.done} onChange={() => toggle(r.code)} />}
                     </td>
                   )}
-                  <td><span className="t-body-strong" style={{ fontSize: 13 }}>{r.name}</span>{r.sub && <> <span className="t-caption">{r.sub}</span></>}</td>
+                  <td className="vname"><b>{r.name}</b>{r.sub && <span>{r.sub}</span>}</td>
                   <td><Verdict v={r.verdict} /></td>
-                  {r.cells.map((v, i) => <td key={i} className={r.verdict === 'fail' ? 'c-secondary' : undefined}>{v}</td>)}
-                  <td>
-                    <button type="button" className="btn-text" style={linkBtn} aria-pressed={shown} aria-label={`${r.name} 평가 근거 보기`} onClick={(e) => { e.stopPropagation(); open(r.code) }}>근거</button>
-                  </td>
+                  {r.cells.map((v, i) => <td key={i} className={right[i] ? 'r num' : i === r.cells.length - 1 ? 'why' : v.length <= 14 ? 'nw' : undefined}>{v}</td>)}
+                  <td><button type="button" className="link" aria-pressed={shown} aria-label={`${r.name} 근거 보기`} onClick={(e) => { e.stopPropagation(); open(r.code) }}>근거</button></td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       </div>
-      <Actions actions={c.actions} done={c.done} busy={busy} onPress={(a) => onAct(c.id, a.id, { selected: [...picked] })} />
+      <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id, { selected: [...picked] })} note={!c.done && hasCheck ? `${picked.size}곳 선택` : undefined} />
     </Card>
   )
 }
@@ -114,24 +90,17 @@ function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<
     const set = (k: keyof typeof draft) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value })
     const id = `mail-${c.id}`
     return (
-      <Card title={`${c.title} 수정`} meta="저장 전">
-        <form style={{ display: 'flex', flexDirection: 'column', gap: 16 }} onSubmit={(e) => { e.preventDefault(); onAct(c.id, 'edit', draft); setDraft(null) }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <label htmlFor={`${id}-to`} className="t-meta c-secondary">받는 사람</label>
-            <input id={`${id}-to`} type="email" required style={field} value={draft.to} onChange={set('to')} />
+      <Card title={`${c.vendor} · 메일 고치기`} meta={`v${c.version} · 저장 전`}>
+        <form onSubmit={(e) => { e.preventDefault(); onAct(c.id, 'edit', draft); setDraft(null) }}>
+          <div className="card-body stack">
+            <div className="field"><label htmlFor={`${id}-to`}>받는 사람</label><input id={`${id}-to`} type="email" required value={draft.to} onChange={set('to')} /></div>
+            <div className="field"><label htmlFor={`${id}-subject`}>제목</label><input id={`${id}-subject`} type="text" required value={draft.subject} onChange={set('subject')} /></div>
+            <div className="field"><label htmlFor={`${id}-body`}>본문</label><textarea id={`${id}-body`} rows={12} required value={draft.body} onChange={set('body')} /></div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <label htmlFor={`${id}-subject`} className="t-meta c-secondary">제목</label>
-            <input id={`${id}-subject`} type="text" required style={field} value={draft.subject} onChange={set('subject')} />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <label htmlFor={`${id}-body`} className="t-meta c-secondary">본문</label>
-            <textarea id={`${id}-body`} rows={12} required style={{ ...field, resize: 'vertical' }} value={draft.body} onChange={set('body')} />
-          </div>
-          <div className="card-actions">
-            <button type="submit" className="btn btn-primary" disabled={busy}>저장</button>
-            <Btn onClick={() => setDraft(null)}>취소</Btn>
-            <span className="t-caption" style={{ marginLeft: 8 }}>저장하면 v{c.version + 1}이 되고, 다시 승인해야 보내져요.</span>
+          <div className="card-foot">
+            <button type="submit" className="btn btn-pri" disabled={busy}>저장</button>
+            <button type="button" className="btn btn-sec" onClick={() => setDraft(null)}>취소</button>
+            <span className="note">저장하면 v{c.version + 1}이 되고, 다시 승인해야 보내져요.</span>
           </div>
         </form>
       </Card>
@@ -140,50 +109,50 @@ function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<
   return (
     <Card
       title={c.title}
+      meta={state && !c.done ? state : undefined}
       linked={shown}
-      meta={shown ? '오른쪽에 전문' : <button type="button" className="btn btn-text" style={{ color: 'var(--color-text)' }} onClick={() => onPanel({ cardId: c.id, key: 'mail' })}>전문 보기</button>}
+      end={shown ? <span className="muted">오른쪽에 전문</span> : <button type="button" className="link" onClick={() => onPanel({ cardId: c.id, key: 'mail' })}>전문 보기</button>}
     >
-      <KV rows={[
-        ['받는 사람', c.to],
-        ['제목', c.subject],
-        ['본문', summary],
-        ...(state && !c.done ? [['상태', state] as [string, string]] : []),
-      ]} />
+      <div className="card-body"><KV rows={[['받는 사람', c.to], ['제목', c.subject], ['본문', summary]]} /></div>
       <Actions
         actions={c.actions}
         done={c.done}
         busy={busy}
-        onPress={(a) => (a.id === 'edit' ? setDraft({ to: c.to, subject: c.subject, body: c.body }) : onAct(c.id, a.id))}
+        stamp={stamp}
+        onPress={(a: CardAction) => (a.id === 'edit' ? setDraft({ to: c.to, subject: c.subject, body: c.body }) : onAct(c.id, a.id))}
       />
     </Card>
   )
 }
 
+const lawLevel = { 위험: 'risk', 주의: 'warn', '판단 불가': 'unk', '해당 없음': 'ok' } as const
+
 export function CardView(p: Props) {
   const { card: c, busy, panel, onAct, onSend, onPanel } = p
   switch (c.type) {
-    case 'kv': {
-      if (!c.rows.some((r) => r.status)) return <Card title={c.title} meta={c.meta}><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></Card>
+    case 'kv':
+      if (!c.rows.some((r) => r.status)) return <Card title={c.title} meta={c.meta}><div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div></Card>
       return (
         <Card title={c.title} meta={c.meta}>
-          <dl className="kv" style={{ gridTemplateColumns: '112px 1fr auto' }}>
-            {c.rows.map((r, i) => (
-              <div key={i} style={{ display: 'contents' }}>
-                <dt>{r.label}</dt>
-                <dd>{r.value}{r.note && <span className="t-caption">{r.note}</span>}</dd>
-                <dd className="t-meta" style={{ fontWeight: statusText(r.status ?? '') === '? 미확인' ? 600 : 500 }}>{r.status ? statusText(r.status) : ''}</dd>
-              </div>
-            ))}
-          </dl>
+          <div className="card-body">
+            <dl className="kv with-status">
+              {c.rows.map((r, i) => (
+                <div key={i} style={{ display: 'contents' }}>
+                  <dt>{r.label}</dt>
+                  <dd className="num">{r.value}{r.note && <small>{r.note}</small>}</dd>
+                  <dd>{r.status ? statusText(r.status) : ''}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         </Card>
       )
-    }
     case 'erp_item':
     case 'bundle':
       return (
-        <Card title={c.title} meta={c.meta}>
-          <KV rows={c.rows.map((r) => [r.label, r.value, r.note])} />
-          <Actions actions={c.actions} done={c.done} busy={busy} onPress={(a) => onAct(c.id, a.id)} />
+        <Card title={c.title} meta={c.meta} className={c.type === 'bundle' && !c.done ? 'decide' : ''}>
+          <div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div>
+          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} note={c.type === 'bundle' ? 'ERP는 견적을 받기만 하고, 발주는 ERP 담당자가 확정해요.' : undefined} />
         </Card>
       )
     case 'vendors':
@@ -192,96 +161,90 @@ export function CardView(p: Props) {
       return <Mail {...p} card={c} />
     case 'table': {
       const hasSrc = c.rows.some((r) => r.source)
+      const compare = c.title.startsWith('견적 비교')
+      const right = c.columns.map((_, i) => i > 0 && c.rows.every((r) => numeric(r.cells[i] ?? '')))
       return (
         <Card title={c.title} meta={c.meta} linked={panel?.cardId === c.id}>
-          {c.title.startsWith('견적 비교') && <QuoteBars rows={c.rows} />}
+          {compare && <QuoteBars rows={c.rows} />}
           <div className="tbl-wrap">
-            <table className="tbl num">
-              <thead><tr>{c.columns.map((h) => <th key={h}>{h}</th>)}{hasSrc && <th>원본</th>}</tr></thead>
+            <table className="num">
+              <thead><tr>{c.columns.map((h, i) => <th key={h} className={right[i] ? 'r' : undefined}>{h}</th>)}{hasSrc && <th><span className="sr">원본</span></th>}</tr></thead>
               <tbody>
-                {c.rows.map((r, i) => (
-                  <tr key={i} className={i === 0 && c.title.startsWith('견적 비교') ? 'is-best' : undefined}>
-                    {r.cells.map((v, j) => <td key={j}>{v}</td>)}
-                    {hasSrc && (
-                      <td>
-                        {r.source && (
-                          <button type="button" className="btn-text" style={linkBtn} aria-pressed={panel?.cardId === c.id && panel.key === String(i)} aria-label={`${r.cells[0] ?? ''} 원본 보기`} onClick={() => onPanel({ cardId: c.id, key: String(i) })}>
-                            원본 <IconExternal size={12} />
-                          </button>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                ))}
+                {c.rows.map((r, i) => {
+                  const shown = panel?.cardId === c.id && panel.key === String(i)
+                  return (
+                    <tr key={i} className={`${r.source ? 'click' : ''}${shown ? ' on' : ''}`} onClick={r.source ? () => onPanel({ cardId: c.id, key: String(i) }) : undefined}>
+                      {r.cells.map((v, j) => (
+                        <td key={j} className={right[j] ? 'r' : j === 0 ? 'vname' : v.length <= 14 ? 'nw' : undefined}>
+                          {j === 0 ? <><b>{v}</b>{compare && <span className={i === 0 ? 'rank' : undefined}>{i + 1}순위</span>}</> : v}
+                        </td>
+                      ))}
+                      {hasSrc && (
+                        <td>{r.source && <button type="button" className="link" aria-pressed={shown} aria-label={`${r.cells[0] ?? ''} 원본 보기`} onClick={(e) => { e.stopPropagation(); onPanel({ cardId: c.id, key: String(i) }) }}>원본</button>}</td>
+                      )}
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
-          {!!c.notes?.length && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {c.notes.map((n, i) => <span key={i} className="t-caption num">{n}</span>)}
-            </div>
-          )}
+          {!!c.notes?.length && <div className="card-note num">{c.notes.map((n, i) => <div key={i}>{n}</div>)}</div>}
         </Card>
       )
     }
     case 'result':
       return (
-        <Card title={c.title}>
-          {c.tone === 'ok' && <SuccessMark />}
-          {c.tone === 'fail' && <p className="t-meta c-danger" style={{ margin: 0, fontWeight: 600 }}>× 실패</p>}
-          <KV rows={c.rows.map((r) => [r.label, r.value])} />
-          {c.note && <span className="t-caption">{c.note}</span>}
-          {c.link && (
-            <a className="btn btn-text" href={c.link.href} target="_blank" rel="noreferrer" style={{ alignSelf: 'flex-start', padding: 0, color: 'var(--color-text)' }}>
-              {c.link.label} <IconExternal /><span className="sr-only">새 창에서 열림</span>
-            </a>
-          )}
+        <Card title={c.title} end={c.link && <a className="link" href={c.link.href} target="_blank" rel="noreferrer">{c.link.label} <IconExternal size={12} /><span className="sr">새 창에서 열림</span></a>}>
+          <div className="card-body stack">
+            <div className="result-head">
+              {c.tone === 'ok' ? <SuccessMark /> : <span className="v risk">실패</span>}
+            </div>
+            <KV rows={c.rows.map((r) => [r.label, r.value])} />
+            {c.note && <span className="muted" style={{ fontSize: 13 }}>{c.note}</span>}
+          </div>
         </Card>
       )
     case 'human_check':
       return (
         <Card title={c.title}>
-          <KV rows={c.rows.map((r) => [r.label, r.danger ? <span className="c-danger">{r.value}</span> : r.value])} />
-          {!!c.options.length && (
-            <dl className="kv" style={{ paddingTop: 16, borderTop: '1px solid var(--color-border)', rowGap: 8 }}>
-              {c.options.map((o) => (
-                <div key={o.label} style={{ display: 'contents' }}>
-                  <dt style={{ color: 'var(--color-text)', fontWeight: 600 }}>{o.label}</dt>
-                  <dd className="t-meta c-secondary">{o.desc}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          <Actions actions={c.actions} done={c.done} busy={busy} onPress={(a) => onAct(c.id, a.id)} />
+          <div className="card-body stack">
+            <KV rows={c.rows.map((r) => [r.label, r.danger ? <span style={{ color: 'var(--risk)' }}>{r.value}</span> : r.value])} />
+            {!!c.options.length && (
+              <dl className="options">
+                {c.options.map((o) => <div key={o.label} style={{ display: 'contents' }}><dt>{o.label}</dt><dd>{o.desc}</dd></div>)}
+              </dl>
+            )}
+          </div>
+          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} />
         </Card>
       )
     case 'legal': {
       const count = (['위험', '주의', '판단 불가', '해당 없음'] as const).map((l) => [l, c.items.filter((x) => x.level === l).length] as const).filter(([, n]) => n)
       return (
-        <Card title={c.title}>
-          {!!count.length && <p className="t-meta" style={{ margin: 0 }}>판정 · {count.map(([l, n]) => `${l} ${n}건`).join(' · ')}</p>}
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {c.items.map((r, i) => (
-              <li key={i} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span className="t-body-strong" style={{ display: 'flex', gap: 12 }}>
-                  <span className={r.level === '위험' ? 'c-danger' : undefined} style={{ flex: 'none', minWidth: 64 }}>{r.level}</span>
-                  <span>{r.article}</span>
-                </span>
-                <span className="t-body" style={{ paddingLeft: 76 }}>{r.why}</span>
-                {r.quote && <p className="quote" style={{ paddingLeft: 76 }}>“{r.quote}”</p>}
-                <span className="t-caption" style={{ paddingLeft: 76 }}>{r.source}</span>
-              </li>
-            ))}
-          </ul>
-          {c.note && <span className="t-caption">{c.note}</span>}
+        <Card title={c.title} meta="AI 제안" end={count.length ? <span className="muted">{count.map(([l, n]) => `${l} ${n}`).join(' · ')}</span> : undefined}>
+          <div className="card-body">
+            <ul className="laws">
+              {c.items.map((r, i) => (
+                <li key={i} className="law">
+                  <span className={`v ${lawLevel[r.level]}`}>{r.level}</span>
+                  <div>
+                    <b>{r.article}</b>
+                    <p>{r.why}</p>
+                    {r.quote && <details><summary>조문 보기</summary><p className="quote">“{r.quote}”</p></details>}
+                    <cite>{r.source}</cite>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {c.note && <div className="card-note">{c.note}</div>}
         </Card>
       )
     }
     case 'briefing':
       return (
-        <Card title={c.title}>
-          <BriefList items={c.items} numbered busy={busy} onSend={onSend} />
-          {c.meta && <span className="t-caption num">{c.meta}</span>}
+        <Card title={c.title} meta={c.meta}>
+          <div className="card-body"><BriefList items={c.items} busy={busy} onSend={onSend} /></div>
         </Card>
       )
   }
@@ -293,29 +256,25 @@ export function panelFor(card: CardData | undefined, key: string): { title: stri
     const r = card.rows.find((x) => x.code === key)
     if (!r) return null
     return {
-      title: `${r.name} 평가 근거`,
+      title: '업체 근거',
       body: (
         <>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="t-title">{r.sub ? `${r.name} · ${r.sub}` : r.name} · <Verdict v={r.verdict} /></span>
-            {r.summary && <span className="t-meta c-secondary">{r.summary}</span>}
-          </div>
+          <div className="panel-sum"><b>{r.name}</b>{r.sub && <span>{r.sub}</span>}</div>
+          <div className="verdict-box"><Verdict v={r.verdict} />{r.summary && <p>{r.summary}</p>}</div>
           {r.evidence?.length
-            ? r.evidence.map((e, i) => <Evidence key={i} title={e.title} verdict={e.verdict} quote={e.quote && `“${e.quote}”`} source={e.source} />)
-            : <p className="t-caption" style={{ margin: 0 }}>모은 근거가 아직 없어요.</p>}
+            ? <><p className="panel-sec">근거 {r.evidence.length}건</p>{r.evidence.map((e, i) => <Evidence key={i} {...e} />)}</>
+            : <p className="muted" style={{ margin: 0, fontSize: 13 }}>모은 근거가 아직 없어요.</p>}
         </>
       ),
     }
   }
   if (card?.type === 'mail') {
     return {
-      title: `${card.vendor} 메일 초안 v${card.version}`,
+      title: '메일 전문',
       body: (
         <>
-          <div style={{ paddingBottom: 24, borderBottom: '1px solid var(--color-border)' }}>
-            <KV rows={[['받는 사람', card.to], ['제목', card.subject]]} />
-          </div>
-          <p className="t-body num" style={{ margin: 0, whiteSpace: 'pre-line' }}>{card.body}</p>
+          <div className="panel-sum"><b>{card.vendor} · 초안 v{card.version}</b><span>받는 사람 {card.to}</span></div>
+          <div className="doc"><p><b>{card.subject}</b></p><p style={{ whiteSpace: 'pre-line', marginTop: 10 }}>{card.body}</p></div>
         </>
       ),
     }
@@ -324,13 +283,12 @@ export function panelFor(card: CardData | undefined, key: string): { title: stri
     const src = card.rows[Number(key)]?.source
     if (!src) return null
     return {
-      title: src.title,
+      title: '견적 원본',
       body: (
-        <ol className="panel-card" style={{ margin: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8 }} aria-label="원문">
-          {src.lines.map((line, i) => (
-            <li key={i} className="t-meta num" style={{ display: 'flex', gap: 12, fontWeight: 400 }}><span className="c-muted" style={{ flex: 'none', width: 16 }}>{i + 1}</span><span>{line}</span></li>
-          ))}
-        </ol>
+        <>
+          <div className="panel-sum"><b>{src.title}</b><span>{card.rows[Number(key)].cells[0]}</span></div>
+          <div className="doc num">{src.lines.map((line, i) => <p key={i}>{line}</p>)}</div>
+        </>
       ),
     }
   }

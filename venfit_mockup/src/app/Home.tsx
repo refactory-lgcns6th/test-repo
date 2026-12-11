@@ -6,7 +6,9 @@ import { api, stamp } from './api'
 import { BriefList } from './cards'
 import { FlowText } from './FlowText'
 
-// 새 대화 첫 화면: 구매 담당자는 05 브리핑, 요청자는 00-B 모양
+const today = () => new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' })
+
+// 새 대화 첫 화면: 인사 한 줄, 내 차례 목록, 추천 칩과 입력창
 export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (sessionId: string, text: string) => void }) {
   const [home, setHome] = useState<HomeData | null>(null)
   const [at, setAt] = useState('')
@@ -43,35 +45,29 @@ export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (se
   return (
     <ChatScreen
       sidebar={sidebar}
-      title=""
-      workMenu={false}
-      center
-      note={buyer ? '' : '등록 버튼을 누르기 전에는 ERP에 아무것도 올라가지 않아요.'}
+      header={<span className="top-meta">{today()}</span>}
+      home
+      note={buyer ? undefined : '등록 버튼을 누르기 전에는 ERP에 아무것도 올라가지 않아요.'}
       chips={home?.chips ?? []}
       predictions={home?.chips ?? []}
+      placeholder=""
       composerDisabled={starting}
       onSend={start}
-      above={warn.length > 0 && (
-        <div role="status" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {warn.map((w) => <p key={w} className="t-meta c-danger" style={{ margin: 0 }}>{w}</p>)}
-        </div>
-      )}
+      above={warn.length > 0 && <div className="warn-box" role="status">{warn.map((w) => <p key={w}>{w}</p>)}</div>}
     >
       {home && (
-        <section style={{ position: 'relative', isolation: 'isolate', display: 'flex', flexDirection: 'column', gap: 24 }} aria-labelledby="home-title">
-          <div className="home-aurora" aria-hidden="true" />
-          <div className="msg-bot-lead" style={{ alignItems: 'center' }}>
-            <img src="/brand/mascot/venfit-mascot-a-idle.svg" alt="" />
-            <h2 id="home-title" className="t-greeting" style={{ margin: 0 }}><FlowText text={home.greeting} /></h2>
+        <>
+          <div className="hello enter">
+            <h2><FlowText text={home.greeting} /></h2>
+            <p className="num">{stamp(at)} 기준</p>
           </div>
           {home.items.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              {!buyer && <h3 className="t-meta c-secondary" style={{ margin: 0, paddingBottom: 8, borderBottom: '1px solid var(--color-border)' }}>최근 내 요청</h3>}
-              <BriefList items={home.items} numbered={buyer} busy={starting} onSend={start} />
-            </div>
+            <section className="todo enter" style={{ animationDelay: '60ms' }}>
+              <h3>{buyer ? '내 차례' : '최근 내 요청'}</h3>
+              <BriefList items={home.items} busy={starting} onSend={start} />
+            </section>
           )}
-          <p className="t-caption num" style={{ margin: 0 }}>{stamp(at)} 기준</p>
-        </section>
+        </>
       )}
     </ChatScreen>
   )

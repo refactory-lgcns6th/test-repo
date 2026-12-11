@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SessionSummary, User } from '../../shared/contract'
 import type { SidebarProps } from '../components/Sidebar'
-import { api, getUserId, isToday, logout, setUserId } from './api'
+import { api, getUserId, logout, setUserId } from './api'
 import { Conversation } from './Conversation'
 import { Home } from './Home'
 import { Toasts, type Toast } from './Work'
 
 const roleName = { requester: '요청자', buyer: '구매 담당자' } as const
 
-// 01 로그인 모양. '회사 계정으로 로그인'을 누르면 계정을 고르는 단계(회사 SSO 흉내)
+// 로그인: '회사 계정으로 로그인'을 누르면 계정을 고르는 단계(회사 SSO 흉내)
 function Login() {
   const [users, setUsers] = useState<User[] | null>(null)
   const [error, setError] = useState('')
@@ -16,30 +16,28 @@ function Login() {
   const choose = (u: User) => { setUserId(u.id); location.hash = '#/home' }
 
   return (
-    <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
-      <section className="card" style={{ width: '100%', maxWidth: 388, padding: '28px 32px 40px', gap: 40, background: 'var(--color-glass-surface)', boxShadow: 'var(--shadow-panel)' }}>
-        <img src="/brand/venfit-web-120x32.svg" width={120} height={32} alt="Ven:Fit" />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-          <div>
-            <h1 className="t-body-strong" style={{ margin: 0 }}>{users ? '로그인할 계정을 골라 주세요' : '채팅으로 시작하는 구매 자동화'}</h1>
-            <p className="t-body" style={{ margin: 0 }}>{users ? 'VDF디스플레이 회사 계정이에요.' : '구매요청 등록부터 업체 추천, 견적 비교까지 벤핏이 대화 속에서 도와드려요.'}</p>
-          </div>
-          {users
-            ? (
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {users.map((u) => (
-                  <li key={u.id}>
-                    <button type="button" className="btn btn-secondary" style={{ width: '100%', height: 'auto', padding: '12px 16px', flexDirection: 'column', alignItems: 'flex-start', gap: 4, lineHeight: 1.4 }} onClick={() => choose(u)}>
-                      <span className="t-body-strong">{u.name} · {roleName[u.role]}</span>
-                      <span className="t-caption" style={{ whiteSpace: 'normal', textAlign: 'left' }}>{u.dept}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )
-            : <button type="button" className="btn btn-primary" style={{ width: '100%' }} onClick={pick}>회사 계정으로 로그인</button>}
-          {error && <p role="alert" className="t-meta c-danger" style={{ margin: 0 }}>{error}</p>}
+    <main className="login">
+      <section className="login-card">
+        <div className="login-brand"><img className="for-light" src="/brand/logo/venfit-web-96x24.svg" width={96} height={24} alt="벤핏" /><img className="for-dark" src="/brand/logo/venfit-web-96x24-on-dark.svg" width={96} height={24} alt="" /></div>
+        <div>
+          <h1>{users ? '로그인할 계정을 골라 주세요' : '채팅으로 끝내는 구매 업무'}</h1>
+          <p>{users ? 'VDF디스플레이 회사 계정이에요.' : '구매요청 등록부터 업체 추천, 견적 비교까지 벤핏이 대화 속에서 도와드려요.'}</p>
         </div>
+        {users
+          ? (
+            <ul>
+              {users.map((u) => (
+                <li key={u.id}>
+                  <button type="button" className="login-user" onClick={() => choose(u)}>
+                    <b>{u.name} · {roleName[u.role]}</b>
+                    <span>{u.dept}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+          : <button type="button" className="btn btn-pri btn-wide" onClick={pick}>회사 계정으로 로그인</button>}
+        {error && <p role="alert" className="err">{error}</p>}
       </section>
     </main>
   )
@@ -86,22 +84,18 @@ function Workspace({ sessionId }: { sessionId?: string }) {
     setSessions((list) => (list.some((x) => x.id === s.id) ? list.map((x) => (x.id === s.id ? { ...x, ...s } : x)) : [s, ...list]))
   }, [])
 
-  const sorted = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const archive = (s: SessionSummary) => api.archive(s.id, !s.archived).then((sum) => {
     onSummary(sum)
     if (sum.archived && s.id === sessionId) location.hash = '#/home' // 보고 있던 세션을 보관하면 첫 화면으로
   }).catch(() => {})
-  const row = (s: SessionSummary) => ({ id: s.id, title: s.title || '새 대화', href: `#/c/${encodeURIComponent(s.id)}`, notice: s.notice, noticeText: s.noticeText, current: s.id === sessionId, prLinked: !!s.prKey, archived: s.archived, onArchive: () => archive(s) })
-  const live = sorted.filter((s) => !s.archived)
+  const [busyId, setBusyId] = useState<string>()
   const sidebar: SidebarProps = {
     user: me ?? { name: '', dept: '' },
     onLogout: logout,
-    logo: { href: '#/home', label: 'Ven:Fit 새 대화로' },
-    today: live.filter((s) => isToday(s.updatedAt)).map(row),
-    past: live.filter((s) => !isToday(s.updatedAt)).map(row),
-    archived: sorted.filter((s) => s.archived).map(row),
-    newChatCurrent: !sessionId,
-    newChatHref: '#/home',
+    sessions,
+    currentId: sessionId,
+    busyId,
+    onArchive: archive,
   }
 
   const toastLayer = <Toasts items={toasts} onClose={closeToast} />
@@ -127,6 +121,7 @@ function Workspace({ sessionId }: { sessionId?: string }) {
         return p.text
       }}
       onSummary={onSummary}
+      onBusy={(b) => setBusyId(b ? sessionId : undefined)}
       refresh={refresh}
     /></>
   )

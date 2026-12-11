@@ -1,33 +1,16 @@
 import type { ReactNode } from 'react'
+import type { CardAction, Verdict as V } from '../../shared/contract'
 import { IconCheck } from './Icons'
 
-export type MascotState = 'idle' | 'typing' | 'thinking' | 'working' | 'awaiting-approval' | 'completed' | 'needs-review' | 'error'
+type Done = { action: string; label: string; by: string; at: string }
 
-export function UserMsg({ children }: { children: ReactNode }) {
-  return <div className="msg-user"><p>{children}</p></div>
-}
-
-// 벤핏 응답: 말풍선 없이 본문 → 카드 → 다음 할 일 → 시각 (FEPART 6.2)
-export function BotMsg({ pre, lead, mascot = 'idle', time, children }: { pre?: ReactNode; lead: ReactNode; mascot?: MascotState; time?: string; children?: ReactNode }) {
+export function Card({ title, meta, end, linked, className = '', children }: { title: ReactNode; meta?: ReactNode; end?: ReactNode; linked?: boolean; className?: string; children: ReactNode }) {
   return (
-    <article className="msg-bot">
-      {pre}
-      <div className="msg-bot-lead">
-        <img src={`/brand/mascot/venfit-mascot-a-${mascot}.svg`} alt="" />
-        <p className="t-body">{lead}</p>
-      </div>
-      {children}
-      {time && <span className="t-caption num">{time}</span>}
-    </article>
-  )
-}
-
-export function Card({ title, meta, linked, children, label }: { title: ReactNode; meta?: ReactNode; linked?: boolean; children: ReactNode; label?: string }) {
-  return (
-    <section className={`card${linked ? ' is-linked' : ''}`} aria-label={label ?? (typeof title === 'string' ? title : undefined)}>
+    <section className={`card${linked ? ' linked' : ''}${className ? ` ${className}` : ''}`} aria-label={typeof title === 'string' ? title : undefined}>
       <div className="card-head">
-        <h3>{title}</h3>
-        {meta && <span className="t-caption num">{meta}</span>}
+        <h4>{title}</h4>
+        {meta && <span className="meta">{meta}</span>}
+        {end && <span className="end">{end}</span>}
       </div>
       {children}
     </section>
@@ -40,61 +23,64 @@ export function KV({ rows }: { rows: [ReactNode, ReactNode, ReactNode?][] }) {
       {rows.map(([k, v, note], i) => (
         <div key={i} style={{ display: 'contents' }}>
           <dt>{k}</dt>
-          <dd><span className="num">{v}</span>{note && <span className="t-caption">{note}</span>}</dd>
+          <dd className="num">{v}{note && <small>{note}</small>}</dd>
         </div>
       ))}
     </dl>
   )
 }
 
-type BtnKind = 'primary' | 'secondary' | 'choice' | 'text' | 'selected' | 'completed' | 'disabled' | 'destructive'
-export function Btn({ kind = 'secondary', href, onClick, children, label, disabled }: { kind?: BtnKind; href?: string; onClick?: () => void; children: ReactNode; label?: string; disabled?: boolean }) {
-  const cls = `btn btn-${kind}`
-  if (kind === 'completed') return <button type="button" className={cls} aria-disabled="true" aria-label={label}><IconCheck />{children}</button>
-  if (kind === 'disabled') return <button type="button" className={cls} disabled aria-label={label}>{children}</button>
-  if (href) return <a className={cls} href={href} aria-label={label}>{children}</a>
-  return <button type="button" className={cls} onClick={onClick} aria-label={label} disabled={disabled}>{children}</button>
-}
+const btnClass = (kind: CardAction['kind'] | undefined, first: boolean) =>
+  kind === 'primary' || (!kind && first) ? 'btn btn-pri' : kind === 'destructive' ? 'btn btn-ghost btn-danger' : 'btn btn-sec'
 
-// 처리한 카드: 고른 버튼은 completed, 나머지는 disabled, 옆에 처리자·시각
-export function DoneActions({ done, rest, by }: { done: string; rest: string[]; by: string }) {
+// 카드 아래 버튼 줄. 처리한 뒤에는 버튼 자리에 '누가 언제 무엇을' 한 줄
+export function Actions({ actions, done, busy, onPress, note, stamp }: { actions: CardAction[]; done?: Done; busy: boolean; onPress: (a: CardAction) => void; note?: ReactNode; stamp: (iso: string) => string }) {
+  if (done) {
+    return (
+      <div className="card-foot done">
+        <div className="done-line"><IconCheck size={16} /><b>{done.label}</b><span>{done.by} · {stamp(done.at)}</span></div>
+      </div>
+    )
+  }
+  if (!actions.length) return null
+  const marked = actions.some((a) => a.kind)
   return (
-    <div className="card-actions">
-      <Btn kind="completed">{done}</Btn>
-      {rest.map((r) => <Btn key={r} kind="disabled">{r}</Btn>)}
-      <span className="t-caption num" style={{ marginLeft: 8 }}>{by}</span>
+    <div className="card-foot">
+      {actions.map((a, i) => (
+        <button key={a.id} type="button" className={btnClass(a.kind, !marked && i === 0)} disabled={busy} onClick={() => onPress(a)}>{a.label}</button>
+      ))}
+      {note && <span className="note">{note}</span>}
     </div>
   )
 }
 
-export type Action = { label: string; href?: string; onClick?: () => void; kind?: BtnKind; disabled?: boolean }
-export function NextStep({ question, actions }: { question?: ReactNode; actions: Action[] }) {
+// 답 아래 '다음 할 일': 첫 버튼이 추천
+export function NextStep({ question, actions, busy, onSend }: { question?: string; actions: string[]; busy: boolean; onSend: (text: string) => void }) {
   return (
-    <div className="next-step">
+    <div className="next">
       {question && <p>{question}</p>}
-      <div className="row">
+      <div className="next-row">
         {actions.map((a, i) => (
-          <Btn key={a.label} kind={a.kind ?? (i === 0 ? 'primary' : 'secondary')} href={a.href} onClick={a.onClick} disabled={a.disabled}>{a.label}</Btn>
+          <button key={a} type="button" className={`btn btn-sm ${i === 0 ? 'btn-pri' : 'btn-sec'}`} disabled={busy} onClick={() => onSend(a)}>{a}</button>
         ))}
       </div>
     </div>
   )
 }
 
-export function Verdict({ v }: { v: 'ok' | 'fail' | 'unknown' }) {
-  if (v === 'ok') return <span className="verdict">✓ 충족</span>
-  if (v === 'fail') return <span className="verdict verdict-fail">× 불충족</span>
-  return <span className="verdict verdict-unknown">? 미확인</span>
+const verdictText: Record<V, [string, string]> = { ok: ['ok', '적합'], fail: ['risk', '부적합'], unknown: ['unk', '확인 필요'] }
+export function Verdict({ v, text }: { v: V; text?: string }) {
+  const [cls, label] = verdictText[v]
+  return <span className={`v ${cls}`}>{text ?? label}</span>
 }
 
-export function Evidence({ title, verdict, quote, source }: { title: string; verdict?: 'ok' | 'fail' | 'unknown'; quote?: ReactNode; source?: ReactNode }) {
+const evText: Record<V, string> = { ok: '맞음', fail: '안 맞음', unknown: '근거 없음' }
+export function Evidence({ title, verdict, quote, source }: { title: string; verdict: V; quote?: string; source?: string }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div className="t-body-strong" style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-        <span>{title}</span>{verdict && <Verdict v={verdict} />}
-      </div>
+    <div className="ev">
+      <div className="ev-top">{title}<Verdict v={verdict} text={evText[verdict]} /></div>
       {quote && <p className="quote">{quote}</p>}
-      {source && <span className="t-caption">{source}</span>}
+      {source && <cite>{source}</cite>}
     </div>
   )
 }

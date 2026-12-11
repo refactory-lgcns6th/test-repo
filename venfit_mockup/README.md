@@ -1,9 +1,8 @@
 # Ven:Fit 화면 목업
 
-벤핏 채팅형 구매 업무 앱의 작동하는 목업입니다. 피그마 「Ven:Fit · 와이어프레임 › 1. 최종 와이어프레임」의 화면대로, Claude가 대화를 받고 VDF mock ERP에 실제로 조회·등록·전송합니다.
+벤핏 채팅형 구매 업무 앱의 작동하는 목업입니다. Claude가 대화를 받고 VDF mock ERP에 실제로 조회·등록·전송합니다.
 
-- 피그마: [1. 최종 와이어프레임](https://www.figma.com/design/PM5PXSC5tkkuq7rWRSldFe/Ven-Fit-%C2%B7-%EC%99%80%EC%9D%B4%EC%96%B4%ED%94%84%EB%A0%88%EC%9E%84?node-id=136-17177)
-- 구현 기준: [docs/FEPART.md](docs/FEPART.md) (FE 담당 작성, 토큰·컴포넌트·시연 데이터)
+- 화면 디자인: 확정 시안(`venfit-ui-proposal`)의 레이아웃·컴포넌트와 세 화면 모드(기본·라이트·다크)
 - 명세 대비 점검: [docs/명세_대비_점검.md](docs/명세_대비_점검.md)
 
 ## 실행
@@ -22,7 +21,7 @@ npm run dev            # http://localhost:5180 (화면 + /api)
 ```
 
 - `#/login`에서 회사 계정(김민준 요청자, 박민수 구매 담당자)을 골라 들어갑니다. VDF 시연 계정과 같습니다.
-- 피그마를 옮긴 정적 화면 목록은 `#/screens`에 남아 있습니다.
+- 사이드바 아래 버튼으로 기본·라이트·다크 모드를 바꿉니다. 고른 모드는 브라우저에 저장됩니다.
 - `npm run build && npm start`는 빌드한 화면과 /api를 한 포트(5180)에서 띄웁니다.
 - Claude 없이 버튼 처리와 ERP 연동만 점검: `VENFIT_STORE=/tmp/venfit-check.json VENFIT_REPLY_MS=200 node server/selfcheck.ts` (VDF에 PR과 추천 견적이 실제로 기록됨)
 
@@ -44,17 +43,16 @@ venfit_mockup/
 ├─ shared/contract.ts     프론트·서버가 같이 쓰는 데이터 모양(세션, 메시지, 카드, 스트림 이벤트)
 ├─ server/                /api: agent(Claude·도구), actions(승인 버튼), vdf(ERP 어댑터), store, api(라우터), index(배포용)
 ├─ src/app/               실제 앱: 로그인, 첫 화면, 대화, 카드 렌더러, API 클라이언트
-├─ src/screens/           피그마를 옮긴 정적 화면(#/screens). meta를 export하면 목록에 자동으로 붙음
-├─ src/components/        ChatScreen(셸), Sidebar, Composer(Tab 자동완성), Menu, ui
-├─ src/styles/            FEPART §3 토큰과 공통 클래스
+├─ src/components/        ChatScreen(셸), Sidebar(차례별 묶음·모드 전환), Composer(Tab 자동완성), Menu, ui
+├─ src/styles/            app.css(기본 모드·레이아웃·컴포넌트), theme-team·light·dark.css(모드별 색)
 └─ public/brand/          로고·파비콘·마스코트
 ```
 
-## 화면을 추가하거나 고칠 때
+## 화면을 고칠 때
 
-- `src/screens/s<번호>-<slug>.tsx`를 만들고 `meta`(slug·code·title·group·figma·order)를 export합니다. 피그마에 없는 화면은 `added`에 근거 기능 ID를 적습니다.
-- 대화 화면은 `ChatScreen`으로 감쌉니다. 벤핏 응답은 `BotMsg`, 사용자 말은 `UserMsg`, 결과는 `Card`·`KV`·`table.tbl`, 다음 할 일은 `NextStep`(첫 버튼만 primary)을 씁니다.
-- 색은 `tokens.css`의 CSS 변수만 씁니다. 새 색이 필요하면 FEPART와 OmD 원본에 먼저 반영합니다.
+- 대화 화면은 `ChatScreen`으로 감쌉니다. 결과는 `Card`·`KV`·표, 카드 버튼은 `Actions`, 다음 할 일은 `NextStep`(첫 버튼만 주 버튼)을 씁니다.
+- 색은 CSS 변수만 씁니다. 기본 모드 값은 `app.css`, 라이트·다크 값은 `theme-*.css`에 있어서 새 색은 세 모드 모두에 정해야 합니다.
+- 버튼은 세 모드 모두 단색이고, 그라데이션은 벤핏이 일하는 곳(작업 줄, 마스코트, 입력창 테두리, 채우는 중인 카드)에만 씁니다.
 - 추천 칩은 `chips`(최대 3개), 빈 입력창 자동완성은 `predictions`로 줍니다. 칩 문장은 입력 중 자동완성 후보로도 쓰입니다.
 
 ## 알아 둘 점
