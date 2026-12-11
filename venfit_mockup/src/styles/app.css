@@ -210,7 +210,7 @@ tbody tr.dim td { color: var(--muted); }
 /* 버튼: 사람이 정하는 주 버튼은 미드나잇 하나 */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: var(--r-md); border: 1px solid transparent; font-size: 14px; font-weight: 500; white-space: nowrap; transition: background-color 120ms, border-color 120ms, transform 120ms var(--ease), box-shadow 120ms; background: none; }
 .btn:active { transform: scale(0.97); }
-.btn-pri { background: var(--midnight); color: #fff; box-shadow: inset 0 -1px 0 rgba(0,0,0,0.25), 0 1px 2px rgba(20,22,31,0.2); }
+.btn-pri { background: var(--midnight); color: #fff; }
 .btn-pri:hover { background: var(--midnight-hover); }
 .btn-sec { background: var(--canvas); border-color: var(--line-strong); color: var(--ink); }
 .btn-sec:hover { background: var(--bg); border-color: var(--faint); }
