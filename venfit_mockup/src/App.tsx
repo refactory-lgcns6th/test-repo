@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { RealApp } from './app/RealApp'
+import { Intro } from './app/Intro'
 
 const useHash = () => {
   const [hash, setHash] = useState(location.hash)
@@ -13,5 +14,5 @@ const useHash = () => {
 
 // 주소: #/login · #/home · #/c/<세션 id>
 export default function App() {
-  return <RealApp hash={useHash()} />
+  return <><RealApp hash={useHash()} /><Intro /></>
 }
