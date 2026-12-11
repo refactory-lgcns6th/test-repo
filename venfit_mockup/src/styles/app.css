@@ -357,10 +357,16 @@ td.r, .vname b, td .link { white-space: nowrap; }
 .dock { padding-top: 6px; }
 
 /* 화면 모드 전환(기본 · 라이트 · 다크): 사이드바 아래 */
-.mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; margin: 0 4px 4px; border-radius: var(--r-md); background: rgba(255,255,255,0.06); border: 1px solid var(--side-line); }
-.mode button { height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--side-muted); font-size: 12.5px; font-weight: 500; }
+.mode { --pad: 3px; position: relative; display: grid; grid-template-columns: repeat(3, 1fr); padding: var(--pad); margin: 0 4px 4px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid var(--side-line); }
+/* 고른 칸 밑의 알약이 미끄러져 옮겨 감(클로드 앱 하단 전환 버튼처럼) */
+.mode-thumb { position: absolute; top: var(--pad); bottom: var(--pad); left: var(--pad); width: calc((100% - 2 * var(--pad)) / 3); border-radius: 999px; background: rgba(255,255,255,0.14);
+  transform: translateX(calc(var(--i, 0) * 100%)); transition: transform 0.38s cubic-bezier(0.3, 0.8, 0.25, 1), background-color 0.3s; }
+.mode button { position: relative; height: 28px; border: 0; border-radius: 999px; background: transparent; color: var(--side-muted); font-size: 12.5px; font-weight: 500; transition: color 0.25s; }
 .mode button:hover { color: var(--side-text); }
-.mode button[aria-pressed="true"] { background: rgba(255,255,255,0.14); color: #fff; font-weight: 600; }
+.mode button[aria-pressed="true"] { color: #fff; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .mode-thumb { transition: none; } }
+/* 모드 전환 원이 퍼지는 동안 옛 화면은 그대로 두고 새 화면만 덮음 */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 /* ── 일하는 중 신호: 벤핏이 손대고 있는 곳에서만 움직임(세 모드 공통, 색은 --sig-a·--sig-b·--glow) ── */
 @property --spin { syntax: "<angle>"; inherits: false; initial-value: 0deg; }

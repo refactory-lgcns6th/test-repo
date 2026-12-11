@@ -58,5 +58,6 @@
 [data-theme~="light"] .conv-live { border-color: rgba(20, 23, 28, 0.12); border-top-color: var(--side-dot); }
 [data-theme~="light"] .side-scroll { scrollbar-color: rgba(20, 23, 28, 0.18) transparent; }
 [data-theme~="light"] .mode { background: rgba(255, 255, 255, 0.5); }
-[data-theme~="light"] .mode button[aria-pressed="true"] { background: #FFFFFF; color: var(--side-text); box-shadow: 0 1px 2px rgba(20, 23, 28, 0.1); }
+[data-theme~="light"] .mode-thumb { background: #FFFFFF; box-shadow: 0 1px 2px rgba(20, 23, 28, 0.1); }
+[data-theme~="light"] .mode button[aria-pressed="true"] { color: var(--side-text); }
 [data-theme~="light"] .card.decide { box-shadow: 0 10px 28px -18px rgba(11, 95, 163, 0.4); }

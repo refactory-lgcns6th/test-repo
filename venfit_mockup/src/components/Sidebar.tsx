@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import type { SessionSummary } from '../../shared/contract'
-import { applyMode, MODES, savedMode, type Mode } from '../app/mode'
+import { flowMode, MODES, savedMode, type Mode } from '../app/mode'
 import { IconChevron, IconDots, IconErp, IconExternal, IconPlus } from './Icons'
 import { Menu } from './Menu'
 
@@ -61,9 +61,10 @@ function Group({ label, list, props, collapsible }: { label: string; list: Sessi
 function ModeSwitch() {
   const [mode, setMode] = useState<Mode>(savedMode)
   return (
-    <div className="mode" role="group" aria-label="화면 모드">
+    <div className="mode" role="group" aria-label="화면 모드" style={{ '--i': MODES.findIndex((m) => m.value === mode) } as CSSProperties}>
+      <span className="mode-thumb" aria-hidden="true" />
       {MODES.map((m) => (
-        <button key={m.value} type="button" aria-pressed={mode === m.value} onClick={() => { applyMode(m.value); setMode(m.value) }}>{m.label}</button>
+        <button key={m.value} type="button" aria-pressed={mode === m.value} onClick={(e) => { if (m.value !== mode) { flowMode(m.value, e.currentTarget); setMode(m.value) } }}>{m.label}</button>
       ))}
     </div>
   )
