@@ -66,6 +66,7 @@ export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (se
       {home && (
         <>
           <div className="hello enter">
+            <span className="ai-mark hello-mark" aria-hidden="true" />
             <h2><Greeting text={home.greeting} name={home.user.name} /></h2>
             <p className="num">{stamp(at)} 기준</p>
           </div>

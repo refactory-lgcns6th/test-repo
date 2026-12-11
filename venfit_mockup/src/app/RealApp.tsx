@@ -3,6 +3,7 @@ import type { SessionSummary, User } from '../../shared/contract'
 import type { SidebarProps } from '../components/Sidebar'
 import { api, getUserId, logout, setUserId } from './api'
 import { Conversation } from './Conversation'
+import { desktop, noticeTitle } from './desktop'
 import { Home } from './Home'
 import { Toasts, type Toast } from './Work'
 
@@ -65,6 +66,20 @@ function Workspace({ sessionId }: { sessionId?: string }) {
     if (sessions.length) seen.current = now
   }, [sessions])
   const closeToast = (id: string) => setToasts((t) => t.filter((x) => x.id !== id))
+
+  // 데스크톱 앱이면 새 알림(회신·대기·확인)을 마스코트 말풍선으로도 보냄. 처음 불러올 때는 보내지 않음
+  const seenDesk = useRef<Map<string, string> | null>(null)
+  useEffect(() => {
+    if (!desktop) return
+    const now = new Map(sessions.map((s) => [s.id, s.notice ? `${s.notice}|${s.noticeText ?? ''}` : '']))
+    if (seenDesk.current) {
+      sessions.filter((s) => s.notice && now.get(s.id) !== seenDesk.current!.get(s.id)).forEach((s) => desktop!.notify({
+        id: `${s.id}-${now.get(s.id)}`, kind: s.notice!, title: noticeTitle[s.notice!],
+        text: `${s.title}${s.noticeText ? ` · ${s.noticeText}` : ''}`, href: `#/c/${encodeURIComponent(s.id)}`,
+      }))
+    }
+    if (sessions.length) seenDesk.current = now
+  }, [sessions])
 
   const refresh = useCallback(() => { api.sessions().then(setSessions).catch(() => {}) }, [])
 
