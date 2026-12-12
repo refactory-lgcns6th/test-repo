@@ -17,7 +17,7 @@ const FLAKES = Array.from({ length: 48 }, () => ({
 const seat = () => [...document.querySelectorAll<HTMLElement>('#root .ai-mark')].reverse()
   .find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }) ?? null
 
-// 새로고침·앱을 다시 열 때 한 번 뜨는 인트로: 눈 내리는 배경에서 마스코트·로고가 나오고,
+// 서비스 화면에 들어올 때(새로고침·앱 실행·로그인) 한 번 뜨는 인트로: 눈 내리는 배경에서 마스코트·로고가 나오고,
 // 서비스 화면이 가운데서 스르륵 나타나는 동안 마스코트가 화면 속 자기 자리로 출근함
 export function Intro() {
   const [done, setDone] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
