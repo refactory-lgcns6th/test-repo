@@ -218,6 +218,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       onClosePanel={() => { setShowWork(false); setPanel(null) }}
       onTogglePanel={canPanel ? () => { setShowWork(false); setPanel(showWork || !panelSpec ? canPanel : null) } : undefined}
     >
+      {session?.recommendation?.status === 'pending' && <div className="warn-box" role="status">추천 준비 중</div>}
       {session?.hold && <div className="warn-box" role="status"><strong>보류 중</strong> · {stamp(session.hold.at)} · {session.hold.reason}</div>}
       {holdForm && !session?.hold && <form className="hold-form warn-box" onSubmit={(e) => { e.preventDefault(); void changeHold(true) }}>
         <label className="field">보류 사유<input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} maxLength={200} required /></label>

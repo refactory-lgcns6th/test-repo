@@ -3,6 +3,8 @@ import type { Card, User } from '../shared/contract.ts'
 import { mmdd, runTurn, tools, won, type Emit } from './agent.ts'
 import { addMessage, addOutbox, addQuote, findCard, findSession, newId, now, outbox, quotes, replaceCard, recordWork, save, setNotice, type StoredSession } from './store.ts'
 import { ErpError, vdf, VDF_WEB } from './vdf.ts'
+import { BUYER } from './accounts.ts'
+import { queueRecommendation } from './recommendations.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,11 +42,21 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
         s.prKey = pr.request_key
         s.title = `${pr.request_key} ${pr.lines[0]?.item_name ?? ''}`.trim()
         recordWork(s, { kind: 'registered', label: `${pr.request_key} ERP 등록`, cardId })
+        queueRecommendation(pr.request_key, pr.title)
         event(`${user.name} 님이 '등록'을 눌렀어요.`)
         return runTurn(user, s, `[화면 조작] 사용자가 등록을 눌러 ERP에 ${pr.request_key}(품목행 ${pr.lines.map((l) => l.line_no).join(', ')}, 상태 ${pr.status.label})로 등록됐어요. 구매 담당 박민수 님께는 브리핑으로 알려져요. 접수 결과를 짧게 알리고 다음 할 일을 제안해 주세요.`, emit)
       } catch (e) {
         const dup = e instanceof ErpError && e.status === 409 ? (e.body as any)?.error?.request_key : undefined
-        if (dup) { update({ ...card, done }); return runTurn(user, s, `[화면 조작] 같은 요청이 이미 ${dup}로 등록돼 있어요. 그 번호로 이어서 안내해 주세요.`, emit) }
+        if (dup) {
+          s.prKey = dup
+          s.context.requestKey = dup
+          update({ ...card, done })
+          if (!s.work?.some((entry) => entry.kind === 'registered' && entry.prKey === dup)) {
+            recordWork(s, { kind: 'registered', label: `${dup} ERP 등록`, cardId })
+          }
+          queueRecommendation(dup)
+          return runTurn(user, s, `[화면 조작] 같은 요청이 이미 ${dup}로 등록돼 있어요. 그 번호로 이어서 안내해 주세요.`, emit)
+        }
         throw e
       }
     }
@@ -142,7 +154,6 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
 
 // ---------- 업체 회신 시뮬레이션 ----------
 // shortcut: 실제 메일 수신 대신 단가표·업체 DB로 견적을 만들어 일정 시간 뒤 도착시킨다. 메일 연동이 생기면 수신 처리로 바꾼다.
-const buyer: User = { id: 'P10031', erpUser: 'C01/AS/P10031', name: '박민수', role: 'buyer', dept: '아산 구매팀' }
 
 function scheduleReply(o: ReturnType<typeof outbox>[number]) {
   if (!['rfq', 'negotiation', 'reminder'].includes(o.kind)) return
@@ -154,12 +165,12 @@ async function reply(o: ReturnType<typeof outbox>[number]) {
   if (!s || o.replyAt) return
   const prev = quotes().find((q) => q.vendor === o.vendor && q.requestKey === o.requestKey && q.lineNo === o.lineNo)
   if (o.kind === 'reminder' && prev) return
-  const pr = await vdf.pr(buyer, o.requestKey)
+  const pr = await vdf.pr(BUYER, o.requestKey)
   const line = pr.lines.find((l) => l.line_no === o.lineNo)!
-  const price = line.item_code ? (await vdf.prices(buyer, line.item_code)).find((p) => p.supplier === o.vendor) : undefined
+  const price = line.item_code ? (await vdf.prices(BUYER, line.item_code)).find((p) => p.supplier === o.vendor) : undefined
   const cand = vendorDb.candidates.find((c: any) => c.name === o.vendor)
   if (!price && !cand?.quote) return // 회신하지 않는 업체
-  const base = price?.unit_minor ?? Math.round((await vdf.prices(buyer, line.item_code ?? '')).reduce((a, p) => Math.min(a, p.unit_minor), Infinity) * cand.quote.unitRate / 100) * 100
+  const base = price?.unit_minor ?? Math.round((await vdf.prices(BUYER, line.item_code ?? '')).reduce((a, p) => Math.min(a, p.unit_minor), Infinity) * cand.quote.unitRate / 100) * 100
   const unit = o.kind === 'negotiation' && prev ? Math.round(prev.unit * 0.98 / 100) * 100 : base
   const days = price?.lead_days ?? cand.quote.leadDays
   const lead = new Date(); lead.setDate(lead.getDate() + days)

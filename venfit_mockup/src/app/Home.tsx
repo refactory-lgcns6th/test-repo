@@ -25,8 +25,19 @@ export function Home({ sidebar, onStart }: { sidebar: SidebarProps; onStart: (se
 
   useEffect(() => {
     let live = true
-    api.home().then((h) => { if (live) { setHome(h); setAt(new Date().toISOString()) } }).catch((e: Error) => live && setError(e.message))
-    return () => { live = false }
+    let timer: ReturnType<typeof setTimeout>
+    const load = async () => {
+      try {
+        const data = await api.home()
+        if (live) { setHome(data); setAt(new Date().toISOString()) }
+      } catch (error) {
+        if (live) setError((error as Error).message)
+      } finally {
+        if (live) timer = setTimeout(load, 5000)
+      }
+    }
+    void load()
+    return () => { live = false; clearTimeout(timer) }
   }, [])
 
   const start = async (text: string) => {
