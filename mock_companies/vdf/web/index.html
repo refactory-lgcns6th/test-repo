@@ -343,9 +343,12 @@ async function refreshReplies(v, rfqs) {
   $("#bell").hidden = me.role !== "buyer";
   if ($("#bell").hidden) return;
   try {
-    const details = await rfqs;
+    const [details, prs] = await Promise.all([rfqs, api("GET", "/purchase/purchase-requests")]);
     if (v !== trail.at(-1)) return;
-    const items = details.filter(r => r.buyer === me.login).flatMap(r => r.suppliers.filter(pendingReply).map(s =>
+    // 다른 공급사로 다 발주된 요청의 회신은 등록해도 발주할 수 없어 알림에서 뺀다
+    // shortcut: 요청 단위로 본다(견적요청서가 요청 일부 품목만 담으면 남은 품목 때문에 계속 보일 수 있음), 품목 단위 잔량이 RFQ 응답에 생기면 그걸로 바꾼다
+    const open = new Set(prs.filter(p => p.lines.some(l => l.remaining > 0)).map(p => p.request_key));
+    const items = details.filter(r => r.buyer === me.login && r.request_keys.some(k => open.has(k))).flatMap(r => r.suppliers.filter(pendingReply).map(s =>
       `<button data-reply="${s.order_id}"><b>${esc(s.supplier)} · RE: ${esc(r.name)}</b><br>${esc(r.title)}
         <strong>회신 견적 등록 →</strong></button>`));
     count.textContent = items.length || "";
