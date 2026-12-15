@@ -190,7 +190,8 @@
   #toast p.bad { border-left-color: var(--bad); font-weight: 600; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-  @media (max-width: 1024px) { .form { grid-template-columns: 1fr; } .navbar { overflow-x: auto; } .ctx { display: none; }
+  @media (max-width: 1533px) { .form { grid-template-columns: 1fr; } }  /* Odoo 18 처럼 채터는 XXL(1534px~)에서만 옆, 그보다 좁으면 아래 */
+  @media (max-width: 1024px) { .navbar { overflow-x: auto; } .ctx { display: none; }
     .app { margin-right: 16px; } .navbar nav button { padding: 0 10px; } .who { margin-left: auto; } .who span { display: none; } .who select { max-width: 160px; }
     table.list { display: block; overflow-x: auto; } .mailbox { grid-template-columns: 1fr; } .folders { flex-direction: row; } .mrow { grid-template-columns: 8px 120px minmax(0, 1fr) 64px; } .mrow .clip { display: none; } }
   @media print {
@@ -617,7 +618,7 @@ async function orderForm(v) {
   const [r, p, mails] = await Promise.all([api("GET", `/purchase/rfqs/${o.rfq_id}`), pol(), api("GET", `/mail/documents?order_id=${o.order_id}`)]);
   const self = r.suppliers.find(s => s.order_id === o.order_id), mine = self?.offer ? [self.offer] : [], alts = r.suppliers.filter(s => s.order_id !== o.order_id);
   cache.order = o; cache.mails = mails;
-  const acts = !isBuyer ? [] : live ? [btn("mail", "이메일로 보내기", o.state === "draft", 'data-tpl="RFQ"'), ...(mine.length ? [`<button class="btn primary" data-rfq="${r.id}" data-open="2">견적 비교</button>`] :
+  const acts = !isBuyer ? [] : live ? [btn("mail", o.state === "sent" ? "다시 보내기" : "이메일로 보내기", o.state === "draft", 'data-tpl="RFQ"'), ...(mine.length ? [`<button class="btn primary" data-rfq="${r.id}" data-open="2">견적 비교</button>`] :
       o.state === "sent" && v.tab !== 1 ? [`<button class="btn primary" data-register="${o.order_id}">회신 등록</button>`] : []),
       btn("confirm", "단가표로 발주"), btn("cancel", "취소")]
     : o.state === "purchase" ? [btn("mail", "발주서 이메일 보내기", 1, 'data-tpl="PO"'), btn("print", "발주서 인쇄"), btn("cancel", "취소")] : [];
@@ -778,20 +779,26 @@ async function supDialog() {
     ${sups.map(s => `<label class="chk"><input type="checkbox" name="sup" value="${esc(s.code)}"> ${esc(s.code)} ${esc(s.name)} ${had.includes(s.code) ? "<small>(이미 있음, 새 발송 건으로 다시 보냄)</small>" : ""}</label>`).join("")}`,
     `<button class="btn primary" type="submit">추가</button>`);
 }
+// 발주 확정 창. offerId 가 없으면 [단가표로 발주]. Odoo 18 처럼 같은 견적요청의 다른 공급사 발송 건을 취소할지 유지할지 함께 묻는다
 async function awardFlow(order, offerId) {
   // 구매요청 화면의 견적은 그 요청 품목만 보이므로 발송 건의 최신 견적 전체를 다시 읽는다
-  const r = await api("GET", `/purchase/rfqs/${(await api("GET", `/purchase/purchase-orders/${order}`)).rfq_id}`), o = r.suppliers.find(s => s.order_id === order).offer;
-  if (!o || o.offer_id !== offerId) throw new Error("견적이 변경되었습니다. 새로고침 후 다시 비교하세요.");
-  const supplier = r.suppliers.find(s => s.order_id === order).supplier;
-  if (!confirm(`${supplier} · ${o.external_number}\n세금 포함 ${won(o.total.gross_minor)} · 부대비용 ${won(o.total.charges_minor)}\n이 견적으로 발주를 진행할까요?`)) return;
-  const loose = o.lines.filter(l => !l.item_code && l.offered_milli > 0);
-  if (!loose.length) return act(() => api("POST", `/purchase/purchase-orders/${order}/award`, { offer_id: offerId }), "이 견적으로 발주를 확정했습니다. 같은 발송 건의 견적요청 메일은 닫힙니다.");
-  const items = await api("GET", "/master/items");
-  cache.awarding = { order, offerId, o };
-  dialog("award", "발주 확정 · 미등록 자재 지정", `<p class="muted">미등록 자재는 기준정보의 자재코드를 지정해야 발주할 수 있습니다. 목록에 없으면 관리자에게 품목 등록을 요청하세요.</p>
+  const r = await api("GET", `/purchase/rfqs/${(await api("GET", `/purchase/purchase-orders/${order}`)).rfq_id}`), self = r.suppliers.find(s => s.order_id === order), o = self.offer;
+  if (offerId && (!o || o.offer_id !== offerId)) throw new Error("견적이 변경되었습니다. 새로고침 후 다시 비교하세요.");
+  const loose = offerId ? o.lines.filter(l => !l.item_code && l.offered_milli > 0) : [];
+  const alts = r.suppliers.filter(s => s.order_id !== order && ["draft", "sent"].includes(s.state));
+  const items = loose.length ? await api("GET", "/master/items") : [];
+  cache.awarding = { order, offerId, o, loose, alts };
+  dialog("award", `발주 확정 · ${esc(self.supplier)} · ${esc(self.name)}`,
+    (offerId ? `<p>회신 견적 ${esc(o.external_number)} · 세금 포함 <b>${won(o.total.gross_minor)}</b> · 부대비용 ${won(o.total.charges_minor)}</p>`
+      : "<p>회신 견적과 관계없이 거래처 단가표의 오늘 단가로 발주합니다.</p>")
+    + (loose.length ? `<p class="muted">미등록 자재는 기준정보의 자재코드를 지정해야 발주할 수 있습니다. 목록에 없으면 관리자에게 품목 등록을 요청하세요.</p>
     ${loose.map(l => `<label>${l.order_line}. ${esc(l.item_name)} <select name="code_${l.order_line}" required><option value="">자재코드 선택</option>${items.map(i =>
-      `<option value="${esc(i.code)}">${esc(i.code)} ${esc(i.name)} (${esc(i.specification)}, ${esc(i.uom_label)})</option>`).join("")}</select></label>`).join("")}`,
-    `<button class="btn primary" type="submit">발주 확정</button>`);
+      `<option value="${esc(i.code)}">${esc(i.code)} ${esc(i.name)} (${esc(i.specification)}, ${esc(i.uom_label)})</option>`).join("")}</select></label>`).join("")}` : "")
+    + (alts.length ? `<p><b>같은 견적요청의 다른 공급사 ${alts.length}곳은 어떻게 할까요?</b></p>${table([["공급사", s => esc(s.supplier)], ["발송 건", s => esc(s.name)],
+      ["상태", s => docBadge(s.state)], ["회신 합계", s => s.offer ? won(s.offer.total.gross_minor) : '<span class="muted">미등록</span>', "num"]], alts)}
+    <p class="muted">취소하면 그 공급사의 견적요청 메일도 닫힙니다. 남은 수량을 다른 공급사에 나눠 발주할 거면 유지합니다.</p>` : ""),
+    alts.length ? `<button class="btn primary" type="submit" value="cancel">발주하고 나머지 취소</button><button class="btn" type="submit" value="keep">발주하고 나머지 유지</button>`
+      : `<button class="btn primary" type="submit">발주 확정</button>`);
 }
 async function download(id) {
   const f = await api("GET", `/purchase/attachments/${id}`), a = document.createElement("a");
@@ -899,7 +906,7 @@ document.addEventListener("click", e => {
     "new-rfq": () => go({ rfq: "new", from: d.key || v.pr }, true),
     "add-sup": () => supDialog().catch(fail),
     award: () => awardFlow(+d.order, +d.offer).catch(fail),
-    confirm: () => confirm(`${cache.order.supplier} · ${cache.order.name}\n회신 견적과 관계없이 거래처 단가표로 발주를 확정할까요?`) && act(() => api("POST", `/purchase/purchase-orders/${id}/confirm`, {}), "거래처 단가표의 단가로 발주를 확정했습니다. [발주서 이메일 보내기]로 공급사에 알리세요."),
+    confirm: () => awardFlow(id).catch(fail),
     cancel: () => confirm(`${cache.order.name}을 취소할까요?`) && act(() => api("POST", `/purchase/purchase-orders/${id}/cancel`, { reason: "화면에서 취소" }), "취소했습니다. 발주였다면 구매요청 잔량이 돌아옵니다."),
     print: () => window.print(),
     mail: async () => {
@@ -970,10 +977,12 @@ document.addEventListener("submit", e => {
       .then(() => mailAllDialog(`공급사 ${sups.length}곳 추가 · 지금 메일을 보낼까요?`));  // 추가한 뒤 바로 보낼지 묻는다
   }
   if (f.id === "dlg-form" && kind === "award") {
-    const { order, offerId, o } = cache.awarding;
-    act(() => api("POST", `/purchase/purchase-orders/${order}/award`, { offer_id: offerId,
-      lines: o.lines.map(l => ({ order_line: l.order_line, ...(l.item_code ? {} : { item_code: val(`code_${l.order_line}`) || undefined }) })) }),
-      "미등록 자재에 자재코드를 지정하고 발주를 확정했습니다.");
+    const { order, offerId, o, loose, alts } = cache.awarding, drop = e.submitter?.value === "cancel" ? alts : [];
+    act(async () => {
+      await (!offerId ? api("POST", `/purchase/purchase-orders/${order}/confirm`, {}) : api("POST", `/purchase/purchase-orders/${order}/award`, { offer_id: offerId,
+        ...(loose.length ? { lines: o.lines.map(l => ({ order_line: l.order_line, ...(l.item_code ? {} : { item_code: val(`code_${l.order_line}`) || undefined }) })) } : {}) }));
+      for (const s of drop) await api("POST", `/purchase/purchase-orders/${s.order_id}/cancel`, { reason: "다른 공급사로 발주해 취소" });
+    }, `${offerId ? "이 견적으로" : "거래처 단가표의 단가로"} 발주를 확정했습니다.${drop.length ? ` 다른 공급사 ${drop.length}곳의 견적요청은 취소했습니다.` : ""} [발주서 이메일 보내기]로 공급사에 알리세요.`, true);
   }
   if (f.id === "dlg-form" && kind === "mail-all") act(sendAll, "견적요청 메일을 보냈습니다. 발송 건이 '발송됨'으로 바뀝니다.", true);
   if (f.id === "dlg-form" && kind === "mail")
