@@ -64,7 +64,7 @@ export function summary(s: StoredSession): SessionSummary {
   const { id, title, updatedAt, notice, noticeText, prKey, archived } = s
   const work = requestWork(s)
   const latestWork = work.at(-1)?.at ?? updatedAt
-  return { id, title, updatedAt: latestWork > updatedAt ? latestWork : updatedAt, notice, noticeText, prKey, archived, hold: s.hold ?? null, stage: stageOf(s, work) }
+  return { id, title, updatedAt: latestWork > updatedAt ? latestWork : updatedAt, notice, noticeText, prKey, archived, recommendation: s.recommendation, hold: s.hold ?? null, stage: stageOf(s, work) }
 }
 
 export function requestWork(s: StoredSession): WorkEvent[] {

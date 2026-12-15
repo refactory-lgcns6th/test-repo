@@ -5,14 +5,13 @@ import { act, resumeReplies } from './actions.ts'
 import { llmReady, mmdd, runTurn } from './agent.ts'
 import { addMessage, createSession, getSession, requestWork, recordWork, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
+import { BUYER, USERS } from './accounts.ts'
+import { queueRecommendation, resumeRecommendations } from './recommendations.ts'
 
-// VDF 시연 계정(mock_companies/vdf/make_seed.py MEMBERS). 회사 SSO 자리.
-export const USERS: User[] = [
-  { id: 'M12345', erpUser: 'C01/AS/M12345', name: '김민준', role: 'requester', dept: '설비보전팀 · VDF디스플레이 아산 제1공장' },
-  { id: 'P10031', erpUser: 'C01/AS/P10031', name: '박민수', role: 'buyer', dept: '아산 구매팀 · VDF디스플레이 아산 제1공장' },
-]
+export { USERS } from './accounts.ts'
 
 resumeReplies()
+resumeRecommendations()
 const busy = new Set<string>() // 한 세션에서 턴이 겹치지 않게
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
@@ -49,11 +48,16 @@ async function home(user: User): Promise<Home> {
   try {
     const prs = (await vdf.prs(user)).sort((a, b) => b.request_key.localeCompare(a.request_key, 'en', { numeric: true }))
     if (user.role === 'buyer') {
+      if (user.id === BUYER.id) {
+        for (const pr of prs.filter((entry) => entry.status.code === '30' && entry.lines.some((line) => line.remaining > 0))) {
+          if (!sessionsOf(user.id).some((session) => session.prKey === pr.request_key)) queueRecommendation(pr.request_key, pr.title)
+        }
+      }
       items = prs.filter((p) => p.status.code === '30' && p.lines.some((l) => l.remaining > 0)).map((p) => ({
         title: `${p.request_key} ${p.title}${p.lines.length > 1 ? ` · 품목 ${p.lines.length}건` : ''}`,
         sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '업체 추천 보기', send: `${p.request_key} 업체 추천 보여 줘`,
       }))
-      for (const s of sessionsOf(user.id).filter((x) => x.notice && !x.archived)) items.unshift({ title: `${s.title} · ${s.noticeText ?? ''}`, sub: '새 알림', action: '열기', send: `#/c/${s.id}` })
+
     } else {
       const ownSessions = sessionsOf(user.id).filter((session) => !session.archived)
       items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => {
@@ -63,6 +67,20 @@ async function home(user: User): Promise<Home> {
       })
     }
   } catch { erpOk = false }
+  if (user.role === 'buyer') {
+    const sessions = sessionsOf(user.id).filter((session) => !session.archived)
+    const recommendations: Home['items'] = sessions.filter((session) => session.recommendation).map((session) => {
+      const result = session.recommendation!
+      const title = result.status === 'ready' ? `추천 준비됨 · ${result.count}곳`
+        : result.status === 'pending' ? '추천 준비 중' : '확인 필요'
+      return { title: `${session.prKey} ${title}`, sub: session.noticeText ?? session.title, action: '열기', send: `#/c/${session.id}` }
+    })
+    const alerts = sessions.filter((session) => session.notice && !session.recommendation).map((session) => ({
+      title: `${session.title} · ${session.noticeText ?? ''}`, sub: '새 알림', action: '열기', send: `#/c/${session.id}`,
+    }))
+    const recommendedKeys = new Set(sessions.filter((session) => session.recommendation).map((session) => session.prKey))
+    items = [...alerts, ...recommendations, ...items.filter((item) => !recommendedKeys.has(item.title.split(' ')[0]))]
+  }
   const buyer = user.role === 'buyer'
   return {
     user, erpOk, llmOk: llmReady(), items: items.slice(0, 5),
