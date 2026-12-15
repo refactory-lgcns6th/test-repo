@@ -18,7 +18,7 @@ ORDER = [("중앙", "SUP-01"), ("W-SUP", "SUP-02"), ("W-SUP", "SUP-03"), ("W-SUP
          ("W-RFQ", "OPS-02"), ("W-DAT", "DAT-01"), ("W-DAT", "DAT-02"), ("W-DAT", "DAT-03"),
          ("W-DAT", "DAT-04")]
 TRACE_DIRS = ["중앙", "W-SUP", "W-RFQ", "W-DAT"]
-TRACE_COLS = ["PO ID", "구분", "수용 조건 요소", "PO 셀", "본인 기능", "반영 위치", "검수 사례 ID", "비고"]
+TRACE_COLS = ["PO ID", "구분", "수용 조건 요소", "PO 셀", "본인 기능", "반영 위치", "검수 사례 ID", "비고", "이관 반영"]
 # SUP-01은 중앙이 직접 썼으므로 소관 후보 두 행을 여기 둔다.
 CENTRAL_OWNERSHIP = [
     ("SUP-12", "SUP-01 처리와 검증 1~3, 출력·상태, 실패·재개 E1~E3, 미정 분기(부분 충족 재개·계약 조회 미제공 ERP). "
@@ -106,7 +106,7 @@ def merge_trace():
             for r in reader:
                 if not any(c.strip() for c in r):
                     continue
-                r = (r + [""] * 8)[:8]
+                r = (r + [""] * 9)[:9]
                 r[3] = norm_cell(r[3])
                 r[7] = "" if r[7].strip() in ("—", "-") else r[7]
                 rows.append(r)
@@ -135,6 +135,24 @@ def scope_table(trace):
         ref = ", ".join(sorted(by_func[fid]["참조"], key=list(REF).index)) or "—"
         out.append(f"| {fid} | {name} | {main} | {ref} |")
     return "\n".join(out)
+
+
+def trace_table(trace):
+    order = {p: i for i, p in enumerate(list(MAIN) + list(REF))}
+    rows = sorted(trace, key=lambda r: (r[1] != "주담당", order.get(r[0], 999)))
+    cell = lambda s: s.replace("|", "\\|").strip()
+    out = ["| PO ID · 필수 조건 | 담당 기능 ID · 본문 위치 | 이관 상세의 반영 위치 또는 처리 근거 | 검수 사례 · 남은 확인 |",
+           "|---|---|---|---|"]
+    for r in rows:
+        po = r[0] + (" (참조)" if r[1] == "참조" else "")
+        check = r[6] + (f" · {r[7]}" if r[7].strip() else "")
+        out.append(f"| {cell(po)} · {cell(r[2])} ({cell(r[3])}) | {cell(r[4])} · {cell(r[5])} | {cell(r[8])} | {cell(check)} |")
+    return "\n".join(out)
+
+
+def supplement():
+    path = WORK / "중앙" / "추적_보충.md"
+    return "\n" + read(path).rstrip() + "\n" if path.exists() else ""
 
 
 def undecided_table():
@@ -170,7 +188,7 @@ B 담당 기능은 17개다. 주담당 PO 52행과 참조 PO 17행을 아래 기
 
 {scope_table(trace)}
 
-- **추적표.** `추적.tsv` {len(trace)}줄(주담당 {n_main}, 참조 {n_ref}). 주담당 PO 행의 필수 수용 조건(E열)을 문장 단위로 나눠 반영 위치와 검수 사례에 연결했다.
+- **추적표.** 7절에 {len(trace)}줄(주담당 {n_main}, 참조 {n_ref})을 실었다. 주담당 PO 행의 필수 수용 조건(E열)을 문장 단위로 나눠 본문 위치, 이관 상세의 반영 근거, 검수 사례에 연결했다. 같은 내용을 `추적.tsv`로도 둔다.
 - **필수 확인 사례.** `TC-SUP01-01`(10개 요청 중 계약이 6개만 충족 → 보류, 자동 분할·잔량 RFQ 0건), `TC-SUP01-02`(전량 충족 계약 선택 → RFQ 생략, C에 인계), `TC-RFQ04-01`(A사 첨부 차단·B사 정상 → A사 `회신 있음 · 첨부 차단`, B사 견적만 C로).
 - **표기.** `(PO E47)`·`(이관 F47)`은 시트 셀, `(v0.4 B52)`는 구판 위치, `[C · SYS-05]`는 다른 담당의 공통 규칙 인용, `〔미정 · 셀〕`은 팀 미정, `〔통합 시 대조: …〕`는 상대 담당과 맞출 항목, `〔검증 전제〕`는 실제 제공 여부를 확인하지 못한 외부 동작이다.
 - **ID.** 새 요구사항·기능·OPEN·DEC·TODO ID를 만들지 않았다. 상태 이름은 의미 기준이며 저장 코드는 정하지 않았다.
@@ -193,7 +211,13 @@ B 담당 기능은 17개다. 주담당 PO 52행과 참조 PO 17행을 아래 기
 각 기능의 미정 분기 표를 모았다. 선택지별 결과와 이미 확정된 앞뒤 동작은 해당 기능 절에 있다.
 
 {undecided_table()}
-"""
+
+## 7. 추적표
+
+공통 기능명세 작성 지시문 4절의 양식이다. 세 번째 열의 구분은 다음 네 가지다. `재사용`은 이관 E열(v0.4 내용) 중 현재 조건과 양립하는 동작을 이어받은 곳, `정정`은 이관 F열(추가·정정할 내용)을 반영한 곳, `결정 대기`는 이관·PO G열의 미정 사항을 미정 분기로 둔 곳, `설계 재량`은 이관 상세에 해당 처리가 없어 PO 조건을 채우려고 작성 측이 정한 곳이다. 주담당 행을 지시서 순서로 먼저 싣고 참조 행을 뒤에 실었다.
+
+{trace_table(trace)}
+{supplement()}"""
     (RUN / "B_기능명세_초안.md").write_text(doc, encoding="utf-8", newline="\n")
     print(f"초안 작성: 기능 {len(sections)} · 추적 {len(trace)}줄(주담당 {n_main}, 참조 {n_ref}) · 소관 후보 {len(own)}행")
 

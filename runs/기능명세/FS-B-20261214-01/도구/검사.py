@@ -187,6 +187,66 @@ def main():
         notes.append("제안-B 표기가 있다")
     print(f"[7] 소관 후보 {len(want)}행 확인")
 
+    # 10. 이관 반영 열
+    undecided = doc.split("## 6. 미정 분기 모음", 1)[1].split("\n## ", 1)[0]
+    pending = {}
+    for ln in undecided.split("\n"):
+        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+        if len(c) >= 3 and re.fullmatch(r"[A-Z]{3}-\d{2}", c[0]):
+            pending.setdefault(c[1], set()).add(c[0])
+    cell_rule = {"재사용": ("이관", "E"), "정정": ("이관", "F"), "결정 대기": (("이관", "PO"), "G"),
+                 "설계 재량": ("PO", "DE")}
+    kinds = Counter()
+    cited = {"F": set(), "G": set()}
+    for r in trace:
+        value = (r.get("이관 반영") or "").strip()
+        tag = f"{r['PO ID']} · {r['본인 기능']} · {r['수용 조건 요소'][:30]}"
+        if not value:
+            err(f"이관 반영 빈 칸: {tag}")
+            continue
+        for entry in value.split(" ; "):
+            parts = [x.strip() for x in entry.split(" · ")]
+            if len(parts) < 3 or parts[0] not in cell_rule:
+                err(f"이관 반영 형식 오류: {tag} · {entry[:60]}")
+                continue
+            kind, cell, place = parts[0], parts[1], " · ".join(parts[2:])
+            kinds[kind] += 1
+            srcs, letters = cell_rule[kind]
+            m = re.fullmatch(r"(PO|이관) ([A-I])(\d+)((?:·[A-I]?\d+)*)", cell)
+            if not m or m.group(1) not in srcs or m.group(2) not in letters:
+                err(f"이관 반영 근거 셀 오류: {tag} · {kind} · {cell}")
+                continue
+            table = po if m.group(1) == "PO" else mp
+            letter = m.group(2)
+            for ref in [m.group(2) + m.group(3)] + [x for x in m.group(4).split("·") if x]:
+                mm = re.match(r"([A-I])?(\d+)", ref)
+                letter = mm.group(1) or letter
+                n = int(mm.group(2))
+                row = table.get(n)
+                i = "ABCDEFGHI".index(letter)
+                if not row or len(row) <= i or not row[i].strip():
+                    err(f"이관 반영 빈 셀 인용: {tag} · {m.group(1)} {letter}{n}")
+                elif letter in cited and m.group(1) == "이관":
+                    cited[letter].add(n)
+            if kind == "결정 대기":
+                name = place.removeprefix("미정 분기 · ").strip()
+                if not place.startswith("미정 분기 · ") or name not in pending:
+                    err(f"이관 반영 미정 분기 없음: {tag} · {place[:50]}")
+                elif r["본인 기능"] not in pending[name]:
+                    notes.append(f"다른 기능의 미정 분기를 가리킴: {tag} → {name}")
+            elif not re.match(r"([A-Z]{3}-\d{2}|\d(\.\d)?절)", place):
+                err(f"이관 반영 위치 형식 오류: {tag} · {place[:50]}")
+    mp_row = {r[1].strip(): n for n, r in mp.items() if n > 2 and len(r) > 1 and r[1].strip()}
+    miss_f = [p for p in MAIN if p in mp_row and len(mp[mp_row[p]]) > 5
+              and mp[mp_row[p]][5].strip() and mp_row[p] not in cited["F"]]
+    miss_g = [p for p in MAIN if p in mp_row and len(mp[mp_row[p]]) > 6
+              and mp[mp_row[p]][6].strip() and mp_row[p] not in cited["G"]]
+    if miss_f:
+        notes.append(f"이관 F가 있으나 정정으로 인용하지 않은 주담당 행 {len(miss_f)}: {', '.join(miss_f)}")
+    if miss_g:
+        notes.append(f"이관 G가 있으나 결정 대기로 인용하지 않은 주담당 행 {len(miss_g)}: {', '.join(miss_g)}")
+    print("[8] 이관 반영 " + " · ".join(f"{k} {kinds[k]}" for k in cell_rule))
+
     print()
     for n in notes:
         print("참고:", n)
