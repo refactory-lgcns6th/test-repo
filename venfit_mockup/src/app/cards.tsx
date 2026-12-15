@@ -102,7 +102,7 @@ function Mail({ card: c, busy, held, panel, onAct, onPanel }: Props & { card: Ex
           <div className="card-foot">
             <button type="submit" className="btn btn-pri" disabled={busy}>저장</button>
             <button type="button" className="btn btn-sec" onClick={() => setDraft(null)}>취소</button>
-            <span className="note">저장하면 v{c.version + 1}이 되고, 다시 승인해야 보내져요.</span>
+            <span className="note">저장 후 v{c.version + 1}을 다시 승인해야 보내져요.</span>
           </div>
         </form>
       </Card>

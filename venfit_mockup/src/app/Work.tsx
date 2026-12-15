@@ -80,13 +80,14 @@ export function TraceSummary({ trace, took }: { trace: TraceStep[]; took?: numbe
 export function StageBar({ stage, live, held }: { stage: NonNullable<SessionSummary['stage']>; live: boolean; held?: boolean }) {
   return (
     <ol className="stages" aria-label="구매 진행 단계">
-      {held && <li className="stage now"><span>보류</span></li>}
+
+      {held && stage.completed?.every(Boolean) && <li className="stage now">보류</li>}
       {stage.steps.map((s, i) => {
         const done = stage.completed?.[i] ?? i <= stage.at
         const now = i === (stage.completed ? stage.completed.indexOf(false) : stage.at + 1)
         return (
-          <li key={s} className={`stage${done ? ' done' : now ? ` now${live ? ' live' : ''}` : ''}`} aria-current={now ? 'step' : undefined}>
-            <i /><span>{s}</span>
+          <li key={s} className={`stage${done ? ' done' : now ? ` now${live && !held ? ' live' : ''}` : ''}`} aria-current={now ? 'step' : undefined}>
+            <i /><span>{s}{now && held ? ' · 보류' : ''}</span>
             <span className="sr">{done ? '끝남' : now ? '지금 단계' : '남음'}</span>
           </li>
         )
