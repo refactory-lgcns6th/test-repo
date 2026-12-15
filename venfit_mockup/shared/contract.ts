@@ -65,7 +65,8 @@ export type Card =
       body: string
       version: number
       kind: 'rfq' | 'reminder' | 'inquiry' | 'negotiation' | 'extension'
-      status: 'draft' | 'approved' | 'sent' | 'rejected'
+      status: 'draft' | 'approved' | 'sent' | 'rejected' | 'cancelled'
+      previousApproval?: { version: number; nextVersion?: number }
       actions: CardAction[] // approve / edit(payload: {to, subject, body}) / reject
       done?: { action: string; label: string; by: string; at: string }
     }

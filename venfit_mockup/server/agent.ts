@@ -151,11 +151,21 @@ export const tools: Record<string, Tool> = {
         const db = vendorDb.candidates.find((x: any) => x.name === v)
         if (!sup && !db) continue
         const name = sup?.name ?? db.name
-        const to = sup?.contacts[0]?.email ?? db.email
+        const to = sup?.contacts[0]?.email ?? db?.email
+        if (!to) continue
+        const earlier = c.s.messages.flatMap((message) => message.cards).filter((card) => {
+          const target = pending(c.s)[card.id]
+          return card.type === 'mail' && card.kind === 'rfq' && target?.requestKey === request_key
+            && target?.lineNo === line.line_no && target?.vendor === (sup?.code ?? name)
+        }).filter((card) => card.type === 'mail').sort((a, b) => b.version - a.version)[0]
+        const version = (earlier?.version ?? 0) + 1
+        const previousApproval = earlier?.previousApproval
+          ? { ...earlier.previousApproval, nextVersion: version }
+          : earlier?.status === 'sent' ? { version: earlier.version, nextVersion: version } : undefined
         const id = newId('c')
         const subject = `[VDF디스플레이] ${line.item_name} 견적 요청 (${request_key})`
         const body = `${name} 견적 담당자님께,\n\n안녕하세요. VDF디스플레이 아산 제1공장 구매팀 ${c.user.name}입니다. 아래 품목의 견적을 요청드립니다.\n\n품목: ${line.item_name}\n규격: ${line.specification}\n수량: ${line.remaining} ${line.uom}\n희망 입고일: ${line.need_by ?? ''}\n납품처: VDF디스플레이 아산 제1공장 자재창고\n\n견적서에 단가, 납기, 결제 조건, 최소 주문 수량을 적어 ${due}까지 회신 부탁드립니다.\n\n감사합니다.\n${c.user.name} 드림`
-        c.cards.push({ id, type: 'mail', title: `${name} · 메일 초안 v1`, vendor: name, to, subject, body, version: 1, kind: 'rfq', status: 'draft',
+        c.cards.push({ id, type: 'mail', title: `${name} · 메일 초안 v${version}`, vendor: name, to, subject, body, version, previousApproval, kind: 'rfq', status: 'draft',
           actions: [{ id: 'approve', label: '승인', kind: 'primary' }, { id: 'edit', label: '수정' }, { id: 'reject', label: '거절' }] })
         pending(c.s)[id] = { vendor: sup?.code ?? name, vendorName: name, requestKey: request_key, lineNo: line.line_no, qty: line.remaining, itemCode: line.item_code, needBy: line.need_by }
       }
