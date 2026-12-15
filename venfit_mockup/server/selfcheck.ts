@@ -60,8 +60,11 @@ s.hold = null
 await act(buyer, s, bundle.cards[0].id, 'approve', undefined, emit)
 const result = s.messages.flatMap((m) => m.cards).find((c) => c.type === 'result') as Extract<Card, { type: 'result' }>
 assert.ok(result, 'ERP 전송 결과 카드가 있어야 함')
-assert.equal(store.summary(s).stage?.completed?.at(-1), result.tone === 'ok')
-console.log(result.tone === 'ok' ? `ERP 접수 ${result.rows.find((r) => r.label === '접수번호')?.value}` : `ERP 거절: ${result.rows[0].value}`)
+assert.equal(result.tone, 'ok', result.rows.map((row) => row.value).join(' · '))
+const receipt = result.rows.find((row) => row.label === '접수번호')?.value
+assert.ok(receipt, 'ERP 접수번호가 있어야 함')
+assert.deepEqual(store.summary(s).stage?.completed, [true, true, true, true, true])
+console.log(`ERP 접수 ${receipt}`)
 // 요청자: 확인 카드 → 등록 버튼 → VDF에 PR 생성
 const requester = USERS.find((u) => u.role === 'requester')!
 const rs = store.createSession(requester.id)

@@ -53,10 +53,16 @@ async function home(user: User): Promise<Home> {
           if (!sessionsOf(user.id).some((session) => session.prKey === pr.request_key)) queueRecommendation(pr.request_key, pr.title)
         }
       }
-      items = prs.filter((p) => p.status.code === '30' && p.lines.some((l) => l.remaining > 0)).map((p) => ({
-        title: `${p.request_key} ${p.title}${p.lines.length > 1 ? ` · 품목 ${p.lines.length}건` : ''}`,
-        sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '업체 추천 보기', send: `${p.request_key} 업체 추천 보여 줘`,
-      }))
+      const activeSessions = sessionsOf(user.id).filter((session) => !session.archived)
+      items = prs.filter((p) => p.status.code === '30' && p.lines.some((l) => l.remaining > 0)).map((p) => {
+        const session = activeSessions.find((entry) => entry.prKey === p.request_key)
+        return {
+          title: `${p.request_key} ${p.title}${p.lines.length > 1 ? ` · 품목 ${p.lines.length}건` : ''}`,
+          sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`,
+          action: session ? '업무 열기' : '업체 추천 보기',
+          send: session ? `#/c/${session.id}` : `${p.request_key} 업체 추천 보여 줘`,
+        }
+      })
 
     } else {
       const ownSessions = sessionsOf(user.id)
