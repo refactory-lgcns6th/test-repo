@@ -14,7 +14,7 @@ export type SidebarProps = {
 }
 
 const href = (s: SessionSummary) => `#/c/${encodeURIComponent(s.id)}`
-const finished = (s: SessionSummary) => !!s.stage && s.stage.at >= s.stage.steps.length - 1
+const finished = (s: SessionSummary) => !!s.stage && (s.stage.completed?.every(Boolean) ?? s.stage.at >= s.stage.steps.length - 1)
 
 // 두 번째 줄: PR 번호와 지금 어느 단계인지
 const sub = (s: SessionSummary) => {

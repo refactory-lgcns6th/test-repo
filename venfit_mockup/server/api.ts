@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Home, StreamEvent, User } from '../shared/contract.ts'
 import { act, resumeReplies } from './actions.ts'
 import { llmReady, mmdd, runTurn } from './agent.ts'
-import { addMessage, createSession, getSession, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
+import { addMessage, createSession, getSession, requestWork, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 
 // VDF 시연 계정(mock_companies/vdf/make_seed.py MEMBERS). 회사 SSO 자리.
@@ -55,7 +55,12 @@ async function home(user: User): Promise<Home> {
       }))
       for (const s of sessionsOf(user.id).filter((x) => x.notice && !x.archived)) items.unshift({ title: `${s.title} · ${s.noticeText ?? ''}`, sub: '새 알림', action: '열기', send: `#/c/${s.id}` })
     } else {
-      items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => ({ title: `${p.request_key} ${p.title}`, sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '진행 보기', send: `${p.request_key} 진행 상황 알려 줘` }))
+      const ownSessions = sessionsOf(user.id).filter((session) => !session.archived)
+      items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => {
+        const session = ownSessions.find((entry) => entry.prKey === p.request_key)
+        return { title: `${p.request_key} ${p.title}`, sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '진행 보기',
+          send: session ? `#/c/${session.id}` : `${p.request_key} 진행 상황 알려 줘` }
+      })
     }
   } catch { erpOk = false }
   const buyer = user.role === 'buyer'
@@ -83,7 +88,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read|archive))?$/)
     const s = m && getSession(user.id, m[1])
     if (!m || !s) return json(res, 404, { error: '대화를 찾지 못했어요.' }), true
-    if (req.method === 'GET' && !m[3]) return json(res, 200, { ...summary(s), messages: s.messages, work: s.work ?? [] }), true
+    if (req.method === 'GET' && !m[3]) return json(res, 200, { ...summary(s), messages: s.messages, work: requestWork(s).map((event) => (s.work ?? []).includes(event) ? event : { ...event, cardId: undefined, messageId: undefined }) }), true
     if (req.method === 'POST' && m[3] === 'read') { setNotice(s); return json(res, 200, summary(s)), true }
     const body = await readBody(req)
     // 보관은 대화 내용을 그대로 두고 표시만 바꿈. updatedAt은 건드리지 않아 목록 순서가 유지됨

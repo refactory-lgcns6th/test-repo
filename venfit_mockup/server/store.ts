@@ -62,28 +62,29 @@ export const now = () => new Date().toISOString()
 
 export function summary(s: StoredSession): SessionSummary {
   const { id, title, updatedAt, notice, noticeText, prKey, archived } = s
-  return { id, title, updatedAt, notice, noticeText, prKey, archived, stage: stageOf(s) }
+  const work = requestWork(s)
+  const latestWork = work.at(-1)?.at ?? updatedAt
+  return { id, title, updatedAt: latestWork > updatedAt ? latestWork : updatedAt, notice, noticeText, prKey, archived, stage: stageOf(s, work) }
 }
 
-// 대화에 나온 카드와 발송함으로 구매 진행 단계를 셈. 구매 담당 흐름과 요청자 흐름이 다름
-function stageOf(s: StoredSession): SessionSummary['stage'] {
-  const cards = s.messages.flatMap((m) => m.cards)
-  const has = (f: (c: Card) => boolean) => cards.some(f)
-  const sent = db.outbox.filter((o) => o.sessionId === s.id)
-  if (has((c) => ['vendors', 'mail', 'bundle'].includes(c.type))) {
-    const done = [
-      has((c) => c.type === 'vendors'),
-      sent.length > 0,
-      sent.some((o) => o.replyAt),
-      has((c) => c.type === 'table' && c.title.startsWith('견적 비교')),
-      has((c) => c.type === 'result' && c.tone === 'ok'),
-    ]
-    return { steps: ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송'], at: done.lastIndexOf(true) }
-  }
-  if (has((c) => c.type === 'kv' || c.type === 'erp_item')) {
-    const done = [true, !!s.prKey]
-    return { steps: ['요청 정리', 'ERP 등록', '구매팀 진행'], at: done.lastIndexOf(true) }
-  }
+export function requestWork(s: StoredSession): WorkEvent[] {
+  if (!s.prKey) return s.work ?? []
+  return db.sessions.flatMap((other) => (other.work ?? []).filter((event) => event.prKey === s.prKey))
+    .sort((a, b) => a.at.localeCompare(b.at))
+}
+
+function stageOf(s: StoredSession, work: WorkEvent[]): SessionSummary['stage'] {
+  const steps = ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송']
+  const completed = (['recommended', 'sent', 'replied', 'compared', 'handed_off'] as const)
+    .map((kind) => work.some((event) => event.kind === kind))
+  if (s.owner.startsWith('M')) {
+    const cards = s.messages.flatMap((message) => message.cards)
+    const started = !!s.prKey || cards.some((card) => card.type === 'kv' || card.type === 'erp_item')
+    if (!started) return
+    steps.unshift('요청 정리', 'ERP 등록')
+    completed.unshift(true, work.some((event) => event.kind === 'registered') || cards.some((card) => card.type === 'erp_item' && card.done?.action === 'register'))
+  } else if (!s.prKey && !completed.some(Boolean)) return
+  return { steps, at: completed.lastIndexOf(true), completed }
 }
 
 export const sessionsOf = (owner: string) => db.sessions.filter((s) => s.owner === owner).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

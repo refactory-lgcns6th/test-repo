@@ -20,7 +20,7 @@ export type SessionSummary = {
   noticeText?: string // '회신 2'
   prKey?: string
   archived?: boolean // 보관함으로 옮긴 세션. 목록에서는 '보관함' 묶음에만 보임
-  stage?: { steps: string[]; at: number } // 구매 진행 단계. at은 끝낸 마지막 단계 번호(-1이면 시작 전)
+  stage?: { steps: string[]; at: number; completed?: boolean[] } // 구매 진행 단계. at은 끝낸 마지막 단계 번호(-1이면 시작 전)
 }
 
 export type Mascot = 'idle' | 'thinking' | 'working' | 'awaiting-approval' | 'completed' | 'needs-review' | 'error'
