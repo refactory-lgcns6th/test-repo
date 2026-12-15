@@ -10,8 +10,8 @@ from pathlib import Path
 RUN = Path(__file__).resolve().parents[1]
 ROOT = RUN.parents[2]
 IN = RUN / "입력"
-PO_CSV = IN / "PO_요구사항명세서_20261215.csv"
-MAP_CSV = IN / "기능명세_이관_20261215.csv"
+PO_CSV = IN / "PO_요구사항명세서_20261214.csv"
+MAP_CSV = IN / "기능명세_이관_20261214.csv"
 V04 = ROOT / "sources" / "벤핏_기능_명세서_v0.4_공유용.xlsx"
 
 # 지시서 주담당 표: PO ID -> (본인 기능, 상대 참조, 이관 근거)
@@ -122,7 +122,7 @@ def block(po, mp, key, head):
 def main():
     po, mp = load(PO_CSV, PO_COLS), load(MAP_CSV, MAP_COLS)
     head = ["# B 담당 대상 행 (동결 사본에서 추출)", "",
-            f"출처: `입력/{PO_CSV.name}`, `입력/{MAP_CSV.name}` (중앙 시트 2026-12-14 검토본, 2026-12-15 10:02 KST 조회).",
+            f"출처: `입력/{PO_CSV.name}`, `입력/{MAP_CSV.name}` (중앙 시트 2026-12-14 검토본, 16:34:26 KST 수정본).",
             "셀 좌표는 시트의 행·열이다. 줄바꿈은 원문 그대로 이어 붙였다.", ""]
     lines = list(head)
     for name, keys in GROUPS.items():
