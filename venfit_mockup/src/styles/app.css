@@ -518,26 +518,3 @@ html:has(.app) { overflow: hidden; }
 .work-records time { font-size: 0.85em; }
 .work-records button { text-align: start; }
 
-.session-controls { display: flex; gap: 6px; }
-.hold-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.hold-form .field { flex: 1 1 200px; }
-
-.top .session-controls { flex: none; margin-inline-start: auto; }
-.top .session-controls + .top-actions { margin-inline-start: 0; }
-.stages { margin: 0; padding: 8px 22px; overflow-x: auto; border-bottom: 1px solid var(--line); }
-.stages .stage { flex: none; }
-.stages .stage > span:first-of-type { display: inline; }
-.session-banner { margin: 8px 22px 0; }
-@media (max-width: 1100px) {
-  .app { grid-template-columns: 200px minmax(0, 1fr) minmax(248px, 29vw); }
-  .app.no-panel { grid-template-columns: 200px minmax(0, 1fr); }
-  .app > .panel { width: auto; min-width: 0; }
-  .top { gap: 8px; padding-inline: 12px; }
-  .top-title .mono { display: none; }
-  .brand { white-space: nowrap; }
-  .brand small { overflow: hidden; text-overflow: ellipsis; }
-}
-@media (max-width: 760px) {
-  .app, .app.no-panel { grid-template-columns: minmax(125px, 24vw) minmax(0, 1fr); }
-  .app > .panel { position: absolute; inset: 0 0 0 auto; width: min(380px, 65vw); z-index: 5; }
-}

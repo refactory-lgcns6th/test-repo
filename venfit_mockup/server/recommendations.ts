@@ -33,11 +33,12 @@ async function recommend(session: StoredSession) {
     const lines = pr.lines.filter((line) => line.remaining > 0)
     const cards: Card[] = []
     const missing: string[] = []
+    const ready: string[] = []
     for (const line of lines) {
       const lineCards: Card[] = []
       try {
         await tools.recommend_vendors.run({ request_key: key, line_no: line.line_no }, { user: BUYER, s: session, cards: lineCards, emit: () => {} })
-        if (lineCards.some((card) => card.type === 'vendors' && card.rows.length)) cards.push(...lineCards)
+        if (lineCards.some((card) => card.type === 'vendors' && card.rows.length)) { cards.push(...lineCards); ready.push(`품목행 ${line.line_no} ${line.item_name}`) }
         else missing.push(`${line.line_no}행 ${line.item_name}`)
       } catch {
         missing.push(`${line.line_no}행 ${line.item_name}`)
@@ -47,6 +48,8 @@ async function recommend(session: StoredSession) {
     const count = new Set(cards.flatMap((card) => card.type === 'vendors' ? card.rows.map((row) => row.code) : [])).size
     if (!count) throw new Error(`추천할 업체 후보를 확인하지 못했어요.${detail}`)
     session.recommendation = { status: 'ready', count }
+    // 추천은 모델을 거치지 않으므로 첫 대화 때 모델이 알게 메모를 남김
+    ;((session.context as any).notes ??= []).push(`[알림] ${key} 업체 추천을 미리 준비해 카드로 보여 줬어요: ${ready.join(', ')}.${detail}`)
     addMessage(session, { role: 'assistant', text: `${key} 업체 추천을 준비했어요.${detail}`, mascot: 'completed', cards })
   } catch (error) {
     session.recommendation = { status: 'failed' }

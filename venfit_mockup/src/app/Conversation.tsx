@@ -23,26 +23,12 @@ let seq = 0
 const local = (role: ChatMessage['role'], text: string, mascot?: ChatMessage['mascot']): ChatMessage =>
   ({ id: `local-${role}-${++seq}`, role, text, cards: [], mascot, at: new Date().toISOString() })
 
-// 첫 번째로 열 수 있는 상세(업체 근거·메일 전문·견적 원본). 머리줄 패널 버튼이 이걸 엶
-const firstPanel = (msgs: ChatMessage[]): PanelRef | null => {
-  for (const m of [...msgs].reverse()) {
-    for (const c of m.cards) {
-      if (c.type === 'vendors' && c.rows[0]) return { cardId: c.id, key: c.rows[0].code }
-      if (c.type === 'mail') return { cardId: c.id, key: 'mail' }
-      if (c.type === 'table') { const i = c.rows.findIndex((r) => r.source); if (i >= 0) return { cardId: c.id, key: String(i) } }
-    }
-  }
-  return null
-}
 
 export function Conversation({ id, role, sidebar, stampFromList, takePending, onSummary, onBusy, refresh }: Props) {
   const [session, setSession] = useState<Session | null>(null)
   const [busy, setBusy] = useState(false)
   const [steps, setSteps] = useState<LiveStep[]>([]) // 이번 답을 만드는 동안 받은 진행 문구와 받은 시각
   const [panel, setPanel] = useState<PanelRef | null>(null)
-  const [holdForm, setHoldForm] = useState(false)
-  const [holdReason, setHoldReason] = useState('')
-  const [changingHold, setChangingHold] = useState(false)
   const [showWork, setShowWork] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
@@ -157,18 +143,6 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     return () => { live = false }
   }, [stampFromList])
 
-  const changeHold = async (held: boolean) => {
-    if (changingHold || busyRef.current) return
-    setChangingHold(true)
-    try {
-      const next = await api.hold(id, held, holdReason)
-      setSession(await api.session(id))
-      onSummary(next)
-      setHoldForm(false)
-      setHoldReason('')
-    } catch (error) { fail((error as Error).message) }
-    finally { setChangingHold(false) }
-  }
   const count = session?.messages.length ?? 0
   // 세션을 열면 스크롤 없이 바로 마지막 대화에서 시작
   useLayoutEffect(() => { if (stick.current) toBottom() }, [count, busy])
@@ -180,7 +154,6 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
 
   const panelCard = panel && msgs.flatMap((m) => m.cards).find((c) => c.id === panel.cardId)
   const panelSpec = panel ? panelFor(panelCard ?? undefined, panel.key) : null
-  const canPanel = firstPanel(msgs)
   const jumpTo = (id: string) => {
     const target = document.getElementById(id)
     stick.current = false
@@ -211,25 +184,15 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       predictions={predictions}
       working={busy}
       placeholder={busy ? '벤핏이 일하는 동안에도 다음 요청을 쓸 수 있어요' : undefined}
-      readOnly={role === 'requester' && !!session?.prKey && !!session.stage?.completed?.[1]}
       composerDisabled={busy || !session}
       onSend={send}
       onStop={busy ? stop : undefined}
-      headerActions={session && <div className="session-controls">{role === 'buyer' && <button type="button" className="btn btn-sec" disabled={busy || changingHold} aria-expanded={session.hold ? undefined : holdForm} onClick={() => session.hold ? void changeHold(false) : setHoldForm((open) => !open)}>{session.hold ? '재개' : '보류'}</button>}<button type="button" className="btn btn-sec" aria-pressed={showWork} onClick={() => setShowWork((open) => !open)}>업무 기록</button></div>}
       panel={showWork ? workPanel : panelSpec}
-      detailsOpen={!showWork && !!panelSpec}
-      banner={<>
-        {session?.recommendation?.status === 'pending' && <div className="warn-box session-banner" role="status">추천 준비 중</div>}
-        {session?.hold && <div className="warn-box session-banner" role="status"><strong>보류 중</strong> · {stamp(session.hold.at)} · {session.hold.reason}</div>}
-        {holdForm && !session?.hold && <form className="hold-form warn-box session-banner" onSubmit={(e) => { e.preventDefault(); void changeHold(true) }}>
-          <label className="field">보류 사유<input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} maxLength={200} required /></label>
-          <button type="submit" className="btn btn-pri" disabled={!holdReason.trim() || changingHold || busy}>보류 확인</button>
-          <button type="button" className="btn btn-sec" onClick={() => setHoldForm(false)}>취소</button>
-        </form>}
-      </>}
       onClosePanel={() => { setShowWork(false); setPanel(null) }}
-      onTogglePanel={canPanel ? () => { setShowWork(false); setPanel(showWork || !panelSpec ? canPanel : null) } : undefined}
+      // 패널 단추: 닫혀 있으면 업무 기록을 엶. 카드의 근거·전문 보기는 같은 자리에 그 카드 상세를 띄움
+      onTogglePanel={session ? () => { if (showWork || panelSpec) { setShowWork(false); setPanel(null) } else setShowWork(true) } : undefined}
     >
+      {session?.recommendation?.status === 'pending' && !msgs.length && <div className="msg-event" role="status">업체 추천을 준비하고 있어요</div>}
       {msgs.map((m) => {
         if (m.role === 'user') return <div key={m.id} className="msg-user enter">{m.text}</div>
         if (m.role === 'event') return <div key={m.id} id={`message-${m.id}`} tabIndex={-1} className="msg-event enter">{m.text}</div>

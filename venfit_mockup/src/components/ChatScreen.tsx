@@ -8,9 +8,6 @@ export type PanelSpec = { title: string; body: ReactNode }
 type Props = {
   sidebar: SidebarProps
   header: ReactNode // 머리줄 왼쪽(제목·PR 번호·날짜)
-  headerActions?: ReactNode
-  banner?: ReactNode
-  detailsOpen?: boolean
   stages?: ReactNode // 머리줄 오른쪽 구매 진행 단계
   children: ReactNode // 대화 열
   home?: boolean // 첫 화면 여백
@@ -20,7 +17,6 @@ type Props = {
   placeholder?: string
   working?: boolean
   composerDisabled?: boolean
-  readOnly?: boolean
   onSend: (text: string) => void
   onStop?: () => void // 일하는 중 멈추기
   above?: ReactNode // 칩 위 한 줄 안내(연결 오류 등)
@@ -39,19 +35,17 @@ export function ChatScreen(p: Props) {
       <main className="main">
         <header className="top">
           <div className="top-title">{p.header}</div>
-          {p.headerActions}
+          {p.stages}
           {p.onTogglePanel && (
             <div className="top-actions" style={p.stages ? { marginLeft: 0 } : undefined}>
-              <button type="button" className="btn btn-ghost btn-ico" aria-label="상세 패널" aria-pressed={!!p.detailsOpen} onClick={p.onTogglePanel}><IconPanel /></button>
+              <button type="button" className="btn btn-ghost btn-ico" aria-label="상세 패널" aria-pressed={!!p.panel} onClick={p.onTogglePanel}><IconPanel /></button>
             </div>
           )}
         </header>
-        {p.stages}
-        {p.banner}
         <div className="thread">
           <div className={`col${p.home ? ' home' : ''}`}>{p.children}</div>
         </div>
-        {!p.readOnly && <div className="dock"><div className="dock-in">
+        <div className="dock"><div className="dock-in">
           {p.above}
           {!!p.chips?.length && (
             <div className="chips" aria-label="추천 문장">
@@ -69,7 +63,7 @@ export function ChatScreen(p: Props) {
             onStop={p.onStop}
           />
           {p.note && <p className="dock-note">{p.note}</p>}
-        </div></div>}
+        </div></div>
       </main>
       {p.panel && (
         <aside className="panel" aria-label={p.panel.title}>

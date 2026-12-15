@@ -95,6 +95,11 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
       }
     }
     update({ ...card, rows: card.rows.map((r) => ({ ...r, selected: selected.includes(r.code) })), done })
+    // 모델을 거치지 않고 처리했으니 다음 턴이 어느 품목행 얘기인지 알게 주제와 메모를 남김
+    s.context.requestKey = p.request_key
+    s.context.lineNo = p.line_no
+    const names = card.rows.filter((r) => selected.includes(r.code)).map((r) => r.name).join(', ')
+    ;((s.context as any).notes ??= []).push(`[화면 조작] 사용자가 ${p.request_key} 품목행 ${p.line_no}에서 ${names || '업체 없음'}을 골랐어요.${drafts.length ? ` 견적요청 메일 초안 ${drafts.length}건을 만들었어요.` : ''}`)
     if (drafts.length) emit({ type: 'message', message: addMessage(s, {
       role: 'assistant', text: '견적요청 메일 초안을 준비했어요. 수신자와 내용을 확인해 주세요.', mascot: 'awaiting-approval', cards: drafts,
     }) })
@@ -190,7 +195,7 @@ async function reply(o: ReturnType<typeof outbox>[number]) {
     : addMessage(s, { role: 'assistant', mascot: 'idle', cards: [], text: `${o.vendorName}에서 ${o.kind === 'negotiation' ? '조정한 견적' : '견적'}을 보냈어요. 단가 ${won(unit)}, 납기 ${mmdd(lead.toISOString())}${estimated ? '(추정)' : ''}이에요.`, chips: [`${o.requestKey} 견적 비교해 줘`, '회신 현황 알려 줘'] })
   recordWork(s, { kind: 'replied', label: s.hold ? `${o.vendorName} 회신 도착 (보류 중이라 기록만)` : `${o.vendorName} 회신 도착`, messageId: message.id, sourceId: o.id, at: message.at })
   // 진행 중인 턴과 섞이지 않게 다음 사용자 턴 앞에 붙인다
-  ;((s.context as any).notes ??= []).push(`[알림] ${o.vendorName} 견적 회신 도착(단가 ${won(unit)}, v${version}).`)
+  ;((s.context as any).notes ??= []).push(`[알림] ${o.vendorName} 견적 회신 도착(${o.requestKey} 품목행 ${o.lineNo}, 단가 ${won(unit)}, v${version}${s.hold ? ', 보류 중이라 기록만' : ''}).`)
   save()
 }
 

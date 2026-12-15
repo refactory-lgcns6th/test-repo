@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Card, ChatMessage, Mascot, StreamEvent, User } from '../shared/contract.ts'
-import { addMessage, newId, outbox, quotes, save, summary, type StoredSession, syncPending } from './store.ts'
+import { addMessage, newId, outbox, quotes, recordWork, save, summary, type StoredSession, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -249,6 +249,31 @@ export const tools: Record<string, Tool> = {
     def: { name: 'show_legal_review', description: 'search_law로 찾은 조문으로 판정 카드를 보여 준다. quote는 조문 원문 그대로. 최종 판단은 구매 담당자가 한다.', input_schema: obj({ items: { type: 'array', items: obj({ level: { type: 'string', enum: ['위험', '주의', '판단 불가', '해당 없음'] }, article: str('법령명 조항'), why: str('이 거래에 왜 해당하는지 한두 문장'), quote: str('조문 발췌, 없으면 빈 문자열'), source: str('출처 · 기준일') }) } }) },
     run: async ({ items }, c) => { c.cards.push({ id: newId('c'), type: 'legal', title: '법률 검토 · AI 제안', items: items.map((x: any) => ({ ...x, quote: x.quote || undefined })), note: '판정은 제안이에요. 적용 여부는 구매 담당자가 정해요.' }); return '카드를 보여 줬어요.' },
   },
+  // 보류·재개는 밖으로 나가는 일이 아니라 되돌릴 수 있어서 승인 카드 없이 말로 바로 처리함
+  hold_work: {
+    roles: ['buyer'], status: '보류 처리 중',
+    def: { name: 'hold_work', description: '이 대화의 구매 업무를 보류한다. 보류 중에는 메일 발송·ERP 전송 승인이 막히고, 업체 회신은 기록만 한다.', input_schema: obj({ reason: str('사용자가 말한 보류 사유') }) },
+    run: async ({ reason }, c) => {
+      if (c.s.hold) return `이미 보류 중이에요(사유: ${c.s.hold.reason}).`
+      c.s.hold = { reason, at: new Date().toISOString() }
+      recordWork(c.s, { kind: 'held', label: `보류 · ${reason}`, at: c.s.hold.at })
+      c.emit({ type: 'message', message: addMessage(c.s, { role: 'event', text: `${c.user.name} 님이 보류했어요 · ${reason}`, cards: [] }) })
+      c.emit({ type: 'session', session: summary(c.s) })
+      return '보류했어요.'
+    },
+  },
+  resume_work: {
+    roles: ['buyer'], status: '재개 처리 중',
+    def: { name: 'resume_work', description: '보류한 구매 업무를 다시 진행한다.', input_schema: obj({}) },
+    run: async (_i, c) => {
+      if (!c.s.hold) return '보류 중이 아니에요.'
+      c.s.hold = null
+      recordWork(c.s, { kind: 'resumed', label: '업무 재개' })
+      c.emit({ type: 'message', message: addMessage(c.s, { role: 'event', text: `${c.user.name} 님이 업무를 재개했어요.`, cards: [] }) })
+      c.emit({ type: 'session', session: summary(c.s) })
+      return '재개했어요.'
+    },
+  },
   request_human_check: {
     roles: ['requester', 'buyer'], status: '확인 요청 정리 중',
     def: { name: 'request_human_check', description: '근거가 부족하거나 진행이 막혀 사람 판단이 필요할 때 멈추고 선택지를 보여 준다.', input_schema: obj({ stage: str('멈춘 단계'), reason: str('멈춘 이유'), found: str('지금까지 찾은 것') }) },
@@ -284,6 +309,7 @@ function system(user: User) {
 일하는 방식
 - 요청자는 대화로 구매요청 초안을 만들고(show_request_draft), 빠진 규격·희망 입고일만 되묻고, ERP 품목을 찾아(search_erp_items) 등록 확인 카드(propose_pr)를 보여 준다.
 - 구매 담당자는 구매요청을 열어 업체 후보를 추천(recommend_vendors)하고, 견적요청 메일 초안(draft_rfq_mails), 회신 비교(compare_quotes), 후속 메일(draft_followup_mail), 법률 검토(search_law → show_legal_review), ERP 전송 묶음(prepare_erp_handoff)으로 이어 간다.
+- 구매 담당자가 "멈춰·보류해" 같이 말하면 hold_work, "다시 진행해"면 resume_work를 부른다. 보류 사유가 말에 없으면 먼저 묻는다.
 - ERP 등록·메일 발송·ERP 전송은 네가 직접 하지 않는다. 카드를 만들고 사용자가 버튼을 누르게 한다. "[화면 조작]"으로 시작하는 메시지는 사용자가 카드 버튼을 눌러 이미 일어난 일이다.
 - 숫자·날짜·판정·업체 정보는 도구 결과에만 근거한다. 모르면 지어내지 말고 묻거나 request_human_check로 멈춘다.
 - 사용자 역할에 없는 업무를 요청받으면 권한이 없다고 말하고 할 수 있는 일을 알려 준다. 구매 업무와 상관없는 요청은 정중히 범위를 알려 준다.
@@ -313,7 +339,8 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
   }
   const notes: string[] = (s.context as any).notes ?? []
   ;(s.context as any).notes = []
-  const state = s.context.requestKey ? `<업무 상태>지금 대화 주제: ${s.context.requestKey} 품목행 ${s.context.lineNo}</업무 상태>\n` : ''
+  const hold = s.hold ? ` · 보류 중(사유: ${s.hold.reason})` : ''
+  const state = s.context.requestKey ? `<업무 상태>지금 대화 주제: ${s.context.requestKey} 품목행 ${s.context.lineNo}${hold}</업무 상태>\n` : ''
   const start = s.api.length
   s.api.push({ role: 'user', content: [...notes, state + text].join('\n') })
   const allowed = Object.values(tools).filter((t) => t.roles.includes(user.role))

@@ -118,7 +118,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (req.method === 'GET' && path === '/sessions') return json(res, 200, sessionsOf(user.id).map(summary)), true
     if (req.method === 'POST' && path === '/sessions') { const s = createSession(user.id); return json(res, 200, { ...summary(s), messages: [] }), true }
 
-    const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read|archive|hold))?$/)
+    const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read|archive))?$/)
     const s = m && getSession(user.id, m[1])
     if (!m || !s) return json(res, 404, { error: '대화를 찾지 못했어요.' }), true
     if (req.method === 'GET' && !m[3]) {
@@ -128,20 +128,6 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     }
     if (req.method === 'POST' && m[3] === 'read') { setNotice(s); return json(res, 200, summary(s)), true }
     const body = await readBody(req)
-    if (req.method === 'POST' && m[3] === 'hold') {
-      if (user.role !== 'buyer') return json(res, 403, { error: '구매 담당자만 보류·재개할 수 있어요.' }), true
-      if (busy.has(s.id)) return json(res, 409, { error: '처리 중인 작업이 끝난 뒤 다시 시도해 주세요.' }), true
-      const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : ''
-      if (body.held === true && !reason) return json(res, 400, { error: '보류 사유를 입력해 주세요.' }), true
-      if (body.held === true && !s.hold) {
-        s.hold = { reason, at: new Date().toISOString() }
-        recordWork(s, { kind: 'held', label: `보류 · ${reason}`, at: s.hold.at })
-      } else if (body.held === false && s.hold) {
-        s.hold = null
-        recordWork(s, { kind: 'resumed', label: '업무 재개' })
-      }
-      return json(res, 200, summary(s)), true
-    }
     // 보관은 대화 내용을 그대로 두고 표시만 바꿈. updatedAt은 건드리지 않아 목록 순서가 유지됨
     if (req.method === 'POST' && m[3] === 'archive') { s.archived = body.archived !== false; save(); return json(res, 200, summary(s)), true }
     if (req.method === 'POST' && m[3] === 'messages') {
