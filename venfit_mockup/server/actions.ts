@@ -1,7 +1,7 @@
 // 카드 버튼 처리: 쓰기 동작(ERP 등록·메일 발송·ERP 전송)은 여기서만 일어난다. 끝나면 결과를 모델에 알려 다음 말을 잇게 한다.
 import type { Card, User } from '../shared/contract.ts'
 import { mmdd, runTurn, won, type Emit } from './agent.ts'
-import { addMessage, addOutbox, addQuote, findCard, findSession, newId, now, outbox, quotes, replaceCard, save, setNotice, type StoredSession } from './store.ts'
+import { addMessage, addOutbox, addQuote, findCard, findSession, newId, now, outbox, quotes, replaceCard, recordWork, save, setNotice, type StoredSession } from './store.ts'
 import { ErpError, vdf, VDF_WEB } from './vdf.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -32,6 +32,7 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
         s.context.requestKey = pr.request_key
         s.prKey = pr.request_key
         s.title = `${pr.request_key} ${pr.lines[0]?.item_name ?? ''}`.trim()
+        recordWork(s, { kind: 'registered', label: `${pr.request_key} ERP 등록`, cardId })
         event(`${user.name} 님이 '등록'을 눌렀어요.`)
         return runTurn(user, s, `[화면 조작] 사용자가 등록을 눌러 ERP에 ${pr.request_key}(품목행 ${pr.lines.map((l) => l.line_no).join(', ')}, 상태 ${pr.status.label})로 등록됐어요. 구매 담당 박민수 님께는 브리핑으로 알려져요. 접수 결과를 짧게 알리고 다음 할 일을 제안해 주세요.`, emit)
       } catch (e) {
@@ -63,7 +64,9 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
     if (action === 'approve') {
       update({ ...card, status: 'sent', done: { ...done, label: '승인함' } })
       const o = { id: newId('o'), sessionId: s.id, cardId, vendor: p.vendor, vendorName: card.vendor, kind: card.kind, to: card.to, subject: card.subject, body: card.body, version: card.version, requestKey: p.requestKey, lineNo: p.lineNo, sentAt: now() }
+      recordWork(s, { kind: 'approved', label: `${card.vendor} v${card.version} 승인 · ${user.name}`, cardId })
       addOutbox(o)
+      recordWork(s, { kind: 'sent', label: `${card.vendor} 메일 발송`, cardId, at: o.sentAt })
       scheduleReply(o)
       event(`${card.vendor}에 ${({ rfq: '견적요청', reminder: '독촉', inquiry: '재문의', negotiation: '협상', extension: '기한 연장' } as Record<string, string>)[card.kind] ?? ''} 메일을 보냈어요 · ${hhmm()}`)
     }
@@ -77,6 +80,8 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
     try {
       const h = await vdf.handoff(user, p)
       update({ ...card, done: { ...done, label: '승인함' } })
+      recordWork(s, { kind: 'approved', label: `${card.title} 승인 · ${user.name}`, cardId })
+      recordWork(s, { kind: 'handed_off', label: `ERP 전송 · ${h.receipt_no}`, cardId })
       emit({ type: 'message', message: addMessage(s, { role: 'assistant', text: 'VDF ERP에 보냈어요.', mascot: 'completed', cards: [{ id: newId('c'), type: 'result', title: 'ERP 전송 결과', tone: 'ok', rows: [{ label: 'PR', value: h.request_key }, { label: '접수번호', value: h.receipt_no }, { label: '받은 시각', value: new Date(h.received_at.replace(' ', 'T') + 'Z').toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) } /* VDF는 UTC로 줌 */, { label: '견적', value: `${p.offers.length}건 · 순위대로` }], note: 'ERP는 견적을 받기만 하고, 발주는 ERP 구매 담당자가 확정해요.', link: { label: 'VDF ERP에서 보기', href: VDF_WEB } }] }) })
       return runTurn(user, s, `[화면 조작] 사용자가 승인해 ERP 전송을 마쳤어요(접수번호 ${h.receipt_no}). 마무리 인사와 남은 일을 제안해 주세요.`, emit)
     } catch (e) {
@@ -127,7 +132,8 @@ async function reply(o: ReturnType<typeof outbox>[number]) {
   save()
   const replied = outbox().filter((x) => x.sessionId === s.id && x.replyAt && x.kind === 'rfq').length
   setNotice(s, 'reply', `회신 ${replied}`)
-  addMessage(s, { role: 'assistant', mascot: 'idle', cards: [], text: `${o.vendorName}에서 ${o.kind === 'negotiation' ? '조정한 견적' : '견적'}을 보냈어요. 단가 ${won(unit)}, 납기 ${mmdd(lead.toISOString())}${estimated ? '(추정)' : ''}이에요.`, chips: [`${o.requestKey} 견적 비교해 줘`, '회신 현황 알려 줘'] })
+  const message = addMessage(s, { role: 'assistant', mascot: 'idle', cards: [], text: `${o.vendorName}에서 ${o.kind === 'negotiation' ? '조정한 견적' : '견적'}을 보냈어요. 단가 ${won(unit)}, 납기 ${mmdd(lead.toISOString())}${estimated ? '(추정)' : ''}이에요.`, chips: [`${o.requestKey} 견적 비교해 줘`, '회신 현황 알려 줘'] })
+  recordWork(s, { kind: 'replied', label: `${o.vendorName} 회신 도착`, messageId: message.id, at: message.at })
   // 진행 중인 턴과 섞이지 않게 다음 사용자 턴 앞에 붙인다
   ;((s.context as any).notes ??= []).push(`[알림] ${o.vendorName} 견적 회신 도착(단가 ${won(unit)}, v${version}).`)
   save()

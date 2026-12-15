@@ -512,3 +512,8 @@ html:has(.app) { overflow: hidden; }
 .composer-field textarea:focus-visible { box-shadow: none; }
 .hello-name { font-weight: 700; color: var(--ink); }
 .hello-rest { color: var(--ink-2); }
+
+.work-records { list-style: none; padding: 0; margin: 0; }
+.work-records li { display: grid; justify-items: start; gap: 4px; padding: 10px 0; }
+.work-records time { font-size: 0.85em; }
+.work-records button { text-align: start; }

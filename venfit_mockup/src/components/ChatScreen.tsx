@@ -8,6 +8,7 @@ export type PanelSpec = { title: string; body: ReactNode }
 type Props = {
   sidebar: SidebarProps
   header: ReactNode // 머리줄 왼쪽(제목·PR 번호·날짜)
+  headerActions?: ReactNode
   stages?: ReactNode // 머리줄 오른쪽 구매 진행 단계
   children: ReactNode // 대화 열
   home?: boolean // 첫 화면 여백
@@ -36,6 +37,7 @@ export function ChatScreen(p: Props) {
         <header className="top">
           <div className="top-title">{p.header}</div>
           {p.stages}
+          {p.headerActions}
           {p.onTogglePanel && (
             <div className="top-actions" style={p.stages ? { marginLeft: 0 } : undefined}>
               <button type="button" className="btn btn-ghost btn-ico" aria-label="상세 패널" aria-pressed={!!p.panel} onClick={p.onTogglePanel}><IconPanel /></button>
