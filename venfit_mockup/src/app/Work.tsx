@@ -81,8 +81,8 @@ export function StageBar({ stage, live }: { stage: NonNullable<SessionSummary['s
   return (
     <ol className="stages" aria-label="구매 진행 단계">
       {stage.steps.map((s, i) => {
-        const done = i <= stage.at
-        const now = i === stage.at + 1
+        const done = stage.completed?.[i] ?? i <= stage.at
+        const now = i === (stage.completed ? stage.completed.indexOf(false) : stage.at + 1)
         return (
           <li key={s} className={`stage${done ? ' done' : now ? ` now${live ? ' live' : ''}` : ''}`} aria-current={now ? 'step' : undefined}>
             <i /><span>{s}</span>
