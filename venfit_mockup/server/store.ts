@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type Anthropic from '@anthropic-ai/sdk'
-import type { Card, ChatMessage, Notice, Session, SessionSummary } from '../shared/contract.ts'
+import type { Card, ChatMessage, Notice, Session, SessionSummary, WorkEvent } from '../shared/contract.ts'
+
+import { USERS } from './accounts.ts'
 
 const FILE = process.env.VENFIT_STORE ?? join(dirname(fileURLToPath(import.meta.url)), 'data', 'store.json')
 
@@ -62,28 +64,59 @@ export const now = () => new Date().toISOString()
 
 export function summary(s: StoredSession): SessionSummary {
   const { id, title, updatedAt, notice, noticeText, prKey, archived } = s
-  return { id, title, updatedAt, notice, noticeText, prKey, archived, stage: stageOf(s) }
+  const work = requestWork(s)
+  const latestWork = work.at(-1)?.at ?? updatedAt
+  return { id, title, updatedAt: latestWork > updatedAt ? latestWork : updatedAt, notice, noticeText, prKey, archived, recommendation: s.recommendation, hold: s.hold ?? null, stage: stageOf(s, work) }
 }
 
-// 대화에 나온 카드와 발송함으로 구매 진행 단계를 셈. 구매 담당 흐름과 요청자 흐름이 다름
-function stageOf(s: StoredSession): SessionSummary['stage'] {
-  const cards = s.messages.flatMap((m) => m.cards)
-  const has = (f: (c: Card) => boolean) => cards.some(f)
-  const sent = db.outbox.filter((o) => o.sessionId === s.id)
-  if (has((c) => ['vendors', 'mail', 'bundle'].includes(c.type))) {
-    const done = [
-      has((c) => c.type === 'vendors'),
-      sent.length > 0,
-      sent.some((o) => o.replyAt),
-      has((c) => c.type === 'table' && c.title.startsWith('견적 비교')),
-      has((c) => c.type === 'result' && c.tone === 'ok'),
-    ]
-    return { steps: ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송'], at: done.lastIndexOf(true) }
+export function ownWork(s: StoredSession): WorkEvent[] {
+  const legacy: WorkEvent[] = []
+  const record = (kind: WorkEvent['kind'], label: string, at: string, cardId: string) => {
+    if (s.work?.some((event) => event.kind === kind && event.cardId === cardId)) return
+    legacy.push({ id: `legacy-${kind}-${cardId}-${at}`, kind, label, at, cardId, prKey: s.prKey })
   }
-  if (has((c) => c.type === 'kv' || c.type === 'erp_item')) {
-    const done = [true, !!s.prKey]
-    return { steps: ['요청 정리', 'ERP 등록', '구매팀 진행'], at: done.lastIndexOf(true) }
+  for (const message of s.messages) {
+    for (const card of message.cards) {
+      if (card.type === 'erp_item' && card.done?.action === 'register') record('registered', `${s.prKey ?? ''} ERP 등록`, message.at, card.id)
+      if (card.type === 'vendors') record('recommended', card.title, message.at, card.id)
+      if (card.type === 'table' && card.title.startsWith('견적 비교')) record('compared', card.title, message.at, card.id)
+      if (card.type === 'result' && card.tone === 'ok' && card.title === 'ERP 전송 결과' && !s.work?.some((event) => event.kind === 'handed_off')) {
+        record('handed_off', card.title, message.at, card.id)
+      }
+    }
   }
+  for (const mail of db.outbox.filter((entry) => entry.sessionId === s.id)) {
+    if (!s.work?.some((event) => event.kind === 'sent' && event.cardId === mail.cardId && event.at === mail.sentAt)) {
+      legacy.push({ id: `legacy-sent-${mail.id}`, kind: 'sent', label: `${mail.vendorName} 메일 발송`, at: mail.sentAt, cardId: mail.cardId, prKey: mail.requestKey })
+    }
+    if (mail.replyAt && !s.work?.some((event) => event.kind === 'replied' && event.sourceId === mail.id)) {
+      legacy.push({ id: `legacy-replied-${mail.id}`, kind: 'replied', label: `${mail.vendorName} 회신 도착`, at: mail.replyAt, cardId: mail.cardId, prKey: mail.requestKey })
+    }
+  }
+  return [...legacy, ...(s.work ?? [])].sort((a, b) => a.at.localeCompare(b.at))
+}
+
+export function requestWork(s: StoredSession): WorkEvent[] {
+  return s.prKey ? workOf(s.prKey) : ownWork(s)
+}
+
+// 한 구매요청에 대해 모든 세션(요청자·구매 담당)에 남은 업무 기록
+export const workOf = (prKey: string): WorkEvent[] => db.sessions.flatMap((other) => ownWork(other).filter((event) => event.prKey === prKey))
+  .sort((a, b) => a.at.localeCompare(b.at))
+
+function stageOf(s: StoredSession, work: WorkEvent[]): SessionSummary['stage'] {
+  const steps = ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송']
+  const completed = (['recommended', 'sent', 'replied', 'compared', 'handed_off'] as const)
+    .map((kind) => work.some((event) => event.kind === kind))
+  if (USERS.some((user) => user.id === s.owner && user.role === 'requester')) {
+    // 요청자 머리줄은 요청 처리 절차(ERP 등록까지)만. 구매 진행은 물으면 진행 상황 카드로 보여 줌
+    const cards = s.messages.flatMap((message) => message.cards)
+    if (!cards.some((card) => card.type === 'kv' || card.type === 'erp_item')) return
+    const registered = work.some((event) => event.kind === 'registered') || cards.some((card) => card.type === 'erp_item' && card.done?.action === 'register')
+    const done = [true, cards.some((card) => card.type === 'erp_item'), registered]
+    return { steps: ['요청 정리', '등록 확인', 'ERP 등록'], at: done.lastIndexOf(true), completed: done }
+  } else if (!s.prKey && !completed.some(Boolean)) return
+  return { steps, at: completed.lastIndexOf(true), completed }
 }
 
 export const sessionsOf = (owner: string) => db.sessions.filter((s) => s.owner === owner).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -97,10 +130,22 @@ export function createSession(owner: string, title = '새 대화'): StoredSessio
   return s
 }
 
+export function recordWork(s: StoredSession, event: Omit<WorkEvent, 'id' | 'at'> & { at?: string }) {
+  const entry = { prKey: s.prKey, at: now(), ...event, id: newId('w') }
+  ;(s.work ??= []).push(entry)
+  if (entry.at > s.updatedAt) s.updatedAt = entry.at
+  save()
+}
+
 export function addMessage(s: StoredSession, m: Omit<ChatMessage, 'id' | 'at'>): ChatMessage {
   const msg: ChatMessage = { ...m, id: newId('m'), at: now() }
   s.messages.push(msg)
   s.updatedAt = msg.at
+  for (const card of msg.cards) {
+    const kind = card.type === 'vendors' ? 'recommended'
+      : card.type === 'table' && card.title.startsWith('견적 비교') ? 'compared' : undefined
+    if (kind) recordWork(s, { kind, label: card.title, cardId: card.id, at: msg.at })
+  }
   save()
   return msg
 }

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Card, ChatMessage, Mascot, StreamEvent, User } from '../shared/contract.ts'
-import { addMessage, newId, outbox, quotes, save, summary, type StoredSession, syncPending } from './store.ts'
+import { addMessage, newId, outbox, quotes, recordWork, save, summary, type StoredSession, syncPending, workOf } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -27,7 +27,7 @@ const addDays = (days: number) => { const d = new Date(); d.setDate(d.getDate() 
 const pending = (s: StoredSession) => ((s.context as Record<string, unknown>).pending ??= {}) as Record<string, any>
 
 // ---------- 도구 ----------
-type Tool = { def: Anthropic.Beta.BetaTool; roles: User['role'][]; status: string; run: (input: any, c: Ctx) => Promise<unknown> }
+type Tool = { def: Anthropic.Beta.BetaTool; roles: User['role'][]; status: string; visual?: boolean; run: (input: any, c: Ctx) => Promise<unknown> }
 const obj = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: 'object' as const, properties, required, additionalProperties: false })
 const str = (description: string) => ({ type: 'string', description })
 const num = (description: string) => ({ type: 'integer', description })
@@ -54,7 +54,7 @@ export const tools: Record<string, Tool> = {
     run: async ({ query }, c) => (await vdf.items(c.user, query)).slice(0, 8),
   },
   show_request_draft: {
-    roles: ['requester'], status: '요청 초안 정리 중',
+    roles: ['requester'], status: '요청 초안 정리 중', visual: true,
     def: {
       name: 'show_request_draft',
       description: '사용자 요청에서 뽑은 구매요청 초안을 카드로 보여 준다. 품목·수량·용도·규격·희망 입고일 각각 확인 또는 미확인.',
@@ -66,7 +66,7 @@ export const tools: Record<string, Tool> = {
     },
   },
   propose_pr: {
-    roles: ['requester'], status: 'ERP 등록 내용 확인 중',
+    roles: ['requester'], status: 'ERP 등록 내용 확인 중', visual: true,
     def: {
       name: 'propose_pr',
       description: 'ERP에 구매요청을 등록하기 전 확인 카드를 만든다. 등록은 사용자가 카드의 등록 버튼을 눌러야 일어난다. 품목코드는 search_erp_items 결과에 있는 것만.',
@@ -91,13 +91,46 @@ export const tools: Record<string, Tool> = {
     },
   },
   list_my_requests: {
-    roles: ['requester'], status: '내 구매요청 조회 중',
+    roles: ['requester'], status: '내 구매요청 조회 중', visual: true,
     def: { name: 'list_my_requests', description: '내가 ERP에 등록한 구매요청과 진행 상태를 표로 보여 준다.', input_schema: obj({}) },
     run: async (_i, c) => {
       const prs = (await vdf.prs(c.user)).filter((p) => p.requested_by === c.user.id).slice(-6).reverse()
       c.cards.push({ id: newId('c'), type: 'table', title: '내 요청 현황', meta: 'VDF ERP 기준', columns: ['PR', '품목', '상태', '희망 입고일'],
         rows: prs.map((p) => ({ cells: [p.request_key, p.title, p.status.label, mmdd(p.need_by)] })) }) // 목록 API는 품목명을 주지 않아 제목을 씀
       return prs.map((p) => ({ key: p.request_key, title: p.title, status: p.status.label }))
+    },
+  },
+  show_request_progress: {
+    roles: ['requester', 'buyer'], status: '진행 상황 확인 중', visual: true,
+    def: { name: 'show_request_progress', description: '구매요청 하나가 ERP 등록부터 ERP 전송까지 어디까지 왔는지 단계 카드로 보여 준다. 진행 상황을 물으면 쓴다.', input_schema: obj({ request_key: str('PR 번호') }) },
+    run: async ({ request_key }, c) => {
+      const pr = await vdf.pr(c.user, request_key)
+      if (c.user.role === 'requester' && pr.requested_by !== c.user.id) return { error: '본인이 등록한 구매요청만 볼 수 있어요.' }
+      const work = workOf(request_key)
+      const first = (kind: string) => work.find((e) => e.kind === kind)?.at
+      const sent = outbox().filter((o) => o.requestKey === request_key && o.kind === 'rfq')
+      const vendors = (list: typeof sent) => new Set(list.map((o) => o.vendor)).size
+      const replied = vendors(sent.filter((o) => o.replyAt))
+      const lastHold = work.filter((e) => e.kind === 'held' || e.kind === 'resumed').at(-1)
+      const held = lastHold?.kind === 'held'
+      // 요청자에게는 업체명·보류 사유 같은 구매팀 내부 내용 없이 단계·날짜·곳 수만 보여 줌
+      const raw = [
+        { label: 'ERP 등록', at: first('registered') ?? pr.requested_on, note: request_key },
+        { label: '업체 추천', at: first('recommended') },
+        { label: '견적 요청', at: first('sent'), note: sent.length ? `${vendors(sent)}곳에 요청` : undefined },
+        { label: '업체 회신', at: first('replied'), note: replied ? `${replied}곳 회신` : undefined },
+        { label: '견적 비교', at: first('compared') },
+        { label: 'ERP 전송', at: first('handed_off') },
+      ]
+      const nowAt = raw.findIndex((step) => !step.at)
+      const steps = raw.map((step, i) => ({
+        label: step.label, at: step.at ? mmdd(step.at) : undefined,
+        state: (step.at ? 'done' : i === nowAt ? 'now' : 'todo') as 'done' | 'now' | 'todo',
+        note: i === nowAt && held ? `구매팀 확인으로 잠시 멈춤${step.note ? ` · ${step.note}` : ''}` : step.note,
+      }))
+      if (!c.s.prKey) { c.s.prKey = request_key; c.s.context.requestKey = request_key } // 사이드바에 어느 요청 대화인지 보이게
+      c.cards.push({ id: newId('c'), type: 'progress', title: `${request_key} 진행 상황`, meta: `${pr.title} · ${pr.status.label} · 희망 입고일 ${mmdd(pr.need_by)}`, held, steps })
+      return { erp_status: pr.status.label, held, steps: steps.map((s) => `${s.label}: ${s.state}${s.at ? ` ${s.at}` : ''}${s.note ? ` (${s.note})` : ''}`) }
     },
   },
   list_purchase_requests: {
@@ -111,7 +144,7 @@ export const tools: Record<string, Tool> = {
     run: async ({ key }, c) => { const pr = await vdf.pr(c.user, key); setTopic(c, pr.request_key, pr.lines[0]?.line_no ?? 10, pr.lines[0]?.item_name ?? ''); return pr },
   },
   recommend_vendors: {
-    roles: ['buyer'], status: '업체 후보와 근거 찾는 중',
+    roles: ['buyer'], status: '업체 후보와 근거 찾는 중', visual: true,
     def: { name: 'recommend_vendors', description: '구매요청 품목행의 업체 후보를 기존 거래처(ERP 단가·거래 상태)와 신규 추천(공통 업체 DB 근거)으로 판정해 카드로 보여 준다.', input_schema: obj({ request_key: str('PR 번호'), line_no: num('품목행 번호, 예: 10') }) },
     run: async ({ request_key, line_no }, c) => {
       const { pr, line } = await prLine(c.user, request_key, line_no)
@@ -141,7 +174,7 @@ export const tools: Record<string, Tool> = {
     },
   },
   draft_rfq_mails: {
-    roles: ['buyer'], status: '업체별 메일 초안 쓰는 중',
+    roles: ['buyer'], status: '업체별 메일 초안 쓰는 중', visual: true,
     def: { name: 'draft_rfq_mails', description: '고른 업체마다 견적요청 메일 초안 카드를 만든다. 발송은 사용자가 승인해야 한다.', input_schema: obj({ request_key: str('PR 번호'), line_no: num('품목행'), vendors: strs('업체 코드(V14) 또는 신규 업체 이름'), due: str('회신 기한, 예: 12월 11일 (금) 18:00') }) },
     run: async ({ request_key, line_no, vendors, due }, c) => {
       const { line } = await prLine(c.user, request_key, line_no)
@@ -151,11 +184,21 @@ export const tools: Record<string, Tool> = {
         const db = vendorDb.candidates.find((x: any) => x.name === v)
         if (!sup && !db) continue
         const name = sup?.name ?? db.name
-        const to = sup?.contacts[0]?.email ?? db.email
+        const to = sup?.contacts[0]?.email ?? db?.email
+        if (!to) continue
+        const earlier = c.s.messages.flatMap((message) => message.cards).filter((card) => {
+          const target = pending(c.s)[card.id]
+          return card.type === 'mail' && card.kind === 'rfq' && target?.requestKey === request_key
+            && target?.lineNo === line.line_no && target?.vendor === (sup?.code ?? name)
+        }).filter((card) => card.type === 'mail').sort((a, b) => b.version - a.version)[0]
+        const version = (earlier?.version ?? 0) + 1
+        const previousApproval = earlier?.previousApproval
+          ? { ...earlier.previousApproval, nextVersion: version }
+          : earlier?.status === 'sent' ? { version: earlier.version, nextVersion: version } : undefined
         const id = newId('c')
         const subject = `[VDF디스플레이] ${line.item_name} 견적 요청 (${request_key})`
         const body = `${name} 견적 담당자님께,\n\n안녕하세요. VDF디스플레이 아산 제1공장 구매팀 ${c.user.name}입니다. 아래 품목의 견적을 요청드립니다.\n\n품목: ${line.item_name}\n규격: ${line.specification}\n수량: ${line.remaining} ${line.uom}\n희망 입고일: ${line.need_by ?? ''}\n납품처: VDF디스플레이 아산 제1공장 자재창고\n\n견적서에 단가, 납기, 결제 조건, 최소 주문 수량을 적어 ${due}까지 회신 부탁드립니다.\n\n감사합니다.\n${c.user.name} 드림`
-        c.cards.push({ id, type: 'mail', title: `${name} · 메일 초안 v1`, vendor: name, to, subject, body, version: 1, kind: 'rfq', status: 'draft',
+        c.cards.push({ id, type: 'mail', title: `${name} · 메일 초안 v${version}`, vendor: name, to, subject, body, version, previousApproval, kind: 'rfq', status: 'draft',
           actions: [{ id: 'approve', label: '승인', kind: 'primary' }, { id: 'edit', label: '수정' }, { id: 'reject', label: '거절' }] })
         pending(c.s)[id] = { vendor: sup?.code ?? name, vendorName: name, requestKey: request_key, lineNo: line.line_no, qty: line.remaining, itemCode: line.item_code, needBy: line.need_by }
       }
@@ -164,7 +207,7 @@ export const tools: Record<string, Tool> = {
     },
   },
   draft_followup_mail: {
-    roles: ['buyer'], status: '후속 메일 초안 쓰는 중',
+    roles: ['buyer'], status: '후속 메일 초안 쓰는 중', visual: true,
     def: { name: 'draft_followup_mail', description: '독촉·재문의·협상·기한 연장 메일 초안 카드를 만든다. 발송은 사용자 승인 후. 협상 메일에 다른 업체 견적 금액을 적지 않는다.', input_schema: obj({ request_key: str('PR 번호'), vendor: str('업체 코드 또는 이름'), kind: { type: 'string', enum: ['reminder', 'inquiry', 'negotiation', 'extension'] }, subject: str('제목'), body: str('본문 전체') }) },
     run: async (i, c) => {
       const sent = outbox().find((o) => o.requestKey === i.request_key && (o.vendor === i.vendor || o.vendorName === i.vendor))
@@ -183,7 +226,7 @@ export const tools: Record<string, Tool> = {
     run: async ({ request_key }) => outbox().filter((o) => o.requestKey === request_key).map((o) => ({ vendor: o.vendorName, kind: o.kind, sentAt: o.sentAt, replied: !!o.replyAt })),
   },
   compare_quotes: {
-    roles: ['buyer'], status: '견적 비교표 만드는 중',
+    roles: ['buyer'], status: '견적 비교표 만드는 중', visual: true,
     def: { name: 'compare_quotes', description: '받은 견적을 요청 수량 기준으로 비교표 카드로 보여 준다. 금액·납기는 이 도구 결과만 쓴다.', input_schema: obj({ request_key: str('PR 번호'), line_no: num('품목행') }) },
     run: async ({ request_key, line_no }, c) => {
       const { line } = await prLine(c.user, request_key, line_no)
@@ -201,7 +244,7 @@ export const tools: Record<string, Tool> = {
     },
   },
   prepare_erp_handoff: {
-    roles: ['buyer'], status: 'ERP 전송 묶음 만드는 중',
+    roles: ['buyer'], status: 'ERP 전송 묶음 만드는 중', visual: true,
     def: { name: 'prepare_erp_handoff', description: 'ERP로 보낼 최종 견적 묶음 승인 카드를 만든다. ERP에 등록된 업체(V로 시작하는 코드)의 받은 견적만, 추천 순서대로.', input_schema: obj({ request_key: str('PR 번호'), line_no: num('품목행'), vendors: strs('업체 코드, 추천 순서대로'), reason: str('추천 사유, 비교표 숫자 그대로') }) },
     run: async (i, c) => {
       const { pr, line } = await prLine(c.user, i.request_key, i.line_no)
@@ -235,12 +278,37 @@ export const tools: Record<string, Tool> = {
     },
   },
   show_legal_review: {
-    roles: ['buyer'], status: '법률 검토 정리 중',
+    roles: ['buyer'], status: '법률 검토 정리 중', visual: true,
     def: { name: 'show_legal_review', description: 'search_law로 찾은 조문으로 판정 카드를 보여 준다. quote는 조문 원문 그대로. 최종 판단은 구매 담당자가 한다.', input_schema: obj({ items: { type: 'array', items: obj({ level: { type: 'string', enum: ['위험', '주의', '판단 불가', '해당 없음'] }, article: str('법령명 조항'), why: str('이 거래에 왜 해당하는지 한두 문장'), quote: str('조문 발췌, 없으면 빈 문자열'), source: str('출처 · 기준일') }) } }) },
     run: async ({ items }, c) => { c.cards.push({ id: newId('c'), type: 'legal', title: '법률 검토 · AI 제안', items: items.map((x: any) => ({ ...x, quote: x.quote || undefined })), note: '판정은 제안이에요. 적용 여부는 구매 담당자가 정해요.' }); return '카드를 보여 줬어요.' },
   },
+  // 보류·재개는 밖으로 나가는 일이 아니라 되돌릴 수 있어서 승인 카드 없이 말로 바로 처리함
+  hold_work: {
+    roles: ['buyer'], status: '보류 처리 중',
+    def: { name: 'hold_work', description: '이 대화의 구매 업무를 보류한다. 보류 중에는 메일 발송·ERP 전송 승인이 막히고, 업체 회신은 기록만 한다.', input_schema: obj({ reason: str('사용자가 말한 보류 사유') }) },
+    run: async ({ reason }, c) => {
+      if (c.s.hold) return `이미 보류 중이에요(사유: ${c.s.hold.reason}).`
+      c.s.hold = { reason, at: new Date().toISOString() }
+      recordWork(c.s, { kind: 'held', label: `보류 · ${reason}`, at: c.s.hold.at })
+      c.emit({ type: 'message', message: addMessage(c.s, { role: 'event', text: `${c.user.name} 님이 보류했어요 · ${reason}`, cards: [] }) })
+      c.emit({ type: 'session', session: summary(c.s) })
+      return '보류했어요.'
+    },
+  },
+  resume_work: {
+    roles: ['buyer'], status: '재개 처리 중',
+    def: { name: 'resume_work', description: '보류한 구매 업무를 다시 진행한다.', input_schema: obj({}) },
+    run: async (_i, c) => {
+      if (!c.s.hold) return '보류 중이 아니에요.'
+      c.s.hold = null
+      recordWork(c.s, { kind: 'resumed', label: '업무 재개' })
+      c.emit({ type: 'message', message: addMessage(c.s, { role: 'event', text: `${c.user.name} 님이 업무를 재개했어요.`, cards: [] }) })
+      c.emit({ type: 'session', session: summary(c.s) })
+      return '재개했어요.'
+    },
+  },
   request_human_check: {
-    roles: ['requester', 'buyer'], status: '확인 요청 정리 중',
+    roles: ['requester', 'buyer'], status: '확인 요청 정리 중', visual: true,
     def: { name: 'request_human_check', description: '근거가 부족하거나 진행이 막혀 사람 판단이 필요할 때 멈추고 선택지를 보여 준다.', input_schema: obj({ stage: str('멈춘 단계'), reason: str('멈춘 이유'), found: str('지금까지 찾은 것') }) },
     run: async (i, c) => { c.cards.push(humanCheck(i.stage, i.reason, i.found)); return '사람 확인 카드를 보여 줬어요.' },
   },
@@ -272,8 +340,10 @@ function system(user: User) {
 지금 사용자: ${user.name} (${user.role === 'requester' ? '요청 부서 요청자' : '구매 담당자'}, ${user.dept}). 오늘: ${today}.
 
 일하는 방식
+- 진행 상황을 물으면 show_request_progress로 단계 카드를 보여 주고, 답은 지금 단계와 다음에 일어날 일만 한두 문장으로 쓴다.
 - 요청자는 대화로 구매요청 초안을 만들고(show_request_draft), 빠진 규격·희망 입고일만 되묻고, ERP 품목을 찾아(search_erp_items) 등록 확인 카드(propose_pr)를 보여 준다.
 - 구매 담당자는 구매요청을 열어 업체 후보를 추천(recommend_vendors)하고, 견적요청 메일 초안(draft_rfq_mails), 회신 비교(compare_quotes), 후속 메일(draft_followup_mail), 법률 검토(search_law → show_legal_review), ERP 전송 묶음(prepare_erp_handoff)으로 이어 간다.
+- 구매 담당자가 "멈춰·보류해" 같이 말하면 hold_work, "다시 진행해"면 resume_work를 부른다. 보류 사유가 말에 없으면 먼저 묻는다.
 - ERP 등록·메일 발송·ERP 전송은 네가 직접 하지 않는다. 카드를 만들고 사용자가 버튼을 누르게 한다. "[화면 조작]"으로 시작하는 메시지는 사용자가 카드 버튼을 눌러 이미 일어난 일이다.
 - 숫자·날짜·판정·업체 정보는 도구 결과에만 근거한다. 모르면 지어내지 말고 묻거나 request_human_check로 멈춘다.
 - 사용자 역할에 없는 업무를 요청받으면 권한이 없다고 말하고 할 수 있는 일을 알려 준다. 구매 업무와 상관없는 요청은 정중히 범위를 알려 준다.
@@ -303,7 +373,8 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
   }
   const notes: string[] = (s.context as any).notes ?? []
   ;(s.context as any).notes = []
-  const state = s.context.requestKey ? `<업무 상태>지금 대화 주제: ${s.context.requestKey} 품목행 ${s.context.lineNo}</업무 상태>\n` : ''
+  const hold = s.hold ? ` · 보류 중(사유: ${s.hold.reason})` : ''
+  const state = s.context.requestKey ? `<업무 상태>지금 대화 주제: ${s.context.requestKey} 품목행 ${s.context.lineNo}${hold}</업무 상태>\n` : ''
   const start = s.api.length
   s.api.push({ role: 'user', content: [...notes, state + text].join('\n') })
   const allowed = Object.values(tools).filter((t) => t.roles.includes(user.role))
@@ -341,7 +412,7 @@ export async function runTurn(user: User, s: StoredSession, text: string, emit: 
         calls++
         const tool = allowed.find((t) => t.def.name === u.name)
         const label = stepLabel(tool?.status ?? '처리 중', u.input)
-        emit({ type: 'status', text: label })
+        emit({ type: 'status', text: label, visual: !!tool?.visual })
         const t0 = Date.now()
         let out: unknown
         let isError = false

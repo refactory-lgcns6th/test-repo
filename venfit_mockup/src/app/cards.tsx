@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { Card as CardData, CardAction } from '../../shared/contract'
 import { IconChevronRight, IconExternal } from '../components/Icons'
 import { Actions, Card, Evidence, KV, Verdict } from '../components/ui'
@@ -11,6 +11,7 @@ export type PanelRef = { cardId: string; key: string }
 type Props = {
   card: CardData
   busy: boolean
+  held?: boolean
   panel: PanelRef | null
   onAct: (cardId: string, action: string, payload?: unknown) => void
   onSend: (text: string) => void
@@ -63,7 +64,7 @@ function Vendors({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extra
                 <tr key={r.code} className={`click${shown ? ' on' : ''}${r.verdict === 'fail' ? ' dim' : ''}`} onClick={() => open(r.code)}>
                   {hasCheck && (
                     <td onClick={(e) => e.stopPropagation()}>
-                      {r.selectable && <input className="chk" type="checkbox" aria-label={`${r.name} 견적 요청`} checked={picked.has(r.code)} disabled={busy || !!c.done} onChange={() => toggle(r.code)} />}
+                      {r.selectable && <input className="chk" type="checkbox" aria-label={`${r.name} 견적 요청`} checked={picked.has(r.code)} disabled={busy} onChange={() => toggle(r.code)} />}
                     </td>
                   )}
                   <td className="vname"><b>{r.name}</b>{r.sub && <span>{r.sub}</span>}</td>
@@ -77,21 +78,22 @@ function Vendors({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extra
         </table>
       </div>
       <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id, { selected: [...picked] })} note={!c.done && hasCheck ? `${picked.size}곳 선택` : undefined} />
+      {c.done && <div className="card-foot"><button type="button" className="btn btn-sec" disabled={busy || c.rows.every((row) => row.selected === picked.has(row.code))} onClick={() => onAct(c.id, 'rfq', { selected: [...picked] })}>업체 선택 변경</button></div>}
     </Card>
   )
 }
 
-function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<CardData, { type: 'mail' }> }) {
+function Mail({ card: c, busy, held, panel, onAct, onPanel }: Props & { card: Extract<CardData, { type: 'mail' }> }) {
   const [draft, setDraft] = useState<{ to: string; subject: string; body: string } | null>(null)
   const shown = panel?.cardId === c.id
   const summary = c.body.split('\n').find((l) => l.trim()) ?? ''
-  const state = { approved: '승인함', sent: '보냄', rejected: '거절함', draft: '' }[c.status]
+  const state = { approved: '승인함', sent: '보냄', rejected: '거절함', cancelled: '취소됨', draft: '' }[c.status]
   if (draft) {
     const set = (k: keyof typeof draft) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value })
     const id = `mail-${c.id}`
     return (
       <Card title={`${c.vendor} · 메일 고치기`} meta={`v${c.version} · 저장 전`}>
-        <form onSubmit={(e) => { e.preventDefault(); onAct(c.id, 'edit', draft); setDraft(null) }}>
+        <form onSubmit={(e) => { e.preventDefault(); onAct(c.id, 'edit', { ...draft, version: c.version }); setDraft(null) }}>
           <div className="card-body stack">
             <div className="field"><label htmlFor={`${id}-to`}>받는 사람</label><input id={`${id}-to`} type="email" required value={draft.to} onChange={set('to')} /></div>
             <div className="field"><label htmlFor={`${id}-subject`}>제목</label><input id={`${id}-subject`} type="text" required value={draft.subject} onChange={set('subject')} /></div>
@@ -100,7 +102,7 @@ function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<
           <div className="card-foot">
             <button type="submit" className="btn btn-pri" disabled={busy}>저장</button>
             <button type="button" className="btn btn-sec" onClick={() => setDraft(null)}>취소</button>
-            <span className="note">저장하면 v{c.version + 1}이 되고, 다시 승인해야 보내져요.</span>
+            <span className="note">저장 후 v{c.version + 1}을 다시 승인해야 보내져요.</span>
           </div>
         </form>
       </Card>
@@ -114,13 +116,21 @@ function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<
       end={shown ? <span className="muted">오른쪽에 전문</span> : <button type="button" className="link" onClick={() => onPanel({ cardId: c.id, key: 'mail' })}>전문 보기</button>}
     >
       <div className="card-body"><KV rows={[['받는 사람', c.to], ['제목', c.subject], ['본문', summary]]} /></div>
+      {c.previousApproval && <div className="card-body">
+        v{c.previousApproval.version} 승인 무효{c.previousApproval.nextVersion ? c.status === 'sent' ? ` · v${c.version} 승인함` : ` · v${c.previousApproval.nextVersion} 재승인 필요` : ' · 업체 선택에서 제외됨'}
+      </div>}
       <Actions
         actions={c.actions}
         done={c.done}
         busy={busy}
         stamp={stamp}
-        onPress={(a: CardAction) => (a.id === 'edit' ? setDraft({ to: c.to, subject: c.subject, body: c.body }) : onAct(c.id, a.id))}
+        blocked={(a) => !!held && a.id === 'approve'}
+        note={held ? '보류 중이라 보낼 수 없어요.' : undefined}
+        onPress={(a: CardAction) => (a.id === 'edit' ? setDraft({ to: c.to, subject: c.subject, body: c.body }) : onAct(c.id, a.id, { version: c.version }))}
       />
+      {c.status === 'sent' && c.actions.some((action) => action.id === 'edit') && <div className="card-foot">
+        <button type="button" className="btn btn-sec" disabled={busy} onClick={() => setDraft({ to: c.to, subject: c.subject, body: c.body })}>새 버전 작성</button>
+      </div>}
     </Card>
   )
 }
@@ -128,7 +138,7 @@ function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<
 const lawLevel = { 위험: 'risk', 주의: 'warn', '판단 불가': 'unk', '해당 없음': 'ok' } as const
 
 export function CardView(p: Props) {
-  const { card: c, busy, panel, onAct, onSend, onPanel } = p
+  const { card: c, busy, held, panel, onAct, onSend, onPanel } = p
   switch (c.type) {
     case 'kv':
       if (!c.rows.some((r) => r.status)) return <Card title={c.title} meta={c.meta}><div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div></Card>
@@ -152,7 +162,7 @@ export function CardView(p: Props) {
       return (
         <Card title={c.title} meta={c.meta} className={c.type === 'bundle' && !c.done ? 'decide' : ''}>
           <div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div>
-          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} note={c.type === 'bundle' ? 'ERP는 견적을 받기만 하고, 발주는 ERP 담당자가 확정해요.' : undefined} />
+          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} blocked={(a) => c.type === 'bundle' && !!held && a.id === 'approve'} note={c.type === 'bundle' ? held ? '보류 중이라 보낼 수 없어요.' : 'ERP는 견적을 받기만 하고, 발주는 ERP 담당자가 확정해요.' : undefined} />
         </Card>
       )
     case 'vendors':
@@ -238,6 +248,28 @@ export function CardView(p: Props) {
             </ul>
           </div>
           {c.note && <div className="card-note">{c.note}</div>}
+        </Card>
+      )
+    }
+    case 'progress': {
+      const done = c.steps.filter((x) => x.state === 'done').length
+      return (
+        <Card title={c.title} meta={c.meta}>
+          <div className="card-body">
+            <div className="progress-meter" role="img" aria-label={`${c.steps.length}단계 중 ${done}단계 끝남`}>
+              <span className={done === c.steps.length ? 'full' : c.held ? 'held' : ''} style={{ width: `${(done / c.steps.length) * 100}%` }} />
+            </div>
+            <ol className="progress-steps">
+              {c.steps.map((x, i) => (
+                <li key={x.label} className={`p-step ${x.state}${x.state === 'now' && c.held ? ' held' : ''}`} style={{ '--i': i } as CSSProperties} aria-current={x.state === 'now' ? 'step' : undefined}>
+                  <i aria-hidden="true" />
+                  <strong>{x.label}</strong>
+                  <span className="p-when num">{x.at ?? (x.state === 'now' ? (c.held ? '멈춤' : '진행 중') : '')}</span>
+                  {x.note && <small>{x.note}</small>}
+                </li>
+              ))}
+            </ol>
+          </div>
         </Card>
       )
     }
