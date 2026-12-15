@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import type { SessionSummary, TraceStep } from '../../shared/contract'
 import { IconCheck, IconChevronRight } from '../components/Icons'
 
@@ -13,19 +14,21 @@ export const past = (text: string) => {
 }
 const secs = (ms: number) => (ms < 100 ? '0.1초 미만' : `${(ms / 1000).toFixed(1)}초`)
 
-export type LiveStep = { text: string; at: number } // at: 그 단계를 받은 시각(ms)
+export type LiveStep = { text: string; at: number; visual?: boolean } // at: 그 단계를 받은 시각(ms). visual: 표·카드를 만드는 단계
 
 // 답을 만드는 동안: 지금 하는 일은 빛이 지나가는 한 줄, 끝난 단계는 걸린 시간과 함께 쌓이고
 // 그 아래 '만드는 중' 카드가 테두리를 따라 흐르며 행이 채워지는 모습을 보여 줌
 export function WorkLive({ steps }: { steps: LiveStep[] }) {
   const list = steps.length ? steps : [{ text: '요청을 읽는 중', at: Date.now() }]
   const now = list[list.length - 1]
+  // 말로만 답할 때는 한 줄 표시만. 표·카드를 만드는 단계가 오면 그때 작업 과정과 만드는 중 카드를 펼침
+  const visual = list.some((s) => s.visual)
   return (
     <div className="msg-ai working enter" aria-label="벤핏 작업 과정">
       <span className="ai-mark" aria-hidden="true" />
       <div className="ai-body">
         <div className="work live-head" role="status" aria-live="polite"><span className="shimmer">{now.text}</span></div>
-        <ol className="steps">
+        {visual && <ol className="steps">
           {list.map((s, i) => {
             const active = i === list.length - 1
             return (
@@ -36,8 +39,8 @@ export function WorkLive({ steps }: { steps: LiveStep[] }) {
               </li>
             )
           })}
-        </ol>
-        {list.length > 1 && (
+        </ol>}
+        {visual && (
           <div className="card drafting enter" aria-hidden="true">
             <div className="card-head"><h4>답 정리하는 중</h4><span className="meta">만드는 중</span></div>
             <div className="tbl-wrap"><table><tbody>
@@ -86,7 +89,7 @@ export function StageBar({ stage, live, held }: { stage: NonNullable<SessionSumm
         const done = stage.completed?.[i] ?? i <= stage.at
         const now = i === (stage.completed ? stage.completed.indexOf(false) : stage.at + 1)
         return (
-          <li key={s} className={`stage${done ? ' done' : now ? ` now${live && !held ? ' live' : ''}` : ''}`} aria-current={now ? 'step' : undefined}>
+          <li key={s} className={`stage${done ? ' done' : now ? ` now${held ? ' held' : live ? ' live' : ''}` : ''}`} style={{ '--i': i } as CSSProperties} aria-current={now ? 'step' : undefined}>
             <i /><span>{s}{now && held ? ' · 보류' : ''}</span>
             <span className="sr">{done ? '끝남' : now ? '지금 단계' : '남음'}</span>
           </li>

@@ -19,7 +19,7 @@ const finished = (s: SessionSummary) => !!s.stage && (s.stage.completed?.every(B
 // 두 번째 줄: PR 번호와 지금 어느 단계인지
 const sub = (s: SessionSummary) => {
   const st = s.stage
-  const step = !st ? '새 대화' : finished(s) ? `${st.steps[st.steps.length - 1]} 끝남` : `${st.steps[st.completed ? st.completed.indexOf(false) : st.at + 1]} 단계`
+  const step = !st ? (s.prKey ? '진행 확인' : '새 대화') : finished(s) ? `${st.steps[st.steps.length - 1]} 끝남` : `${st.steps[st.completed ? st.completed.indexOf(false) : st.at + 1]} 단계`
   return { pr: s.prKey, step }
 }
 

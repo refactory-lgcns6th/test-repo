@@ -128,7 +128,7 @@ export type Session = SessionSummary & { messages: ChatMessage[]; work?: WorkEve
 
 // POST /api/sessions/:id/messages 와 /act 는 줄마다 JSON 하나(NDJSON)를 흘려보낸다
 export type StreamEvent =
-  | { type: 'status'; text: string } // '업체 근거 찾는 중'
+  | { type: 'status'; text: string; visual?: boolean } // '업체 근거 찾는 중'. visual: 표·카드를 만드는 단계
   | { type: 'message'; message: ChatMessage } // 새로 붙은 메시지(사용자·이벤트·벤핏 응답)
   | { type: 'card'; messageId: string; card: Card } // 기존 카드 갱신(처리됨 등)
   | { type: 'session'; session: SessionSummary } // 제목·알림 변화

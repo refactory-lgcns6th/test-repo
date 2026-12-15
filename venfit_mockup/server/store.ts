@@ -109,11 +109,12 @@ function stageOf(s: StoredSession, work: WorkEvent[]): SessionSummary['stage'] {
   const completed = (['recommended', 'sent', 'replied', 'compared', 'handed_off'] as const)
     .map((kind) => work.some((event) => event.kind === kind))
   if (USERS.some((user) => user.id === s.owner && user.role === 'requester')) {
+    // 요청자 머리줄은 요청 처리 절차(ERP 등록까지)만. 구매 진행은 물으면 진행 상황 카드로 보여 줌
     const cards = s.messages.flatMap((message) => message.cards)
-    const started = !!s.prKey || cards.some((card) => card.type === 'kv' || card.type === 'erp_item')
-    if (!started) return
-    steps.unshift('요청 정리', 'ERP 등록')
-    completed.unshift(true, work.some((event) => event.kind === 'registered') || cards.some((card) => card.type === 'erp_item' && card.done?.action === 'register'))
+    if (!cards.some((card) => card.type === 'kv' || card.type === 'erp_item')) return
+    const registered = work.some((event) => event.kind === 'registered') || cards.some((card) => card.type === 'erp_item' && card.done?.action === 'register')
+    const done = [true, cards.some((card) => card.type === 'erp_item'), registered]
+    return { steps: ['요청 정리', '등록 확인', 'ERP 등록'], at: done.lastIndexOf(true), completed: done }
   } else if (!s.prKey && !completed.some(Boolean)) return
   return { steps, at: completed.lastIndexOf(true), completed }
 }

@@ -55,7 +55,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const fail = (text: string) => append(local('assistant', text, 'error'))
 
   const onEvent = (e: StreamEvent) => {
-    if (e.type === 'status') setSteps((s) => (s[s.length - 1]?.text === e.text ? s : [...s, { text: e.text, at: Date.now() }]))
+    if (e.type === 'status') setSteps((s) => (s[s.length - 1]?.text === e.text ? s : [...s, { text: e.text, at: Date.now(), visual: e.visual }]))
     else if (e.type === 'error') fail(e.text)
     else if (e.type === 'message') {
       if (e.message.role === 'assistant') fresh.current.add(e.message.id)
@@ -178,7 +178,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     <ChatScreen
       sidebar={sidebar}
       header={<><h1>{session?.title || '새 대화'}</h1>{session?.prKey && <span className="mono muted">{session.prKey}</span>}</>}
-      stages={role === 'buyer' && session?.stage ? <StageBar stage={session.stage} live={busy} held={!!session.hold} /> : undefined}
+      stages={session?.stage ? <StageBar key={id} stage={session.stage} live={busy} held={!!session.hold} /> : undefined}
       note={role === 'requester' ? '등록 버튼을 누르기 전에는 ERP에 아무것도 올라가지 않아요.' : '메일 발송과 ERP 전송은 승인한 뒤에만 실행돼요.'}
       chips={chips}
       predictions={predictions}
@@ -205,7 +205,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
           <div key={m.id} id={`message-${m.id}`} tabIndex={-1} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
             <span className="ai-mark" data-m={m.mascot} aria-hidden="true" />
             <div className="ai-body">
-              {m.trace && <TraceSummary trace={m.trace} took={m.took} />}
+              {m.trace && m.cards.length > 0 && <TraceSummary trace={m.trace} took={m.took} />}
               {m.text && <p>{lead}</p>}
               {!flowing && (
                 <>

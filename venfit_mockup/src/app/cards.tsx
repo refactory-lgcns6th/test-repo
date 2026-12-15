@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { Card as CardData, CardAction } from '../../shared/contract'
 import { IconChevronRight, IconExternal } from '../components/Icons'
 import { Actions, Card, Evidence, KV, Verdict } from '../components/ui'
@@ -257,11 +257,11 @@ export function CardView(p: Props) {
         <Card title={c.title} meta={c.meta}>
           <div className="card-body">
             <div className="progress-meter" role="img" aria-label={`${c.steps.length}단계 중 ${done}단계 끝남`}>
-              <span style={{ width: `${(done / c.steps.length) * 100}%` }} />
+              <span className={done === c.steps.length ? 'full' : c.held ? 'held' : ''} style={{ width: `${(done / c.steps.length) * 100}%` }} />
             </div>
             <ol className="progress-steps">
-              {c.steps.map((x) => (
-                <li key={x.label} className={`p-step ${x.state}${x.state === 'now' && c.held ? ' held' : ''}`} aria-current={x.state === 'now' ? 'step' : undefined}>
+              {c.steps.map((x, i) => (
+                <li key={x.label} className={`p-step ${x.state}${x.state === 'now' && c.held ? ' held' : ''}`} style={{ '--i': i } as CSSProperties} aria-current={x.state === 'now' ? 'step' : undefined}>
                   <i aria-hidden="true" />
                   <strong>{x.label}</strong>
                   <span className="p-when num">{x.at ?? (x.state === 'now' ? (c.held ? '멈춤' : '진행 중') : '')}</span>
