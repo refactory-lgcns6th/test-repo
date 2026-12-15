@@ -97,10 +97,12 @@ export function ownWork(s: StoredSession): WorkEvent[] {
 }
 
 export function requestWork(s: StoredSession): WorkEvent[] {
-  if (!s.prKey) return ownWork(s)
-  return db.sessions.flatMap((other) => ownWork(other).filter((event) => event.prKey === s.prKey))
-    .sort((a, b) => a.at.localeCompare(b.at))
+  return s.prKey ? workOf(s.prKey) : ownWork(s)
 }
+
+// 한 구매요청에 대해 모든 세션(요청자·구매 담당)에 남은 업무 기록
+export const workOf = (prKey: string): WorkEvent[] => db.sessions.flatMap((other) => ownWork(other).filter((event) => event.prKey === prKey))
+  .sort((a, b) => a.at.localeCompare(b.at))
 
 function stageOf(s: StoredSession, work: WorkEvent[]): SessionSummary['stage'] {
   const steps = ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송']

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Card, ChatMessage, Mascot, StreamEvent, User } from '../shared/contract.ts'
-import { addMessage, newId, outbox, quotes, recordWork, save, summary, type StoredSession, syncPending } from './store.ts'
+import { addMessage, newId, outbox, quotes, recordWork, save, summary, type StoredSession, syncPending, workOf } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -98,6 +98,39 @@ export const tools: Record<string, Tool> = {
       c.cards.push({ id: newId('c'), type: 'table', title: '내 요청 현황', meta: 'VDF ERP 기준', columns: ['PR', '품목', '상태', '희망 입고일'],
         rows: prs.map((p) => ({ cells: [p.request_key, p.title, p.status.label, mmdd(p.need_by)] })) }) // 목록 API는 품목명을 주지 않아 제목을 씀
       return prs.map((p) => ({ key: p.request_key, title: p.title, status: p.status.label }))
+    },
+  },
+  show_request_progress: {
+    roles: ['requester', 'buyer'], status: '진행 상황 확인 중',
+    def: { name: 'show_request_progress', description: '구매요청 하나가 ERP 등록부터 ERP 전송까지 어디까지 왔는지 단계 카드로 보여 준다. 진행 상황을 물으면 쓴다.', input_schema: obj({ request_key: str('PR 번호') }) },
+    run: async ({ request_key }, c) => {
+      const pr = await vdf.pr(c.user, request_key)
+      if (c.user.role === 'requester' && pr.requested_by !== c.user.id) return { error: '본인이 등록한 구매요청만 볼 수 있어요.' }
+      const work = workOf(request_key)
+      const first = (kind: string) => work.find((e) => e.kind === kind)?.at
+      const sent = outbox().filter((o) => o.requestKey === request_key && o.kind === 'rfq')
+      const vendors = (list: typeof sent) => new Set(list.map((o) => o.vendor)).size
+      const replied = vendors(sent.filter((o) => o.replyAt))
+      const lastHold = work.filter((e) => e.kind === 'held' || e.kind === 'resumed').at(-1)
+      const held = lastHold?.kind === 'held'
+      // 요청자에게는 업체명·보류 사유 같은 구매팀 내부 내용 없이 단계·날짜·곳 수만 보여 줌
+      const raw = [
+        { label: 'ERP 등록', at: first('registered') ?? pr.requested_on, note: request_key },
+        { label: '업체 추천', at: first('recommended') },
+        { label: '견적 요청', at: first('sent'), note: sent.length ? `${vendors(sent)}곳에 요청` : undefined },
+        { label: '업체 회신', at: first('replied'), note: replied ? `${replied}곳 회신` : undefined },
+        { label: '견적 비교', at: first('compared') },
+        { label: 'ERP 전송', at: first('handed_off') },
+      ]
+      const nowAt = raw.findIndex((step) => !step.at)
+      const steps = raw.map((step, i) => ({
+        label: step.label, at: step.at ? mmdd(step.at) : undefined,
+        state: (step.at ? 'done' : i === nowAt ? 'now' : 'todo') as 'done' | 'now' | 'todo',
+        note: i === nowAt && held ? `구매팀 확인으로 잠시 멈춤${step.note ? ` · ${step.note}` : ''}` : step.note,
+      }))
+      if (!c.s.prKey) { c.s.prKey = request_key; c.s.context.requestKey = request_key } // 사이드바에 어느 요청 대화인지 보이게
+      c.cards.push({ id: newId('c'), type: 'progress', title: `${request_key} 진행 상황`, meta: `${pr.title} · ${pr.status.label} · 희망 입고일 ${mmdd(pr.need_by)}`, held, steps })
+      return { erp_status: pr.status.label, held, steps: steps.map((s) => `${s.label}: ${s.state}${s.at ? ` ${s.at}` : ''}${s.note ? ` (${s.note})` : ''}`) }
     },
   },
   list_purchase_requests: {
@@ -307,6 +340,7 @@ function system(user: User) {
 지금 사용자: ${user.name} (${user.role === 'requester' ? '요청 부서 요청자' : '구매 담당자'}, ${user.dept}). 오늘: ${today}.
 
 일하는 방식
+- 진행 상황을 물으면 show_request_progress로 단계 카드를 보여 주고, 답은 지금 단계와 다음에 일어날 일만 한두 문장으로 쓴다.
 - 요청자는 대화로 구매요청 초안을 만들고(show_request_draft), 빠진 규격·희망 입고일만 되묻고, ERP 품목을 찾아(search_erp_items) 등록 확인 카드(propose_pr)를 보여 준다.
 - 구매 담당자는 구매요청을 열어 업체 후보를 추천(recommend_vendors)하고, 견적요청 메일 초안(draft_rfq_mails), 회신 비교(compare_quotes), 후속 메일(draft_followup_mail), 법률 검토(search_law → show_legal_review), ERP 전송 묶음(prepare_erp_handoff)으로 이어 간다.
 - 구매 담당자가 "멈춰·보류해" 같이 말하면 hold_work, "다시 진행해"면 resume_work를 부른다. 보류 사유가 말에 없으면 먼저 묻는다.

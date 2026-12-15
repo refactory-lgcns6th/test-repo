@@ -92,6 +92,7 @@ export type Card =
   | { id: string; type: 'result'; title: string; tone: 'ok' | 'fail'; rows: { label: string; value: string }[]; note?: string; link?: { label: string; href: string } }
   | { id: string; type: 'human_check'; title: string; rows: { label: string; value: string; danger?: boolean }[]; options: { label: string; desc: string }[]; actions: CardAction[]; done?: { action: string; label: string; by: string; at: string } }
   | { id: string; type: 'legal'; title: string; items: { level: '위험' | '주의' | '판단 불가' | '해당 없음'; article: string; why: string; quote?: string; source: string }[]; note?: string }
+  | { id: string; type: 'progress'; title: string; meta?: string; held?: boolean; steps: { label: string; state: 'done' | 'now' | 'todo'; at?: string; note?: string }[] }
   | { id: string; type: 'briefing'; title: string; items: { title: string; sub: string; action: string; send: string }[]; meta?: string }
 
 export type ChatMessage = {

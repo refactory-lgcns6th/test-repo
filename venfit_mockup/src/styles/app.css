@@ -518,3 +518,23 @@ html:has(.app) { overflow: hidden; }
 .work-records time { font-size: 0.85em; }
 .work-records button { text-align: start; }
 
+
+/* 진행 상황 카드: 채팅에서 물으면 보여 주는 단계 타임라인 */
+.progress-meter { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 2px 0 14px; }
+.progress-meter span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.progress-steps { list-style: none; margin: 0; padding: 0; }
+.p-step { position: relative; display: grid; grid-template-columns: 1fr auto; column-gap: 12px; padding: 0 0 14px 24px; font-size: 14px; color: var(--faint); }
+.p-step:last-child { padding-bottom: 0; }
+.p-step i { position: absolute; left: 0; top: 5px; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--canvas); }
+.p-step:not(:last-child)::before { content: ""; position: absolute; left: 5px; top: 17px; bottom: 1px; width: 1.5px; margin-left: -0.75px; background: var(--line); }
+.p-step strong { font-weight: 500; }
+.p-step small { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+.p-when { font-size: 13px; }
+.p-step.done { color: var(--ink-2); }
+.p-step.done i { background: var(--accent); border-color: var(--accent); }
+.p-step.done:not(:last-child)::before { background: var(--accent); }
+.p-step.now { color: var(--ink); }
+.p-step.now strong { font-weight: 600; }
+.p-step.now i { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.p-step.now .p-when { color: var(--accent); }
+.p-step.now.held .p-when { color: var(--muted); }

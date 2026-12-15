@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Home, StreamEvent, User } from '../shared/contract.ts'
 import { act, resumeReplies } from './actions.ts'
 import { llmReady, mmdd, runTurn } from './agent.ts'
-import { addMessage, createSession, getSession, ownWork, requestWork, recordWork, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
+import { addMessage, createSession, getSession, ownWork, requestWork, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 import { BUYER, USERS } from './accounts.ts'
 import { queueRecommendation, resumeRecommendations } from './recommendations.ts'
@@ -65,21 +65,8 @@ async function home(user: User): Promise<Home> {
       })
 
     } else {
-      const ownSessions = sessionsOf(user.id)
-      items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => {
-        let session = ownSessions.find((entry) => entry.prKey === p.request_key)
-        if (!session) {
-          session = createSession(user.id, `${p.request_key} ${p.title}`)
-          session.prKey = p.request_key
-          session.context.requestKey = p.request_key
-          addMessage(session, { role: 'assistant', text: `${p.request_key} 구매요청의 진행 상황이에요.`, cards: [] })
-          const registeredAt = new Date(p.requested_on)
-          recordWork(session, { kind: 'registered', label: `${p.request_key} ERP 등록`,
-            at: Number.isNaN(+registeredAt) ? session.updatedAt : registeredAt.toISOString() })
-        }
-        return { title: `${p.request_key} ${p.title}`, sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '진행 보기',
-          send: `#/c/${session.id}` }
-      })
+      // 진행 상황은 대화로 물어 단계 카드로 받음(show_request_progress)
+      items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => ({ title: `${p.request_key} ${p.title}`, sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '진행 보기', send: `${p.request_key} 진행 상황 알려 줘` }))
     }
   } catch { erpOk = false }
   if (user.role === 'buyer') {
