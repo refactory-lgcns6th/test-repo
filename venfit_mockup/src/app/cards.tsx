@@ -11,6 +11,7 @@ export type PanelRef = { cardId: string; key: string }
 type Props = {
   card: CardData
   busy: boolean
+  held?: boolean
   panel: PanelRef | null
   onAct: (cardId: string, action: string, payload?: unknown) => void
   onSend: (text: string) => void
@@ -81,7 +82,7 @@ function Vendors({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extra
   )
 }
 
-function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<CardData, { type: 'mail' }> }) {
+function Mail({ card: c, busy, held, panel, onAct, onPanel }: Props & { card: Extract<CardData, { type: 'mail' }> }) {
   const [draft, setDraft] = useState<{ to: string; subject: string; body: string } | null>(null)
   const shown = panel?.cardId === c.id
   const summary = c.body.split('\n').find((l) => l.trim()) ?? ''
@@ -119,6 +120,8 @@ function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<
         done={c.done}
         busy={busy}
         stamp={stamp}
+        blocked={(a) => !!held && a.id === 'approve'}
+        note={held ? '보류 중이라 보낼 수 없어요.' : undefined}
         onPress={(a: CardAction) => (a.id === 'edit' ? setDraft({ to: c.to, subject: c.subject, body: c.body }) : onAct(c.id, a.id))}
       />
     </Card>
@@ -128,7 +131,7 @@ function Mail({ card: c, busy, panel, onAct, onPanel }: Props & { card: Extract<
 const lawLevel = { 위험: 'risk', 주의: 'warn', '판단 불가': 'unk', '해당 없음': 'ok' } as const
 
 export function CardView(p: Props) {
-  const { card: c, busy, panel, onAct, onSend, onPanel } = p
+  const { card: c, busy, held, panel, onAct, onSend, onPanel } = p
   switch (c.type) {
     case 'kv':
       if (!c.rows.some((r) => r.status)) return <Card title={c.title} meta={c.meta}><div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div></Card>
@@ -152,7 +155,7 @@ export function CardView(p: Props) {
       return (
         <Card title={c.title} meta={c.meta} className={c.type === 'bundle' && !c.done ? 'decide' : ''}>
           <div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div>
-          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} note={c.type === 'bundle' ? 'ERP는 견적을 받기만 하고, 발주는 ERP 담당자가 확정해요.' : undefined} />
+          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} blocked={(a) => c.type === 'bundle' && !!held && a.id === 'approve'} note={c.type === 'bundle' ? held ? '보류 중이라 보낼 수 없어요.' : 'ERP는 견적을 받기만 하고, 발주는 ERP 담당자가 확정해요.' : undefined} />
         </Card>
       )
     case 'vendors':

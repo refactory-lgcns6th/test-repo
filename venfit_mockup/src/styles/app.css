@@ -517,3 +517,7 @@ html:has(.app) { overflow: hidden; }
 .work-records li { display: grid; justify-items: start; gap: 4px; padding: 10px 0; }
 .work-records time { font-size: 0.85em; }
 .work-records button { text-align: start; }
+
+.session-controls { display: flex; gap: 6px; }
+.hold-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.hold-form .field { flex: 1 1 200px; }

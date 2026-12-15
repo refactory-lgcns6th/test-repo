@@ -34,7 +34,7 @@ const btnClass = (kind: CardAction['kind'] | undefined, first: boolean) =>
   kind === 'primary' || (!kind && first) ? 'btn btn-pri' : kind === 'destructive' ? 'btn btn-ghost btn-danger' : 'btn btn-sec'
 
 // 카드 아래 버튼 줄. 처리한 뒤에는 버튼 자리에 '누가 언제 무엇을' 한 줄
-export function Actions({ actions, done, busy, onPress, note, stamp }: { actions: CardAction[]; done?: Done; busy: boolean; onPress: (a: CardAction) => void; note?: ReactNode; stamp: (iso: string) => string }) {
+export function Actions({ actions, done, busy, onPress, note, stamp, blocked }: { blocked?: (a: CardAction) => boolean; actions: CardAction[]; done?: Done; busy: boolean; onPress: (a: CardAction) => void; note?: ReactNode; stamp: (iso: string) => string }) {
   if (done) {
     return (
       <div className="card-foot done">
@@ -47,7 +47,7 @@ export function Actions({ actions, done, busy, onPress, note, stamp }: { actions
   return (
     <div className="card-foot">
       {actions.map((a, i) => (
-        <button key={a.id} type="button" className={btnClass(a.kind, !marked && i === 0)} disabled={busy} onClick={() => onPress(a)}>{a.label}</button>
+        <button key={a.id} type="button" className={btnClass(a.kind, !marked && i === 0)} disabled={busy || blocked?.(a)} onClick={() => onPress(a)}>{a.label}</button>
       ))}
       {note && <span className="note">{note}</span>}
     </div>
