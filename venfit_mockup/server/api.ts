@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Home, StreamEvent, User } from '../shared/contract.ts'
 import { act, resumeReplies } from './actions.ts'
 import { llmReady, mmdd, runTurn } from './agent.ts'
-import { addMessage, createSession, getSession, requestWork, recordWork, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
+import { addMessage, createSession, getSession, ownWork, requestWork, recordWork, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
 import { BUYER, USERS } from './accounts.ts'
 import { queueRecommendation, resumeRecommendations } from './recommendations.ts'
@@ -59,11 +59,20 @@ async function home(user: User): Promise<Home> {
       }))
 
     } else {
-      const ownSessions = sessionsOf(user.id).filter((session) => !session.archived)
+      const ownSessions = sessionsOf(user.id)
       items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => {
-        const session = ownSessions.find((entry) => entry.prKey === p.request_key)
+        let session = ownSessions.find((entry) => entry.prKey === p.request_key)
+        if (!session) {
+          session = createSession(user.id, `${p.request_key} ${p.title}`)
+          session.prKey = p.request_key
+          session.context.requestKey = p.request_key
+          addMessage(session, { role: 'assistant', text: `${p.request_key} 구매요청의 진행 상황이에요.`, cards: [] })
+          const registeredAt = new Date(p.requested_on)
+          recordWork(session, { kind: 'registered', label: `${p.request_key} ERP 등록`,
+            at: Number.isNaN(+registeredAt) ? session.updatedAt : registeredAt.toISOString() })
+        }
         return { title: `${p.request_key} ${p.title}`, sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '진행 보기',
-          send: session ? `#/c/${session.id}` : `${p.request_key} 진행 상황 알려 줘` }
+          send: `#/c/${session.id}` }
       })
     }
   } catch { erpOk = false }
@@ -106,7 +115,11 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read|archive|hold))?$/)
     const s = m && getSession(user.id, m[1])
     if (!m || !s) return json(res, 404, { error: '대화를 찾지 못했어요.' }), true
-    if (req.method === 'GET' && !m[3]) return json(res, 200, { ...summary(s), messages: s.messages, work: requestWork(s).map((event) => (s.work ?? []).includes(event) ? event : { ...event, cardId: undefined, messageId: undefined }) }), true
+    if (req.method === 'GET' && !m[3]) {
+      const ownIds = new Set(ownWork(s).map((event) => event.id))
+      const work = requestWork(s).map((event) => ownIds.has(event.id) ? event : { ...event, cardId: undefined, messageId: undefined })
+      return json(res, 200, { ...summary(s), messages: s.messages, work }), true
+    }
     if (req.method === 'POST' && m[3] === 'read') { setNotice(s); return json(res, 200, summary(s)), true }
     const body = await readBody(req)
     if (req.method === 'POST' && m[3] === 'hold') {

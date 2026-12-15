@@ -184,6 +184,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const jumpTo = (id: string) => {
     const target = document.getElementById(id)
     stick.current = false
+    if (matchMedia('(max-width: 760px)').matches) setShowWork(false)
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'center' })
   }
@@ -210,21 +211,25 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       predictions={predictions}
       working={busy}
       placeholder={busy ? '벤핏이 일하는 동안에도 다음 요청을 쓸 수 있어요' : undefined}
+      readOnly={role === 'requester' && !!session?.prKey && !!session.stage?.completed?.[1]}
       composerDisabled={busy || !session}
       onSend={send}
       onStop={busy ? stop : undefined}
       headerActions={session && <div className="session-controls">{role === 'buyer' && <button type="button" className="btn btn-sec" disabled={busy || changingHold} aria-expanded={session.hold ? undefined : holdForm} onClick={() => session.hold ? void changeHold(false) : setHoldForm((open) => !open)}>{session.hold ? '재개' : '보류'}</button>}<button type="button" className="btn btn-sec" aria-pressed={showWork} onClick={() => setShowWork((open) => !open)}>업무 기록</button></div>}
       panel={showWork ? workPanel : panelSpec}
+      detailsOpen={!showWork && !!panelSpec}
+      banner={<>
+        {session?.recommendation?.status === 'pending' && <div className="warn-box session-banner" role="status">추천 준비 중</div>}
+        {session?.hold && <div className="warn-box session-banner" role="status"><strong>보류 중</strong> · {stamp(session.hold.at)} · {session.hold.reason}</div>}
+        {holdForm && !session?.hold && <form className="hold-form warn-box session-banner" onSubmit={(e) => { e.preventDefault(); void changeHold(true) }}>
+          <label className="field">보류 사유<input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} maxLength={200} required /></label>
+          <button type="submit" className="btn btn-pri" disabled={!holdReason.trim() || changingHold || busy}>보류 확인</button>
+          <button type="button" className="btn btn-sec" onClick={() => setHoldForm(false)}>취소</button>
+        </form>}
+      </>}
       onClosePanel={() => { setShowWork(false); setPanel(null) }}
       onTogglePanel={canPanel ? () => { setShowWork(false); setPanel(showWork || !panelSpec ? canPanel : null) } : undefined}
     >
-      {session?.recommendation?.status === 'pending' && <div className="warn-box" role="status">추천 준비 중</div>}
-      {session?.hold && <div className="warn-box" role="status"><strong>보류 중</strong> · {stamp(session.hold.at)} · {session.hold.reason}</div>}
-      {holdForm && !session?.hold && <form className="hold-form warn-box" onSubmit={(e) => { e.preventDefault(); void changeHold(true) }}>
-        <label className="field">보류 사유<input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} maxLength={200} required /></label>
-        <button type="submit" className="btn btn-pri" disabled={!holdReason.trim() || changingHold || busy}>보류 확인</button>
-        <button type="button" className="btn btn-sec" onClick={() => setHoldForm(false)}>취소</button>
-      </form>}
       {msgs.map((m) => {
         if (m.role === 'user') return <div key={m.id} className="msg-user enter">{m.text}</div>
         if (m.role === 'event') return <div key={m.id} id={`message-${m.id}`} tabIndex={-1} className="msg-event enter">{m.text}</div>

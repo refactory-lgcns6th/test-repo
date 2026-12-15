@@ -27,7 +27,7 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
   const editingSent = card.type === 'mail' && card.status === 'sent' && action === 'edit'
   if ('done' in card && card.done && !changingSelection && !editingSent) throw new Error('이미 처리한 카드예요.')
   if (!('actions' in card) || !card.actions.some((button) => button.id === action)) throw new Error('처리할 수 없는 버튼이에요.')
-  const label = ({ register: '등록함', edit: '고치기', cancel: '취소함', rfq: '견적 요청함', approve: '승인함', reject: '거절함', stop: '종료함', continue: '계속 진행함' } as Record<string, string>)[action] ?? action
+  const label = ({ register: '등록함', edit: '고치기', cancel: '취소함', rfq: '업체 선택함', approve: '승인함', reject: '거절함', stop: '종료함', continue: '계속 진행함' } as Record<string, string>)[action] ?? action
   const done: Done = { action, label, by: user.name, at: hhmm() }
   const update = (c: Card) => { replaceCard(s, msg.id, c); emit({ type: 'card', messageId: msg.id, card: c }) }
   const event = (text: string) => emit({ type: 'message', message: addMessage(s, { role: 'event', text, cards: [] }) })
@@ -188,7 +188,7 @@ async function reply(o: ReturnType<typeof outbox>[number]) {
   const message = s.hold
     ? addMessage(s, { role: 'event', cards: [], text: `${o.vendorName} 회신 도착 (보류 중이라 기록만)` })
     : addMessage(s, { role: 'assistant', mascot: 'idle', cards: [], text: `${o.vendorName}에서 ${o.kind === 'negotiation' ? '조정한 견적' : '견적'}을 보냈어요. 단가 ${won(unit)}, 납기 ${mmdd(lead.toISOString())}${estimated ? '(추정)' : ''}이에요.`, chips: [`${o.requestKey} 견적 비교해 줘`, '회신 현황 알려 줘'] })
-  recordWork(s, { kind: 'replied', label: s.hold ? `${o.vendorName} 회신 도착 (보류 중이라 기록만)` : `${o.vendorName} 회신 도착`, messageId: message.id, at: message.at })
+  recordWork(s, { kind: 'replied', label: s.hold ? `${o.vendorName} 회신 도착 (보류 중이라 기록만)` : `${o.vendorName} 회신 도착`, messageId: message.id, sourceId: o.id, at: message.at })
   // 진행 중인 턴과 섞이지 않게 다음 사용자 턴 앞에 붙인다
   ;((s.context as any).notes ??= []).push(`[알림] ${o.vendorName} 견적 회신 도착(단가 ${won(unit)}, v${version}).`)
   save()

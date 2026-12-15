@@ -120,6 +120,7 @@ export type WorkEvent = {
   prKey?: string
   cardId?: string
   messageId?: string
+  sourceId?: string
 }
 
 export type Session = SessionSummary & { messages: ChatMessage[]; work?: WorkEvent[] }

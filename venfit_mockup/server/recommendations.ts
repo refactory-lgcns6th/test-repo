@@ -32,14 +32,22 @@ async function recommend(session: StoredSession) {
     const pr = await vdf.pr(BUYER, key)
     const lines = pr.lines.filter((line) => line.remaining > 0)
     const cards: Card[] = []
+    const missing: string[] = []
     for (const line of lines) {
-      await tools.recommend_vendors.run({ request_key: key, line_no: line.line_no }, { user: BUYER, s: session, cards, emit: () => {} })
+      const lineCards: Card[] = []
+      try {
+        await tools.recommend_vendors.run({ request_key: key, line_no: line.line_no }, { user: BUYER, s: session, cards: lineCards, emit: () => {} })
+        if (lineCards.some((card) => card.type === 'vendors' && card.rows.length)) cards.push(...lineCards)
+        else missing.push(`${line.line_no}행 ${line.item_name}`)
+      } catch {
+        missing.push(`${line.line_no}행 ${line.item_name}`)
+      }
     }
-    if (cards.length !== lines.length || !cards.length) throw new Error('일부 품목의 업체 후보를 준비하지 못했어요.')
+    const detail = missing.length ? ` 확인 필요 품목: ${missing.join(', ')}.` : ''
     const count = new Set(cards.flatMap((card) => card.type === 'vendors' ? card.rows.map((row) => row.code) : [])).size
-    if (!count) throw new Error('추천할 업체 후보를 확인하지 못했어요.')
+    if (!count) throw new Error(`추천할 업체 후보를 확인하지 못했어요.${detail}`)
     session.recommendation = { status: 'ready', count }
-    addMessage(session, { role: 'assistant', text: `${key} 업체 추천을 준비했어요.`, mascot: 'completed', cards })
+    addMessage(session, { role: 'assistant', text: `${key} 업체 추천을 준비했어요.${detail}`, mascot: 'completed', cards })
   } catch (error) {
     session.recommendation = { status: 'failed' }
     addMessage(session, { role: 'assistant', text: `업체 추천 확인 필요 · ${error instanceof Error ? error.message : '추천 결과를 확인하지 못했어요.'}`, mascot: 'needs-review', cards: [] })
