@@ -1,6 +1,6 @@
 // 카드 버튼 처리: 쓰기 동작(ERP 등록·메일 발송·ERP 전송)은 여기서만 일어난다. 끝나면 결과를 모델에 알려 다음 말을 잇게 한다.
 import type { Card, User } from '../shared/contract.ts'
-import { mmdd, runTurn, won, type Emit } from './agent.ts'
+import { mmdd, runTurn, tools, won, type Emit } from './agent.ts'
 import { addMessage, addOutbox, addQuote, findCard, findSession, newId, now, outbox, quotes, replaceCard, recordWork, save, setNotice, type StoredSession } from './store.ts'
 import { ErpError, vdf, VDF_WEB } from './vdf.ts'
 import { readFileSync } from 'node:fs'
@@ -21,7 +21,9 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
     if (user.role !== 'buyer') throw new Error('구매 담당자만 승인할 수 있어요.')
     if (s.hold) throw new Error('보류 중이라 보낼 수 없어요.')
   }
-  if ('done' in card && card.done) throw new Error('이미 처리한 카드예요.')
+  const changingSelection = card.type === 'vendors' && !!card.done && action === 'rfq'
+  const editingSent = card.type === 'mail' && card.status === 'sent' && action === 'edit'
+  if ('done' in card && card.done && !changingSelection && !editingSent) throw new Error('이미 처리한 카드예요.')
   if (!('actions' in card) || !card.actions.some((button) => button.id === action)) throw new Error('처리할 수 없는 버튼이에요.')
   const label = ({ register: '등록함', edit: '고치기', cancel: '취소함', rfq: '견적 요청함', approve: '승인함', reject: '거절함', stop: '종료함', continue: '계속 진행함' } as Record<string, string>)[action] ?? action
   const done: Done = { action, label, by: user.name, at: hhmm() }
@@ -51,17 +53,52 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
   }
 
   if (card.type === 'vendors') {
-    const selected: string[] = payload?.selected ?? card.rows.filter((r) => r.selected).map((r) => r.code)
-    if (!selected.length) throw new Error('업체를 하나 이상 골라 주세요.')
+    if (user.role !== 'buyer') throw new Error('구매 담당자만 업체를 선택할 수 있어요.')
+    const requested = Array.isArray(payload?.selected) ? payload.selected : card.rows.filter((r) => r.selected).map((r) => r.code)
+    const selected = card.rows.filter((r) => r.selectable && requested.includes(r.code)).map((r) => r.code)
+    if (!selected.length && !changingSelection) throw new Error('업체를 하나 이상 골라 주세요.')
+    const previous = card.rows.filter((row) => row.selected).map((row) => row.code)
+    const newCodes = changingSelection ? selected.filter((code) => !previous.includes(code)) : selected
+    const drafts: Card[] = []
+    if (newCodes.length) {
+      const due = new Date(Date.now() + 3 * 86400000).toLocaleDateString('ko-KR')
+      await tools.draft_rfq_mails.run({ request_key: p.request_key, line_no: p.line_no, vendors: newCodes, due }, { user, s, cards: drafts, emit })
+      if (drafts.length !== newCodes.length) throw new Error('일부 업체의 수신 정보를 확인하지 못했어요.')
+    }
+    if (changingSelection) {
+      const removed = previous.filter((code) => !selected.includes(code))
+      for (const message of s.messages) {
+        for (const mail of message.cards) {
+          const target = pending(s)[mail.id]
+          if (mail.type !== 'mail' || target?.requestKey !== p?.request_key || target?.lineNo !== p?.line_no || !removed.includes(target?.vendor)) continue
+          if (mail.status === 'rejected' || mail.status === 'cancelled') continue
+          const approved = mail.status === 'sent' || mail.status === 'approved'
+          const next = { ...mail, status: approved ? mail.status : 'cancelled' as const, actions: [],
+            previousApproval: approved ? { version: mail.version } : mail.previousApproval,
+            done: approved ? mail.done ?? done : { ...done, label: '취소됨' } }
+          replaceCard(s, message.id, next)
+          emit({ type: 'card', messageId: message.id, card: next })
+          recordWork(s, { kind: approved ? 'approval_invalidated' : 'draft_cancelled', label: `${mail.vendor} v${mail.version} ${approved ? '승인 무효' : '초안 취소'}`, cardId: mail.id })
+        }
+      }
+    }
     update({ ...card, rows: card.rows.map((r) => ({ ...r, selected: selected.includes(r.code) })), done })
-    const names = card.rows.filter((r) => selected.includes(r.code)).map((r) => `${r.name}(${r.code})`)
-    return runTurn(user, s, `[화면 조작] 사용자가 ${p?.request_key ?? ''} 품목행 ${p?.line_no ?? ''} 카드에서 ${names.join(', ')}를 골라 견적 요청을 눌렀어요. 이 업체들에 견적요청 메일 초안을 만들어 주세요.`, emit)
+    if (drafts.length) emit({ type: 'message', message: addMessage(s, {
+      role: 'assistant', text: '견적요청 메일 초안을 준비했어요. 수신자와 내용을 확인해 주세요.', mascot: 'awaiting-approval', cards: drafts,
+    }) })
+    return
   }
 
   if (card.type === 'mail') {
+    if (card.status === 'cancelled') throw new Error('취소된 초안이에요.')
+    if (action === 'approve' && payload?.version !== card.version) throw new Error('초안이 바뀌었어요. 최신 버전을 다시 확인해 주세요.')
     if (action === 'edit') {
+      if (payload?.version !== card.version) throw new Error('초안이 바뀌었어요. 최신 버전을 다시 확인해 주세요.')
       const next = { ...card, to: payload.to ?? card.to, subject: payload.subject ?? card.subject, body: payload.body ?? card.body, version: card.version + 1 }
-      update({ ...next, title: card.title.replace(/v\d+$/, `v${next.version}`), status: 'draft' })
+      const previousApproval = editingSent ? { version: card.version, nextVersion: next.version }
+        : card.previousApproval && { ...card.previousApproval, nextVersion: next.version }
+      update({ ...next, title: card.title.replace(/v\d+$/, `v${next.version}`), status: 'draft', done: undefined, previousApproval })
+      if (editingSent) recordWork(s, { kind: 'approval_invalidated', label: `${card.vendor} v${card.version} 승인 무효 · v${next.version} 재승인 필요`, cardId })
       event(`${user.name} 님이 ${card.vendor} 초안을 고쳐 v${next.version}로 저장했어요. 다시 승인해야 보내져요.`)
       return
     }

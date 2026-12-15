@@ -30,9 +30,14 @@ const mails = await turn('draft_rfq_mails', { request_key: 'PR-1043', line_no: 1
 assert.equal(mails.cards.length, 2)
 store.syncPending(s)
 assert.equal(s.noticeText, '승인 대기 2', '메일 승인 카드 2장이 승인 대기 알림이 돼야 함')
-await act(buyer, s, mails.cards[0].id, 'edit', { subject: '수정한 제목' }, emit)
+await act(buyer, s, mails.cards[0].id, 'edit', { subject: '수정한 제목', version: 1 }, emit)
 assert.equal((store.findCard(s, mails.cards[0].id)!.card as any).version, 2)
-for (const c of mails.cards) await act(buyer, s, c.id, 'approve', undefined, emit)
+await assert.rejects(act(buyer, s, mails.cards[0].id, 'approve', { version: 1 }, emit), /초안이 바뀌었어요/)
+for (const c of mails.cards) {
+  const card = store.findCard(s, c.id)!.card
+  assert.equal(card.type, 'mail')
+  await act(buyer, s, card.id, 'approve', { version: card.version }, emit)
+}
 await new Promise((r) => setTimeout(r, 1500))
 assert.equal(store.quotes().filter((q) => q.requestKey === 'PR-1043').length, 2, '두 곳 회신이 와야 함')
 assert.equal(s.notice, 'reply')
