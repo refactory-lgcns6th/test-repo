@@ -45,10 +45,19 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     const el = scroller()
     const col = el?.firstElementChild
     if (!el || !col) return
-    const onScroll = () => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }
+    // 따라가기는 사용자가 직접 위로 많이(80px 넘게) 올릴 때만 풀림. 내용이 줄거나 늘며 생기는 스크롤 이벤트로는 풀리지 않음
+    const near = () => el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    let last = { top: el.scrollTop, height: el.scrollHeight }
+    const onScroll = () => {
+      const userUp = el.scrollTop < last.top && el.scrollHeight === last.height
+      if (near()) stick.current = true
+      else if (userUp) stick.current = false
+      last = { top: el.scrollTop, height: el.scrollHeight }
+    }
     const ro = new ResizeObserver(() => { if (stick.current) toBottom() })
     el.addEventListener('scroll', onScroll, { passive: true })
     ro.observe(col)
+    ro.observe(el) // 답이 끝나 추천 문장 줄이 생기면 대화 창이 줄어듦. 그때도 마지막 줄이 가려지지 않게
     return () => { el.removeEventListener('scroll', onScroll); ro.disconnect() }
   }, [])
   const append = (m: ChatMessage) => setSession((s) => s && { ...s, messages: [...s.messages, m] })
@@ -58,7 +67,8 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     if (e.type === 'status') setSteps((s) => (s[s.length - 1]?.text === e.text ? s : [...s, { text: e.text, at: Date.now(), visual: e.visual }]))
     else if (e.type === 'error') fail(e.text)
     else if (e.type === 'message') {
-      if (e.message.role === 'assistant') fresh.current.add(e.message.id)
+      // 답이 도착하면 기다리는 동안 위를 보고 있었어도 다시 맨 아래를 따라가며 생성되는 모습을 보여 줌
+      if (e.message.role === 'assistant') { fresh.current.add(e.message.id); stick.current = true }
       setSession((s) => {
         if (!s) return s
         // 서버가 사용자 말을 되돌려 주면 먼저 붙여 둔 말풍선과 바꿈
