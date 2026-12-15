@@ -83,7 +83,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read|archive))?$/)
     const s = m && getSession(user.id, m[1])
     if (!m || !s) return json(res, 404, { error: '대화를 찾지 못했어요.' }), true
-    if (req.method === 'GET' && !m[3]) return json(res, 200, { ...summary(s), messages: s.messages }), true
+    if (req.method === 'GET' && !m[3]) return json(res, 200, { ...summary(s), messages: s.messages, work: s.work ?? [] }), true
     if (req.method === 'POST' && m[3] === 'read') { setNotice(s); return json(res, 200, summary(s)), true }
     const body = await readBody(req)
     // 보관은 대화 내용을 그대로 두고 표시만 바꿈. updatedAt은 건드리지 않아 목록 순서가 유지됨

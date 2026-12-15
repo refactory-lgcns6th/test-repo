@@ -106,7 +106,20 @@ export type ChatMessage = {
 
 export type TraceStep = { text: string; ms: number }
 
-export type Session = SessionSummary & { messages: ChatMessage[] }
+export type WorkEventKind = 'registered' | 'recommended' | 'approved' | 'sent' | 'replied'
+  | 'held' | 'resumed' | 'compared' | 'handed_off' | 'approval_invalidated' | 'draft_cancelled'
+
+export type WorkEvent = {
+  id: string
+  kind: WorkEventKind
+  at: string
+  label: string
+  prKey?: string
+  cardId?: string
+  messageId?: string
+}
+
+export type Session = SessionSummary & { messages: ChatMessage[]; work?: WorkEvent[] }
 
 // POST /api/sessions/:id/messages 와 /act 는 줄마다 JSON 하나(NDJSON)를 흘려보낸다
 export type StreamEvent =

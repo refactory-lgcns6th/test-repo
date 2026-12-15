@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type Anthropic from '@anthropic-ai/sdk'
-import type { Card, ChatMessage, Notice, Session, SessionSummary } from '../shared/contract.ts'
+import type { Card, ChatMessage, Notice, Session, SessionSummary, WorkEvent } from '../shared/contract.ts'
 
 const FILE = process.env.VENFIT_STORE ?? join(dirname(fileURLToPath(import.meta.url)), 'data', 'store.json')
 
@@ -97,10 +97,22 @@ export function createSession(owner: string, title = '새 대화'): StoredSessio
   return s
 }
 
+export function recordWork(s: StoredSession, event: Omit<WorkEvent, 'id' | 'at'> & { at?: string }) {
+  const entry = { prKey: s.prKey, at: now(), ...event, id: newId('w') }
+  ;(s.work ??= []).push(entry)
+  s.updatedAt = entry.at
+  save()
+}
+
 export function addMessage(s: StoredSession, m: Omit<ChatMessage, 'id' | 'at'>): ChatMessage {
   const msg: ChatMessage = { ...m, id: newId('m'), at: now() }
   s.messages.push(msg)
   s.updatedAt = msg.at
+  for (const card of msg.cards) {
+    const kind = card.type === 'vendors' ? 'recommended'
+      : card.type === 'table' && card.title.startsWith('견적 비교') ? 'compared' : undefined
+    if (kind) recordWork(s, { kind, label: card.title, cardId: card.id, at: msg.at })
+  }
   save()
   return msg
 }

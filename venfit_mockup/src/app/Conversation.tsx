@@ -3,7 +3,7 @@ import type { ChatMessage, Role, Session, SessionSummary, StreamEvent } from '..
 import { ChatScreen } from '../components/ChatScreen'
 import type { SidebarProps } from '../components/Sidebar'
 import { NextStep } from '../components/ui'
-import { api } from './api'
+import { api, stamp } from './api'
 import { CardView, panelFor, type PanelRef } from './cards'
 import { FlowText } from './FlowText'
 import { StageBar, TraceSummary, WorkLive, type LiveStep } from './Work'
@@ -40,6 +40,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const [busy, setBusy] = useState(false)
   const [steps, setSteps] = useState<LiveStep[]>([]) // 이번 답을 만드는 동안 받은 진행 문구와 받은 시각
   const [panel, setPanel] = useState<PanelRef | null>(null)
+  const [showWork, setShowWork] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
   const abort = useRef<AbortController | null>(null)
@@ -94,7 +95,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     setSteps([{ text: '요청을 읽는 중', at: Date.now() }])
     const ctl = new AbortController()
     abort.current = ctl
-    try { await go(ctl.signal) } catch (err) {
+    try { await go(ctl.signal); setSession(await api.session(id)) } catch (err) {
       if (ctl.signal.aborted) append(local('event', '기다리기를 멈췄어요 · 이미 시작한 일은 끝나면 여기에 나타나요'))
       else fail((err as Error).message)
     }
@@ -165,6 +166,24 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const panelCard = panel && msgs.flatMap((m) => m.cards).find((c) => c.id === panel.cardId)
   const panelSpec = panel ? panelFor(panelCard ?? undefined, panel.key) : null
   const canPanel = firstPanel(msgs)
+  const jumpTo = (id: string) => {
+    const target = document.getElementById(id)
+    stick.current = false
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center' })
+  }
+  const workPanel = {
+    title: '업무 기록',
+    body: session?.work?.length ? <ol className="work-records">
+      {session.work.map((event) => {
+        const target = event.cardId ? `card-${event.cardId}` : event.messageId ? `message-${event.messageId}` : undefined
+        return <li key={event.id}>
+          <time dateTime={event.at}>{stamp(event.at)}</time>
+          {target ? <button type="button" className="link" onClick={() => jumpTo(target)}>{event.label}</button> : <span>{event.label}</span>}
+        </li>
+      })}
+    </ol> : <p>아직 기록된 업무가 없어요.</p>,
+  }
 
   return (
     <ChatScreen
@@ -179,9 +198,10 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       composerDisabled={busy || !session}
       onSend={send}
       onStop={busy ? stop : undefined}
-      panel={panelSpec}
-      onClosePanel={() => setPanel(null)}
-      onTogglePanel={canPanel ? () => setPanel(panelSpec ? null : canPanel) : undefined}
+      headerActions={session && <button type="button" className="btn btn-sec" aria-pressed={showWork} onClick={() => setShowWork((open) => !open)}>업무 기록</button>}
+      panel={showWork ? workPanel : panelSpec}
+      onClosePanel={() => { setShowWork(false); setPanel(null) }}
+      onTogglePanel={canPanel ? () => { setShowWork(false); setPanel(showWork || !panelSpec ? canPanel : null) } : undefined}
     >
       {msgs.map((m) => {
         if (m.role === 'user') return <div key={m.id} className="msg-user enter">{m.text}</div>
@@ -192,14 +212,14 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
           ? <FlowText text={m.text} onDone={() => setFlowed((f) => new Set(f).add(m.id))} />
           : m.text
         return (
-          <div key={m.id} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
+          <div key={m.id} id={`message-${m.id}`} tabIndex={-1} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
             <span className="ai-mark" data-m={m.mascot} aria-hidden="true" />
             <div className="ai-body">
               {m.trace && <TraceSummary trace={m.trace} took={m.took} />}
               {m.text && <p>{lead}</p>}
               {!flowing && (
                 <>
-                  {m.cards.map((c) => <CardView key={c.id} card={c} busy={busy} panel={panel} onAct={act} onSend={send} onPanel={setPanel} />)}
+                  {m.cards.map((c) => <div key={c.id} id={`card-${c.id}`} tabIndex={-1}><CardView card={c} busy={busy} panel={panel} onAct={act} onSend={send} onPanel={(p) => { setShowWork(false); setPanel(p) }} /></div>)}
                   {m.next && m.next.actions.length > 0 && <NextStep question={m.next.question} actions={m.next.actions} busy={busy} onSend={send} />}
                 </>
               )}
