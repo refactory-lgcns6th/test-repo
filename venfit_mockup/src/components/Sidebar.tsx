@@ -32,7 +32,7 @@ function Row({ s, current, live, onArchive }: { s: SessionSummary; current: bool
         <span className="conv-title">{s.title || '새 대화'}</span>
         {live
           ? <i className="conv-live" aria-label="벤핏이 일하는 중" />
-          : s.notice && <span className="conv-note">{s.noticeText ?? { reply: '회신', wait: '승인 대기', check: '확인 필요' }[s.notice]}</span>}
+          : s.hold ? <span className="conv-note">보류{s.notice === 'reply' && s.noticeText ? ` · ${s.noticeText}` : ''}</span> : s.notice && <span className="conv-note">{s.noticeText ?? { reply: '회신', wait: '승인 대기', check: '확인 필요' }[s.notice]}</span>}
         <span className="conv-sub">{pr && <><span className="mono">{pr}</span> · </>}{step}</span>
       </a>
       <button type="button" className="conv-more" aria-label={`${s.title || '새 대화'} 메뉴`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}><IconDots /></button>

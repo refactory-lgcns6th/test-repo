@@ -77,9 +77,10 @@ export function TraceSummary({ trace, took }: { trace: TraceStep[]; took?: numbe
 }
 
 // 머리줄 안 구매 진행 단계: 끝난 단계는 채운 점, 지금 단계는 이름이 진하고 일하는 중이면 빛이 맥박 침
-export function StageBar({ stage, live }: { stage: NonNullable<SessionSummary['stage']>; live: boolean }) {
+export function StageBar({ stage, live, held }: { stage: NonNullable<SessionSummary['stage']>; live: boolean; held?: boolean }) {
   return (
     <ol className="stages" aria-label="구매 진행 단계">
+      {held && <li className="stage now"><span>보류</span></li>}
       {stage.steps.map((s, i) => {
         const done = stage.completed?.[i] ?? i <= stage.at
         const now = i === (stage.completed ? stage.completed.indexOf(false) : stage.at + 1)

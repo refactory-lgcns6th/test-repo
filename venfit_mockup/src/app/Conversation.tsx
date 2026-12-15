@@ -40,6 +40,9 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
   const [busy, setBusy] = useState(false)
   const [steps, setSteps] = useState<LiveStep[]>([]) // 이번 답을 만드는 동안 받은 진행 문구와 받은 시각
   const [panel, setPanel] = useState<PanelRef | null>(null)
+  const [holdForm, setHoldForm] = useState(false)
+  const [holdReason, setHoldReason] = useState('')
+  const [changingHold, setChangingHold] = useState(false)
   const [showWork, setShowWork] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
@@ -154,6 +157,18 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     return () => { live = false }
   }, [stampFromList])
 
+  const changeHold = async (held: boolean) => {
+    if (changingHold || busyRef.current) return
+    setChangingHold(true)
+    try {
+      const next = await api.hold(id, held, holdReason)
+      setSession(await api.session(id))
+      onSummary(next)
+      setHoldForm(false)
+      setHoldReason('')
+    } catch (error) { fail((error as Error).message) }
+    finally { setChangingHold(false) }
+  }
   const count = session?.messages.length ?? 0
   // 세션을 열면 스크롤 없이 바로 마지막 대화에서 시작
   useLayoutEffect(() => { if (stick.current) toBottom() }, [count, busy])
@@ -189,7 +204,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     <ChatScreen
       sidebar={sidebar}
       header={<><h1>{session?.title || '새 대화'}</h1>{session?.prKey && <span className="mono muted">{session.prKey}</span>}</>}
-      stages={session?.stage ? <StageBar stage={session.stage} live={busy} /> : undefined}
+      stages={session?.stage ? <StageBar stage={session.stage} live={busy} held={!!session.hold} /> : undefined}
       note={role === 'requester' ? '등록 버튼을 누르기 전에는 ERP에 아무것도 올라가지 않아요.' : '메일 발송과 ERP 전송은 승인한 뒤에만 실행돼요.'}
       chips={chips}
       predictions={predictions}
@@ -198,14 +213,20 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       composerDisabled={busy || !session}
       onSend={send}
       onStop={busy ? stop : undefined}
-      headerActions={session && <button type="button" className="btn btn-sec" aria-pressed={showWork} onClick={() => setShowWork((open) => !open)}>업무 기록</button>}
+      headerActions={session && <div className="session-controls">{role === 'buyer' && <button type="button" className="btn btn-sec" disabled={busy || changingHold} aria-expanded={session.hold ? undefined : holdForm} onClick={() => session.hold ? void changeHold(false) : setHoldForm((open) => !open)}>{session.hold ? '재개' : '보류'}</button>}<button type="button" className="btn btn-sec" aria-pressed={showWork} onClick={() => setShowWork((open) => !open)}>업무 기록</button></div>}
       panel={showWork ? workPanel : panelSpec}
       onClosePanel={() => { setShowWork(false); setPanel(null) }}
       onTogglePanel={canPanel ? () => { setShowWork(false); setPanel(showWork || !panelSpec ? canPanel : null) } : undefined}
     >
+      {session?.hold && <div className="warn-box" role="status"><strong>보류 중</strong> · {stamp(session.hold.at)} · {session.hold.reason}</div>}
+      {holdForm && !session?.hold && <form className="hold-form warn-box" onSubmit={(e) => { e.preventDefault(); void changeHold(true) }}>
+        <label className="field">보류 사유<input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} maxLength={200} required /></label>
+        <button type="submit" className="btn btn-pri" disabled={!holdReason.trim() || changingHold || busy}>보류 확인</button>
+        <button type="button" className="btn btn-sec" onClick={() => setHoldForm(false)}>취소</button>
+      </form>}
       {msgs.map((m) => {
         if (m.role === 'user') return <div key={m.id} className="msg-user enter">{m.text}</div>
-        if (m.role === 'event') return <div key={m.id} className="msg-event enter">{m.text}</div>
+        if (m.role === 'event') return <div key={m.id} id={`message-${m.id}`} tabIndex={-1} className="msg-event enter">{m.text}</div>
         const isFresh = fresh.current.has(m.id)
         const flowing = isFresh && !flowed.has(m.id)
         const lead = isFresh
@@ -219,7 +240,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
               {m.text && <p>{lead}</p>}
               {!flowing && (
                 <>
-                  {m.cards.map((c) => <div key={c.id} id={`card-${c.id}`} tabIndex={-1}><CardView card={c} busy={busy} panel={panel} onAct={act} onSend={send} onPanel={(p) => { setShowWork(false); setPanel(p) }} /></div>)}
+                  {m.cards.map((c) => <div key={c.id} id={`card-${c.id}`} tabIndex={-1}><CardView card={c} busy={busy} held={!!session?.hold} panel={panel} onAct={act} onSend={send} onPanel={(p) => { setShowWork(false); setPanel(p) }} /></div>)}
                   {m.next && m.next.actions.length > 0 && <NextStep question={m.next.question} actions={m.next.actions} busy={busy} onSend={send} />}
                 </>
               )}
