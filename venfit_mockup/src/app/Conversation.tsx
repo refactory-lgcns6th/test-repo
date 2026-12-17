@@ -3,7 +3,7 @@ import type { ChatMessage, Role, Session, SessionSummary, StreamEvent } from '..
 import { ChatScreen } from '../components/ChatScreen'
 import type { SidebarProps } from '../components/Sidebar'
 import { NextStep } from '../components/ui'
-import { api } from './api'
+import { api, stamp } from './api'
 import { CardView, panelFor, type PanelRef } from './cards'
 import { FlowText } from './FlowText'
 import { StageBar, TraceSummary, WorkLive, type LiveStep } from './Work'
@@ -23,23 +23,13 @@ let seq = 0
 const local = (role: ChatMessage['role'], text: string, mascot?: ChatMessage['mascot']): ChatMessage =>
   ({ id: `local-${role}-${++seq}`, role, text, cards: [], mascot, at: new Date().toISOString() })
 
-// 첫 번째로 열 수 있는 상세(업체 근거·메일 전문·견적 원본). 머리줄 패널 버튼이 이걸 엶
-const firstPanel = (msgs: ChatMessage[]): PanelRef | null => {
-  for (const m of [...msgs].reverse()) {
-    for (const c of m.cards) {
-      if (c.type === 'vendors' && c.rows[0]) return { cardId: c.id, key: c.rows[0].code }
-      if (c.type === 'mail') return { cardId: c.id, key: 'mail' }
-      if (c.type === 'table') { const i = c.rows.findIndex((r) => r.source); if (i >= 0) return { cardId: c.id, key: String(i) } }
-    }
-  }
-  return null
-}
 
 export function Conversation({ id, role, sidebar, stampFromList, takePending, onSummary, onBusy, refresh }: Props) {
   const [session, setSession] = useState<Session | null>(null)
   const [busy, setBusy] = useState(false)
   const [steps, setSteps] = useState<LiveStep[]>([]) // 이번 답을 만드는 동안 받은 진행 문구와 받은 시각
   const [panel, setPanel] = useState<PanelRef | null>(null)
+  const [showWork, setShowWork] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const busyRef = useRef(false)
   const abort = useRef<AbortController | null>(null)
@@ -55,20 +45,30 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     const el = scroller()
     const col = el?.firstElementChild
     if (!el || !col) return
-    const onScroll = () => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }
+    // 따라가기는 사용자가 직접 위로 많이(80px 넘게) 올릴 때만 풀림. 내용이 줄거나 늘며 생기는 스크롤 이벤트로는 풀리지 않음
+    const near = () => el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    let last = { top: el.scrollTop, height: el.scrollHeight }
+    const onScroll = () => {
+      const userUp = el.scrollTop < last.top && el.scrollHeight === last.height
+      if (near()) stick.current = true
+      else if (userUp) stick.current = false
+      last = { top: el.scrollTop, height: el.scrollHeight }
+    }
     const ro = new ResizeObserver(() => { if (stick.current) toBottom() })
     el.addEventListener('scroll', onScroll, { passive: true })
     ro.observe(col)
+    ro.observe(el) // 답이 끝나 추천 문장 줄이 생기면 대화 창이 줄어듦. 그때도 마지막 줄이 가려지지 않게
     return () => { el.removeEventListener('scroll', onScroll); ro.disconnect() }
   }, [])
   const append = (m: ChatMessage) => setSession((s) => s && { ...s, messages: [...s.messages, m] })
   const fail = (text: string) => append(local('assistant', text, 'error'))
 
   const onEvent = (e: StreamEvent) => {
-    if (e.type === 'status') setSteps((s) => (s[s.length - 1]?.text === e.text ? s : [...s, { text: e.text, at: Date.now() }]))
+    if (e.type === 'status') setSteps((s) => (s[s.length - 1]?.text === e.text ? s : [...s, { text: e.text, at: Date.now(), visual: e.visual }]))
     else if (e.type === 'error') fail(e.text)
     else if (e.type === 'message') {
-      if (e.message.role === 'assistant') fresh.current.add(e.message.id)
+      // 답이 도착하면 기다리는 동안 위를 보고 있었어도 다시 맨 아래를 따라가며 생성되는 모습을 보여 줌
+      if (e.message.role === 'assistant') { fresh.current.add(e.message.id); stick.current = true }
       setSession((s) => {
         if (!s) return s
         // 서버가 사용자 말을 되돌려 주면 먼저 붙여 둔 말풍선과 바꿈
@@ -94,7 +94,7 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
     setSteps([{ text: '요청을 읽는 중', at: Date.now() }])
     const ctl = new AbortController()
     abort.current = ctl
-    try { await go(ctl.signal) } catch (err) {
+    try { await go(ctl.signal); setSession(await api.session(id)) } catch (err) {
       if (ctl.signal.aborted) append(local('event', '기다리기를 멈췄어요 · 이미 시작한 일은 끝나면 여기에 나타나요'))
       else fail((err as Error).message)
     }
@@ -164,13 +164,31 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
 
   const panelCard = panel && msgs.flatMap((m) => m.cards).find((c) => c.id === panel.cardId)
   const panelSpec = panel ? panelFor(panelCard ?? undefined, panel.key) : null
-  const canPanel = firstPanel(msgs)
+  const jumpTo = (id: string) => {
+    const target = document.getElementById(id)
+    stick.current = false
+    if (matchMedia('(max-width: 760px)').matches) setShowWork(false)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center' })
+  }
+  const workPanel = {
+    title: '업무 기록',
+    body: session?.work?.length ? <ol className="work-records">
+      {session.work.map((event) => {
+        const target = event.cardId ? `card-${event.cardId}` : event.messageId ? `message-${event.messageId}` : undefined
+        return <li key={event.id}>
+          <time dateTime={event.at}>{stamp(event.at)}</time>
+          {target ? <button type="button" className="link" onClick={() => jumpTo(target)}>{event.label}</button> : <span>{event.label}</span>}
+        </li>
+      })}
+    </ol> : <p>아직 기록된 업무가 없어요.</p>,
+  }
 
   return (
     <ChatScreen
       sidebar={sidebar}
       header={<><h1>{session?.title || '새 대화'}</h1>{session?.prKey && <span className="mono muted">{session.prKey}</span>}</>}
-      stages={session?.stage ? <StageBar stage={session.stage} live={busy} /> : undefined}
+      stages={session?.stage ? <StageBar key={id} stage={session.stage} live={busy} held={!!session.hold} /> : undefined}
       note={role === 'requester' ? '등록 버튼을 누르기 전에는 ERP에 아무것도 올라가지 않아요.' : '메일 발송과 ERP 전송은 승인한 뒤에만 실행돼요.'}
       chips={chips}
       predictions={predictions}
@@ -179,27 +197,29 @@ export function Conversation({ id, role, sidebar, stampFromList, takePending, on
       composerDisabled={busy || !session}
       onSend={send}
       onStop={busy ? stop : undefined}
-      panel={panelSpec}
-      onClosePanel={() => setPanel(null)}
-      onTogglePanel={canPanel ? () => setPanel(panelSpec ? null : canPanel) : undefined}
+      panel={showWork ? workPanel : panelSpec}
+      onClosePanel={() => { setShowWork(false); setPanel(null) }}
+      // 패널 단추: 닫혀 있으면 업무 기록을 엶. 카드의 근거·전문 보기는 같은 자리에 그 카드 상세를 띄움
+      onTogglePanel={session ? () => { if (showWork || panelSpec) { setShowWork(false); setPanel(null) } else setShowWork(true) } : undefined}
     >
+      {session?.recommendation?.status === 'pending' && !msgs.length && <div className="msg-event" role="status">업체 추천을 준비하고 있어요</div>}
       {msgs.map((m) => {
         if (m.role === 'user') return <div key={m.id} className="msg-user enter">{m.text}</div>
-        if (m.role === 'event') return <div key={m.id} className="msg-event enter">{m.text}</div>
+        if (m.role === 'event') return <div key={m.id} id={`message-${m.id}`} tabIndex={-1} className="msg-event enter">{m.text}</div>
         const isFresh = fresh.current.has(m.id)
         const flowing = isFresh && !flowed.has(m.id)
         const lead = isFresh
           ? <FlowText text={m.text} onDone={() => setFlowed((f) => new Set(f).add(m.id))} />
           : m.text
         return (
-          <div key={m.id} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
+          <div key={m.id} id={`message-${m.id}`} tabIndex={-1} className={`msg-ai enter${m.mascot === 'error' ? ' error' : ''}`}>
             <span className="ai-mark" data-m={m.mascot} aria-hidden="true" />
             <div className="ai-body">
-              {m.trace && <TraceSummary trace={m.trace} took={m.took} />}
+              {m.trace && m.cards.length > 0 && <TraceSummary trace={m.trace} took={m.took} />}
               {m.text && <p>{lead}</p>}
               {!flowing && (
                 <>
-                  {m.cards.map((c) => <CardView key={c.id} card={c} busy={busy} panel={panel} onAct={act} onSend={send} onPanel={setPanel} />)}
+                  {m.cards.map((c) => <div key={c.id} id={`card-${c.id}`} tabIndex={-1}><CardView card={c} busy={busy} held={!!session?.hold} panel={panel} onAct={act} onSend={send} onPanel={(p) => { setShowWork(false); setPanel(p) }} /></div>)}
                   {m.next && m.next.actions.length > 0 && <NextStep question={m.next.question} actions={m.next.actions} busy={busy} onSend={send} />}
                 </>
               )}

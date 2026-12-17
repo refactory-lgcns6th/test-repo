@@ -14,12 +14,12 @@ export type SidebarProps = {
 }
 
 const href = (s: SessionSummary) => `#/c/${encodeURIComponent(s.id)}`
-const finished = (s: SessionSummary) => !!s.stage && s.stage.at >= s.stage.steps.length - 1
+const finished = (s: SessionSummary) => !!s.stage && (s.stage.completed?.every(Boolean) ?? s.stage.at >= s.stage.steps.length - 1)
 
 // 두 번째 줄: PR 번호와 지금 어느 단계인지
 const sub = (s: SessionSummary) => {
   const st = s.stage
-  const step = !st ? '새 대화' : finished(s) ? `${st.steps[st.steps.length - 1]} 끝남` : `${st.steps[st.at + 1]} 단계`
+  const step = !st ? (s.prKey ? '진행 확인' : '새 대화') : finished(s) ? `${st.steps[st.steps.length - 1]} 끝남` : `${st.steps[st.completed ? st.completed.indexOf(false) : st.at + 1]} 단계`
   return { pr: s.prKey, step }
 }
 
@@ -32,7 +32,7 @@ function Row({ s, current, live, onArchive }: { s: SessionSummary; current: bool
         <span className="conv-title">{s.title || '새 대화'}</span>
         {live
           ? <i className="conv-live" aria-label="벤핏이 일하는 중" />
-          : s.notice && <span className="conv-note">{s.noticeText ?? { reply: '회신', wait: '승인 대기', check: '확인 필요' }[s.notice]}</span>}
+          : s.hold ? <span className="conv-note">보류{s.notice === 'reply' && s.noticeText ? ` · ${s.noticeText}` : ''}</span> : s.notice && <span className="conv-note">{s.noticeText ?? { reply: '회신', wait: '승인 대기', check: '확인 필요' }[s.notice]}</span>}
         <span className="conv-sub">{pr && <><span className="mono">{pr}</span> · </>}{step}</span>
       </a>
       <button type="button" className="conv-more" aria-label={`${s.title || '새 대화'} 메뉴`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}><IconDots /></button>

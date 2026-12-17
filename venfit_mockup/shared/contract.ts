@@ -19,8 +19,10 @@ export type SessionSummary = {
   notice?: Notice
   noticeText?: string // '회신 2'
   prKey?: string
+  recommendation?: { status: 'pending' | 'ready' | 'failed'; count?: number }
+  hold?: { reason: string; at: string } | null
   archived?: boolean // 보관함으로 옮긴 세션. 목록에서는 '보관함' 묶음에만 보임
-  stage?: { steps: string[]; at: number } // 구매 진행 단계. at은 끝낸 마지막 단계 번호(-1이면 시작 전)
+  stage?: { steps: string[]; at: number; completed?: boolean[] } // 구매 진행 단계. at은 끝낸 마지막 단계 번호(-1이면 시작 전)
 }
 
 export type Mascot = 'idle' | 'thinking' | 'working' | 'awaiting-approval' | 'completed' | 'needs-review' | 'error'
@@ -64,7 +66,8 @@ export type Card =
       body: string
       version: number
       kind: 'rfq' | 'reminder' | 'inquiry' | 'negotiation' | 'extension'
-      status: 'draft' | 'approved' | 'sent' | 'rejected'
+      status: 'draft' | 'approved' | 'sent' | 'rejected' | 'cancelled'
+      previousApproval?: { version: number; nextVersion?: number }
       actions: CardAction[] // approve / edit(payload: {to, subject, body}) / reject
       done?: { action: string; label: string; by: string; at: string }
     }
@@ -89,6 +92,7 @@ export type Card =
   | { id: string; type: 'result'; title: string; tone: 'ok' | 'fail'; rows: { label: string; value: string }[]; note?: string; link?: { label: string; href: string } }
   | { id: string; type: 'human_check'; title: string; rows: { label: string; value: string; danger?: boolean }[]; options: { label: string; desc: string }[]; actions: CardAction[]; done?: { action: string; label: string; by: string; at: string } }
   | { id: string; type: 'legal'; title: string; items: { level: '위험' | '주의' | '판단 불가' | '해당 없음'; article: string; why: string; quote?: string; source: string }[]; note?: string }
+  | { id: string; type: 'progress'; title: string; meta?: string; held?: boolean; steps: { label: string; state: 'done' | 'now' | 'todo'; at?: string; note?: string }[] }
   | { id: string; type: 'briefing'; title: string; items: { title: string; sub: string; action: string; send: string }[]; meta?: string }
 
 export type ChatMessage = {
@@ -106,11 +110,25 @@ export type ChatMessage = {
 
 export type TraceStep = { text: string; ms: number }
 
-export type Session = SessionSummary & { messages: ChatMessage[] }
+export type WorkEventKind = 'registered' | 'recommended' | 'approved' | 'sent' | 'replied'
+  | 'held' | 'resumed' | 'compared' | 'handed_off' | 'approval_invalidated' | 'draft_cancelled'
+
+export type WorkEvent = {
+  id: string
+  kind: WorkEventKind
+  at: string
+  label: string
+  prKey?: string
+  cardId?: string
+  messageId?: string
+  sourceId?: string
+}
+
+export type Session = SessionSummary & { messages: ChatMessage[]; work?: WorkEvent[] }
 
 // POST /api/sessions/:id/messages 와 /act 는 줄마다 JSON 하나(NDJSON)를 흘려보낸다
 export type StreamEvent =
-  | { type: 'status'; text: string } // '업체 근거 찾는 중'
+  | { type: 'status'; text: string; visual?: boolean } // '업체 근거 찾는 중'. visual: 표·카드를 만드는 단계
   | { type: 'message'; message: ChatMessage } // 새로 붙은 메시지(사용자·이벤트·벤핏 응답)
   | { type: 'card'; messageId: string; card: Card } // 기존 카드 갱신(처리됨 등)
   | { type: 'session'; session: SessionSummary } // 제목·알림 변화

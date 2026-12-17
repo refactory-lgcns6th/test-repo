@@ -3,16 +3,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Home, StreamEvent, User } from '../shared/contract.ts'
 import { act, resumeReplies } from './actions.ts'
 import { llmReady, mmdd, runTurn } from './agent.ts'
-import { addMessage, createSession, getSession, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
+import { addMessage, createSession, getSession, ownWork, requestWork, reset, save, sessionsOf, setNotice, summary, syncPending } from './store.ts'
 import { ErpError, vdf } from './vdf.ts'
+import { BUYER, USERS } from './accounts.ts'
+import { queueRecommendation, resumeRecommendations } from './recommendations.ts'
 
-// VDF 시연 계정(mock_companies/vdf/make_seed.py MEMBERS). 회사 SSO 자리.
-export const USERS: User[] = [
-  { id: 'M12345', erpUser: 'C01/AS/M12345', name: '김민준', role: 'requester', dept: '설비보전팀 · VDF디스플레이 아산 제1공장' },
-  { id: 'P10031', erpUser: 'C01/AS/P10031', name: '박민수', role: 'buyer', dept: '아산 구매팀 · VDF디스플레이 아산 제1공장' },
-]
+export { USERS } from './accounts.ts'
 
 resumeReplies()
+resumeRecommendations()
 const busy = new Set<string>() // 한 세션에서 턴이 겹치지 않게
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
@@ -49,15 +48,41 @@ async function home(user: User): Promise<Home> {
   try {
     const prs = (await vdf.prs(user)).sort((a, b) => b.request_key.localeCompare(a.request_key, 'en', { numeric: true }))
     if (user.role === 'buyer') {
-      items = prs.filter((p) => p.status.code === '30' && p.lines.some((l) => l.remaining > 0)).map((p) => ({
-        title: `${p.request_key} ${p.title}${p.lines.length > 1 ? ` · 품목 ${p.lines.length}건` : ''}`,
-        sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '업체 추천 보기', send: `${p.request_key} 업체 추천 보여 줘`,
-      }))
-      for (const s of sessionsOf(user.id).filter((x) => x.notice && !x.archived)) items.unshift({ title: `${s.title} · ${s.noticeText ?? ''}`, sub: '새 알림', action: '열기', send: `#/c/${s.id}` })
+      if (user.id === BUYER.id) {
+        for (const pr of prs.filter((entry) => entry.status.code === '30' && entry.lines.some((line) => line.remaining > 0))) {
+          if (!sessionsOf(user.id).some((session) => session.prKey === pr.request_key)) queueRecommendation(pr.request_key, pr.title)
+        }
+      }
+      const activeSessions = sessionsOf(user.id).filter((session) => !session.archived)
+      items = prs.filter((p) => p.status.code === '30' && p.lines.some((l) => l.remaining > 0)).map((p) => {
+        const session = activeSessions.find((entry) => entry.prKey === p.request_key)
+        return {
+          title: `${p.request_key} ${p.title}${p.lines.length > 1 ? ` · 품목 ${p.lines.length}건` : ''}`,
+          sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`,
+          action: session ? '업무 열기' : '업체 추천 보기',
+          send: session ? `#/c/${session.id}` : `${p.request_key} 업체 추천 보여 줘`,
+        }
+      })
+
     } else {
+      // 진행 상황은 대화로 물어 단계 카드로 받음(show_request_progress)
       items = prs.filter((p) => p.requested_by === user.id).slice(0, 3).map((p) => ({ title: `${p.request_key} ${p.title}`, sub: `${p.status.label} · 희망 입고일 ${mmdd(p.need_by)}`, action: '진행 보기', send: `${p.request_key} 진행 상황 알려 줘` }))
     }
   } catch { erpOk = false }
+  if (user.role === 'buyer') {
+    const sessions = sessionsOf(user.id).filter((session) => !session.archived)
+    const recommendations: Home['items'] = sessions.filter((session) => session.recommendation).map((session) => {
+      const result = session.recommendation!
+      const title = result.status === 'ready' ? `추천 준비됨 · ${result.count}곳`
+        : result.status === 'pending' ? '추천 준비 중' : '확인 필요'
+      return { title: `${session.prKey} ${title}`, sub: session.noticeText ?? session.title, action: '열기', send: `#/c/${session.id}` }
+    })
+    const alerts = sessions.filter((session) => session.notice && !session.recommendation).map((session) => ({
+      title: `${session.title} · ${session.noticeText ?? ''}`, sub: '새 알림', action: '열기', send: `#/c/${session.id}`,
+    }))
+    const recommendedKeys = new Set(sessions.filter((session) => session.recommendation).map((session) => session.prKey))
+    items = [...alerts, ...recommendations, ...items.filter((item) => !recommendedKeys.has(item.title.split(' ')[0]))]
+  }
   const buyer = user.role === 'buyer'
   return {
     user, erpOk, llmOk: llmReady(), items: items.slice(0, 5),
@@ -83,7 +108,11 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     const m = path.match(/^\/sessions\/([^/]+)(\/(messages|act|read|archive))?$/)
     const s = m && getSession(user.id, m[1])
     if (!m || !s) return json(res, 404, { error: '대화를 찾지 못했어요.' }), true
-    if (req.method === 'GET' && !m[3]) return json(res, 200, { ...summary(s), messages: s.messages }), true
+    if (req.method === 'GET' && !m[3]) {
+      const ownIds = new Set(ownWork(s).map((event) => event.id))
+      const work = requestWork(s).map((event) => ownIds.has(event.id) ? event : { ...event, cardId: undefined, messageId: undefined })
+      return json(res, 200, { ...summary(s), messages: s.messages, work }), true
+    }
     if (req.method === 'POST' && m[3] === 'read') { setNotice(s); return json(res, 200, summary(s)), true }
     const body = await readBody(req)
     // 보관은 대화 내용을 그대로 두고 표시만 바꿈. updatedAt은 건드리지 않아 목록 순서가 유지됨
