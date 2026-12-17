@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/brand/banner.png" alt="test-repo · Ven:Fit ERP 연동 테스트베드" width="100%">
+<img src="docs/images/brand/banner.png" alt="venfit-mock-erp · Ven:Fit ERP 연동 테스트베드" width="100%">
 
 <br>
 
@@ -182,7 +182,7 @@ Python 3.11 이상만 있으면 됩니다. 저장소 루트에서 실행합니�
 ## 저장소 구조
 
 ```text
-test-repo/
+venfit-mock-erp/
 ├── mock_companies/        VDF·도담 mock ERP (마이크로서비스, Kafka, kind·Argo CD)
 │   ├── vdf/ · dodam/    회사별 서비스: 기준정보 · 구매 · 메일|입고 · gateway · web
 │   ├── kit/               공통 HTTP 서버·DB·이벤트(아웃박스) 도구
