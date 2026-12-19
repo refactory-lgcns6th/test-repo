@@ -382,12 +382,13 @@ function printPO(o) {  // K-ERP 구매 흐름의 발주서 출력. 화면에는 
 // ---------- 견적접수 ----------
 async function scrInbox(id) {
   const s = S_(id), [all, awards] = await Promise.all([api("GET", `/purchase${S()}/quote-inbox`), api("GET", `/purchase${S()}/quote-awards`)]);
-  const rows = qf(all, s, h => h.request_no), h = rows.find(x => x.handoff_key === s.sel), aw = h && awards.find(a => a.request_no === h.request_no);
+  const rows = qf(all, s, h => h.request_no), h = rows.find(x => x.handoff_key === s.sel), aws = h ? awards.filter(a => a.request_no === h.request_no) : [];
   cache.inbox = rows;
   layout(qCond(s, "청구품의"), `<h2>견적 접수 (${rows.length}건)</h2>` + grid([["접수번호", h => esc(h.receipt_no)], ["청구품의", h => esc(h.request_no)], ["접수일시", h => esc(h.received_at)],
     ["거래처", h => h.offers.map(o => `${esc(o.vendor_code)}${o.revision > 1 ? ` rev${o.revision}` : ""}`).join(", ")]], rows, h => h.handoff_key, true, s.sel, "아직 접수한 견적이 없습니다."),
     h ? `<h2>견적 접수 ${esc(h.receipt_no)}</h2>` + fields([["청구품의", esc(h.request_no)], ["보낸 사번", esc(h.sender_emp)], ["접수일시", esc(h.received_at)], ["비고", esc(h.note) || "-"],
-        ["업체선정", aw ? `${esc(aw.vendor_code)} (${esc(aw.receipt_no)}) · ${esc(aw.reason)}` : "아직 없음"]])
+        ["업체선정", aws.length ? aws.map(a => `라인 ${a.request_lines.join(",")} ${esc(a.vendor_code)} (${esc(a.receipt_no)}) · ${esc(a.reason)}`).join("<br>") : "아직 없음"]])
+      + h.results.filter(r => r.status === "rejected").map(r => `<p class="next">거절: ${esc(r.vendor_code || "-")} ${esc(r.code)} · ${esc(r.message)}</p>`).join("")
       + `<p class="next">외부 소싱에서 받은 거래처 견적입니다. 접수만 하며, 발주는 담당자가 [발주등록]에서 작성합니다.</p>`
       + h.offers.map(o => `<h2>${esc(o.vendor_code)} ${esc(o.vendor_name)} <small class="muted">rev${o.revision} ${esc(o.source_ref)}</small>
         ${has("PUR_ORD", "create") ? btn("from-offer", "이 거래처로 발주 작성", `data-seq="${o.seq}"`) : ""}</h2>`

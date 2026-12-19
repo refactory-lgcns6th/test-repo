@@ -4,15 +4,11 @@
 
 ## 수행계획서 v1.8 기준 (2026-12-19, 이 절이 우선)
 
-### 책임 구분
+### 이 변경의 범위
 
-ERP는 실제 ERP처럼 **자기 업무 문서만** 압니다. Ven:Fit의 개념(추천 순위, 최초·최종 유효 견적, 협상 생략 규칙, 견적요청 1건 = PR 1건)은 ERP에 없습니다. 그 개념을 ERP 문서 호출로 바꾸는 것은 Ven:Fit 백엔드의 **ERP 어댑터** 몫입니다.
+**ERP를 고치기 위한 변경입니다. Ven:Fit의 책임은 바꾸지 않았습니다.** 이런 ERP와의 연동은 Ven:Fit 어댑터 책임입니다.
 
-| 누가 | 하는 일 | 하지 않는 일 |
-| --- | --- | --- |
-| ERP (도담·VDF) | 품목·거래처·실적 조회, PR 등록(요청 키로 중복 방지), 공급사 견적 접수(같은 공급사 재견적은 revision), 업체 선정 결과 기록, 메일 발송·받은 메일 조회, 접수번호 발급 | 순위 매기기, 최초·최종 구분, 협상 판단, 발주서 자동 생성 |
-| ERP 어댑터 (venfit-backend `erp` 패키지) | Ven:Fit 요청을 회사별 API 모양으로 바꾸기, 요청 키 만들기, 아래 "기록 순서"대로 ERP 호출, 응답의 접수번호를 Ven:Fit 상태로 돌려주기 | 업무 판단 |
-| Ven:Fit | 업체 추천, 견적요청·협상 진행, 유효 견적 판정, 담당자 승인, 회신 원문 S3 저장과 PR·업체 연결, RFQ 1건 = PR 1건 규칙 | ERP 데이터 직접 수정 |
+ERP는 실제 ERP처럼 자기 업무 문서만 압니다. 추천 순위, 최초·최종 유효 견적, 협상 같은 Ven:Fit의 개념은 ERP에 없습니다. ERP가 하는 일은 조회, PR 등록(요청 키로 중복 방지), 공급사 견적 접수(같은 공급사 재견적은 revision), 품목 행별 업체 선정 결과 기록, 메일 발송·받은 메일 조회, 접수번호 발급입니다. 발주서는 만들지 않습니다.
 
 ### 연동 5가지 대응 (§라)
 
@@ -21,30 +17,47 @@ ERP는 실제 ERP처럼 **자기 업무 문서만** 압니다. Ven:Fit의 개념
 | ① 품목 기준정보 조회 | `GET /master/items?q=` | `GET /master/sites/IC/items?q=` (품목코드·품목명·규격, 공백으로 나눈 낱말 모두 포함, 2026-12-19 추가) |
 | ② PR 등록·조회 | `POST /purchase/purchase-requests` (`external_id`), `GET …?external_id=` | `POST /purchase/sites/IC/approval-requests` (`interface_key`), `GET …?interface_key=` |
 | ③ 거래처·실적 조회 | `GET /master/suppliers` (`active`), `GET /purchase/purchase-history` | `GET /master/sites/IC/vendors` (`use_yn`), `GET /purchase/sites/IC/purchase-history` |
-| ④ 견적·선정 결과 등록·수신 조회 | 견적 `POST/GET /purchase/quote-handoffs` → `receipt_no` `QH-…`, 선정 `POST/GET /purchase/quote-awards` → `receipt_no` `QA-…` | 견적 `POST/GET /purchase/sites/IC/quote-inbox` → `QI…`, 선정 `POST/GET /purchase/sites/IC/quote-awards` → `QA…` |
+| ④ 견적·선정 결과 등록·수신 조회 | 견적 `POST/GET /purchase/quote-handoffs` → `receipt_no` `QH-…`와 문서별 `results[]`, 선정 `POST/GET /purchase/quote-awards` → `receipt_no` `QA-…` | 견적 `POST/GET /purchase/sites/IC/quote-inbox` → `QI…`와 문서별 `results[]`, 선정 `POST/GET /purchase/sites/IC/quote-awards` → `QA…` |
 | ⑤ 메일 발송·수신 | 발송: 발송 건에는 `POST /mail/documents {order_id}`(RFQ), 구매요청에는 `POST /mail/documents {request_key, supplier, subject, body}`(일반 업무 메일 GEN) → `approve` → `dispatch`. 수신: `GET /mail/inbox?request_key=&supplier=` | ERP 메일 없음. 수행계획서대로 독립 메일 시스템(시연은 Mailpit) |
 
 둘 다 발주서는 만들지 않습니다. 접수 응답의 `status`는 늘 `received`입니다(받았으면 바로 접수).
 
-### 기록 순서 (어댑터가 FR-15를 ERP 호출로 바꾸는 법)
+### ERP가 견적·선정을 기록하는 방식
 
-| Ven:Fit 기록 | VDF 호출 | 도담 호출 |
+| ERP 문서 | VDF | 도담 |
 | --- | --- | --- |
-| 최초 유효 견적 | `quote-handoffs` 한 번(업체 전부). 공급사마다 rev1 | `quote-inbox` 한 번. 거래처마다 `revision` 1 |
-| 최종 유효 견적 (협상한 경우) | `quote-handoffs` 한 번 더, 협상한 업체만. 같은 발송 건에 rev2 | `quote-inbox` 한 번 더. 같은 거래처는 `revision` 2 |
-| 협상 생략 | 최초를 한 번만 보내고 최종으로도 씀 (ERP 호출 없음) | 같음 |
-| 업체 선정 결과 | `quote-awards {offer_id, reason}` (최신 revision 견적만, PR 하나에 하나) | `quote-awards {vendor_code, reason}` (그 거래처의 마지막 견적 접수번호가 같이 남음) |
+| 공급사 견적 접수 | `quote-handoffs` 한 번에 접수번호 하나. 처음인 공급사는 그 공급사 몫의 견적요청서·발송 건과 rev1, 이미 외부 견적이 있는 공급사는 같은 발송 건에 rev2, rev3 … | `quote-inbox` 한 번에 접수번호 하나. 같은 거래처의 재견적은 `revision` 2, 3 … |
+| 업체 선정 결과 (품목 행마다) | `quote-awards {offer_id, reason, request_lines}` (최신 revision 견적만, 품목 행 하나에 하나) | `quote-awards {vendor_code, reason, request_lines}` (그 거래처의 마지막 견적 접수번호가 같이 남음) |
 
-- 선정이 기록된 PR·품의는 견적을 더 받지 않습니다(`409`).
-- 키 규칙은 그대로: VDF `approval_key`, 도담 `handoff_key`·`award_key`. 같은 키·같은 내용은 `200 replay`, 다른 내용은 `409`.
+- `request_lines`를 빼면 그 견적이 담은 품목 행 전부를 선정합니다. 선정이 끝난 품목 행의 견적은 그 문서만 거절됩니다(`LINE_AWARDED`).
+- 키 규칙: 접수 건은 VDF `approval_key`, 도담 `handoff_key`, 선정은 VDF `approval_key`, 도담 `award_key`. 같은 키·같은 내용은 `200 replay`, 다른 내용은 `409`.
+- 계약 경로 선정은 v1.8 범위 밖(계약서 작성 제외)이라 두지 않았습니다.
+
+### 문서 단위 접수와 결과 (FR-17 부분 실패·응답 유실)
+
+S/4HANA가 공급사 견적마다 확인 메시지(외부 ID, ERP 번호, 로그 메시지)를 돌려주는 것처럼, 견적 접수는 **공급사 문서 한 건씩** 접수·거절합니다.
+
+```json
+{"receipt_no": "QH-20261219-001", "status": "partially_received",
+ "results": [{"seq": 1, "supplier": "V02", "external_ref": "VF-V02", "status": "received", "offer_id": 812, "replay": false, "code": null, "message": null},
+             {"seq": 2, "supplier": "V99", "external_ref": "VF-V99", "status": "rejected", "offer_id": null, "code": "INVALID", "message": "…"}],
+ "offers": [ … 접수된 문서만 … ]}
+```
+
+- 접수 건 `status`: `received`(전부), `partially_received`(일부), `rejected`(전부 거절). 거절이 있어도 접수번호는 나오고, HTTP는 `201`입니다.
+- 거절 `code`: `INVALID`·`NOT_FOUND`·`CONFLICT`(ERP 검사 오류), `UNKNOWN_VENDOR`, `UNKNOWN_LINE`, `NOT_THIS_REQUEST`, `NOT_LATEST`, `LINE_AWARDED`, `DUPLICATE_IN_REQUEST`, `EXTERNAL_REF_CONFLICT`. `message`는 사람이 읽는 사유입니다.
+- `offers[].external_ref`(보내는 쪽 견적 번호, 선택): 같은 PR·품의에서 이미 접수된 번호·내용이면 다시 만들지 않고 `replay: true`와 처음 ERP 번호를 돌려줍니다. 같은 번호에 다른 내용이면 그 문서만 `EXTERNAL_REF_CONFLICT`. 그래서 응답을 못 받았을 때 거절·미확인 공급사만 새 키로 다시 보내도 접수된 공급사는 그대로입니다.
+- 다시 조회: VDF `GET /purchase/quote-handoffs?external_ref=`, 도담 `GET /purchase/sites/IC/quote-inbox?external_ref=` (`approval_key`·`handoff_key`로도 찾음).
+- 최초·최종 같은 반영 유형은 ERP 결과에 없습니다. ERP는 접수번호와 revision만 돌려줍니다.
 
 ### 바뀐 계약 (2026-12-19)
 
 | 전 | 후 | 이유 |
 | --- | --- | --- |
-| 견적 전송에 `selection_reason` 필수, 배열 순서·`rank`가 순위 | `selection_reason`·`rank` 없음. 선택 `note`, 응답은 받은 순서 `seq`와 `revision` | 순위·추천 사유는 Ven:Fit 판단이라 ERP가 갖지 않음 |
-| 선정 결과를 견적 전송에 섞음 | `quote-awards`로 따로 | v1.8 FR-15: 견적과 선정 결과를 각각 기록 |
-| VDF 새 키로 다시 보내면 견적요청서가 하나 더 생김 | 이미 외부 견적이 있는 공급사는 같은 발송 건에 revision | 실제 ERP의 견적 개정과 같게 |
+| 견적 전송에 `selection_reason` 필수, 배열 순서·`rank`가 순위 | `selection_reason`·`rank` 없음. 선택 `note`, 응답은 받은 순서 `seq`와 `revision` | 실제 ERP 견적 문서에는 순위·추천 사유가 없음 |
+| 선정 결과를 견적 전송에 섞음 | `quote-awards`로 따로, 품목 행마다 | v1.8 FR-15: 견적과 선정 결과를 각각 기록. 업무 세션이 PR 품목 행 단위 |
+| 견적 묶음 전체가 성공하거나 `400`·`409` | 공급사 문서 단위로 접수·거절, `results[]`에 `code`·`message`, `external_ref`로 문서 재전송·조회 | v1.8 FR-17 부분 실패·응답 유실 |
+| VDF 새 키로 다시 보내면 견적요청서가 하나 더 생김 | 이미 외부 견적이 있는 공급사는 같은 발송 건에 revision, 처음인 공급사는 그 공급사 몫의 견적요청서(그 PR 품목만) | 실제 ERP의 견적 개정과 같게 |
 | 도담 품목 검색 없음 | `?q=` | v1.8 ① 품목명·규격으로 찾기 |
 | VDF 메일은 견적요청서 발송 건에만 | 구매요청에 붙는 일반 업무 메일(GEN), 받은 메일 조회도 외부 API로 엶 | v1.8 ⑤ 독촉·재문의·협상 메일, 회신 받기 |
 
@@ -162,7 +175,7 @@ mock 회사의 연계 동작은 실제 ERP가 하는 방식을 따랐습니다(2
 
 | 동작 | 실제 ERP | mock |
 | --- | --- | --- |
-| 생성 요청 재시도 | SAP SOAP 서비스는 MessageHeader UUID가 같은 요청을 한 번만 처리하고, OData는 OASIS Repeatable Requests(`Repeatability-Request-ID`)를 씁니다. Odoo는 External ID(`ir.model.data`)나 고유 참조 칸으로 먼저 찾고, 국산 ERP는 인터페이스 테이블의 연계 키와 처리 상태로 다시 처리하지 않습니다 | VDF(Odoo형) `external_id`, 도담(K-ERP형) `interface_key`. 고유 제약 + 같은 키면 `409`와 처음 번호 |
+| 생성 요청 재시도 | SAP SOAP 서비스는 MessageHeader UUID가 같은 요청을 한 번만 처리하고, OData는 OASIS Repeatable Requests(`Repeatability-Request-ID`)를 씁니다. Odoo는 External ID(`ir.model.data`)나 고유 참조 칸으로 먼저 찾습니다. 국산 ERP의 연계 키 규격은 공개 문서로 확인하지 못해 **가정**입니다 | VDF(Odoo형) `external_id`, 도담(K-ERP형) `interface_key`. 고유 제약 + 같은 키면 `409`와 처음 번호 |
 | 외부 소싱 결과 받기 | SAP Ariba ↔ S/4HANA는 공급사 견적을 S/4HANA에 Supplier Quotation으로 만들고 낙찰은 발주·계약으로 돌아옵니다. Fairmarkit은 S/4HANA PR을 가져가 RFQ를 돌린 뒤 낙찰 결과를 PR에 다시 씁니다. Odoo는 견적을 RFQ(draft 발주 문서)의 단가로 둡니다 | VDF는 받은 견적 내용을 견적요청서·발송 건·회신 견적으로 기록. 도담은 접수함(그대로) |
 | 같은 키·다른 내용 | IETF Idempotency-Key 초안은 `422`, OASIS는 `400`(선택), Stripe는 `idempotency_error`로 거절합니다 | 기존 계약대로 `409` |
 | 포장 정보 | SAP 자재 마스터는 기본 단위 밖의 대체 단위를 분자·분모로 둡니다(MARM, 예: 1 BAG = 200 PC, 발주 단위도 대체 단위의 하나). Odoo는 제품마다 포장(이름·든 수량)을 두고 발주 줄에서 고릅니다. 국산 ERP는 공개 문서로 확인하지 못해 포장단위·입수량으로 **가정**했습니다 | 두 회사 모두 포장 단위 하나와 든 수량 |

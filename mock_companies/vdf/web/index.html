@@ -438,7 +438,7 @@ function nextStep(pr, offers, handoffs, awards) {
   if (!pr.rfqs.length) return "다음 단계: 구매 담당자가 [견적요청서 작성]으로 견적요청서(RFQ)를 만들고 공급사를 고릅니다. 여러 구매요청의 품목을 한 RFQ에 묶거나 품목을 나눠 여러 RFQ로 보낼 수 있습니다.";
   if (!offers.offers.length) return `다음 단계: 견적요청서에서 공급사에 메일을 보내고, 회신이 오면 견적을 등록합니다. ${pr.rfqs.map(r => `<button type="button" class="btn" data-rfq="${r.id}">${esc(r.name)} 열기</button>`).join(" ")}`;
   if (!awards.length) return "외부 소싱에서 견적이나 업체 선정 결과가 오면 [외부 접수] 탭에 쌓입니다. 발주는 구매 담당자가 확정합니다.";
-  return `다음 단계: 선정된 ${esc(awards[0].offer.supplier)} 견적을 보고 [견적 비교]에서 발주를 확정합니다. (남은 수량 ${left})`;
+  return `다음 단계: 선정된 ${awards.map(a => esc(a.offer.supplier)).join(", ")} 견적을 보고 [견적 비교]에서 발주를 확정합니다. (남은 수량 ${left})`;
 }
 const offerCell = o => o.lines.map(l => `${esc(l.item_code || l.item_name)} ${l.offered} × ${won(l.unit_minor)} · ${esc(l.delivery_on)}${l.is_substitute ? ` · 대체품 ${esc(l.offered_product)}` : ""}`).join("<br>");
 async function prForm(v) {
@@ -469,11 +469,12 @@ async function prForm(v) {
         ["", o => stateOf(o.order_id) === "purchase" ? '<span class="badge purchase">발주</span>' : isBuyer && open && ["draft", "sent"].includes(stateOf(o.order_id))
           ? btn("award", "이 견적으로 발주", 0, `data-order="${o.order_id}" data-offer="${o.offer_id}"`) : ""]], offers.offers)
         : `<p class="muted">공급사가 회신한 견적이 없습니다. 견적요청서의 발송 건을 열어 회신 견적을 등록합니다.</p>`],
-      [`외부 접수 (${handoffs.length + awards.length})`, awards.map(a => `<p class="alert"><b>업체 선정 ${esc(a.receipt_no)}</b> · ${esc(a.offer.supplier)} ${esc(a.offer.external_number)} rev${a.offer.revision}
+      [`외부 접수 (${handoffs.length + awards.length})`, awards.map(a => `<p class="alert"><b>업체 선정 ${esc(a.receipt_no)}</b> · 품목 ${a.request_lines.join(",")} · ${esc(a.offer.supplier)} ${esc(a.offer.external_number)} rev${a.offer.revision}
         · 보낸 계정 ${esc(a.actor)} · 사유: ${esc(a.reason)} · ${esc(a.received_at)}</p>`).join("")
         + handoffs.map(h => `<p><b>견적 접수 ${esc(h.receipt_no)}</b> · ${esc(h.received_at)} · 보낸 계정 ${esc(h.actor)}${h.note ? ` · ${esc(h.note)}` : ""}</p>`
         + table([["공급사", o => esc(o.supplier)], ["견적", o => `${esc(o.external_number)} <small>rev${o.revision}${o.is_latest ? "" : " · 개정됨"}</small>`],
-          ["합계", o => won(o.total.gross_minor), "num"]], h.offers)).join("")
+          ["합계", o => won(o.total.gross_minor), "num"]], h.offers)
+        + h.results.filter(r => r.status === "rejected").map(r => `<p class="muted">거절: ${esc(r.supplier || "-")} ${esc(r.code)} · ${esc(r.message)}</p>`).join("")).join("")
         || `<p class="muted">외부 소싱에서 받은 견적·업체 선정 결과가 없습니다. 받은 문서는 기록만 하고, 발주는 ERP에서 담당자가 확정합니다.</p>`],
     ], v)}
     <h2>첨부 파일 (${pr.attachments.length})</h2>${files(pr.attachments)}

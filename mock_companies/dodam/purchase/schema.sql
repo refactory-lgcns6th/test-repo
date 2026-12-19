@@ -166,14 +166,28 @@ CREATE TABLE quote_inbox_line (
   PRIMARY KEY (company_code, handoff_key, seq, request_line),
   FOREIGN KEY (company_code, handoff_key) REFERENCES quote_inbox(company_code, handoff_key)
 ) STRICT;
--- 업체선정 결과: 청구품의 하나에 하나(S/4HANA 견적 비교의 Award 자리). 선정 거래처의 마지막 견적 접수번호를 같이 둔다. 발주는 만들지 않는다.
+-- 접수 건의 문서(거래처 견적)별 결과. 거절된 문서도 code·message 와 함께 남는다. replay=1 이면 같은 견적 번호로 먼저 접수된 문서(source_key, source_seq)를 가리킨다.
+CREATE TABLE quote_inbox_doc (
+  company_code TEXT NOT NULL, handoff_key TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq > 0), vendor_code TEXT, external_ref TEXT,
+  status TEXT NOT NULL CHECK (status IN ('received','rejected')), revision INTEGER, replay INTEGER NOT NULL DEFAULT 0 CHECK (replay IN (0,1)),
+  source_key TEXT, source_seq INTEGER, code TEXT, message TEXT, content_hash TEXT,
+  PRIMARY KEY (company_code, handoff_key, seq),
+  FOREIGN KEY (company_code, handoff_key) REFERENCES quote_inbox(company_code, handoff_key),
+  CHECK ((status = 'received' AND revision IS NOT NULL) OR (status = 'rejected' AND code IS NOT NULL))
+) STRICT;
+-- 업체선정 결과(S/4HANA 견적 비교의 품목 낙찰 자리). 라인 하나에 하나(quote_award_line). 선정 거래처의 마지막 견적 접수번호를 같이 둔다. 발주는 만들지 않는다.
 CREATE TABLE quote_award (
   company_code TEXT NOT NULL, site_code TEXT NOT NULL, award_key TEXT NOT NULL, request_no TEXT NOT NULL, vendor_code TEXT NOT NULL,
   quote_receipt_no TEXT NOT NULL, sender_emp TEXT NOT NULL, reason TEXT NOT NULL CHECK (reason <> ''), content_hash TEXT,
   received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, receipt_no TEXT NOT NULL, -- 접수번호 QA+날짜+순번
-  PRIMARY KEY (company_code, award_key), UNIQUE (company_code, site_code, request_no), UNIQUE (company_code, site_code, receipt_no),
+  PRIMARY KEY (company_code, award_key), UNIQUE (company_code, site_code, receipt_no),
   FOREIGN KEY (company_code, site_code, request_no) REFERENCES approval_request(company_code, site_code, request_no),
   FOREIGN KEY (company_code, site_code, quote_receipt_no) REFERENCES quote_inbox(company_code, site_code, receipt_no)
+) STRICT;
+CREATE TABLE quote_award_line (
+  company_code TEXT NOT NULL, site_code TEXT NOT NULL, request_no TEXT NOT NULL, request_line INTEGER NOT NULL, award_key TEXT NOT NULL,
+  PRIMARY KEY (company_code, site_code, request_no, request_line),
+  FOREIGN KEY (company_code, award_key) REFERENCES quote_award(company_code, award_key)
 ) STRICT;
 -- 처리한 이벤트: 같은 이벤트가 다시 와도 한 번만 반영한다 (kit/events.py).
 CREATE TABLE processed_event (id TEXT PRIMARY KEY, processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;

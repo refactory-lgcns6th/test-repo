@@ -278,7 +278,7 @@ K-ERP 참고 DDL이 막지 못하던 규칙을 앱에서 강제합니다: 과입
 - **VDF:** 메일·첨부는 메일 서비스, `code_detail`(구매요청 상태 코드)은 구매 서비스로 옮겼습니다. 사람 이름 칸(`member.name`)과 견적 수신 시각, 발주 확정자 칸, 발주 확정 일시 칸(`purchase_order.confirmed_at`)을 더했습니다.
 - **VDF·도담 공통 (2026-12-07):** 가상 고객사 구매요청서 양식과 RFQ 작성 정책을 따르려고 구매요청 칸(문서유형, 제목, 부서, 구매 담당 조직, 비고, 품목별 납기·설비·비고, 미등록 자재)과 `attachment`, 견적요청서(`rfq`, `rfq_line`, `rfq_attr`), 응답 유형별 항목 테이블을 더했습니다. VDF는 공급사별 `purchase_order`를 발송 건으로 그대로 쓰고 `rfq_id`로 견적요청서에 잇습니다. 도담은 `rfq_vendor`(발송 처리), `rfq_response`(회차)와 결재이력 `approval_request_event`를 더했습니다.
 - **도담:** K-ERP 참고 모델에는 견적 테이블이 없어서, S/4HANA의 공급사 견적·업체 선정 자리로 `quote_inbox`(+`quote_inbox_line`, 같은 거래처 재견적은 `revision`)와 `quote_award`를 더했습니다. 접수·기록만 하고 발주는 만들지 않습니다. 사번 이름을 보여 주려고 `employee`도 더했습니다.
-- **VDF·도담 공통 (2026-12-19, 수행계획서 v1.8):** 외부 견적 접수에서 순위·추천 사유를 빼고, 업체 선정 결과(`quote_award`)를 따로 기록합니다. VDF 메일에 구매요청에 붙는 일반 업무 메일(GEN)을 더했습니다. 최초·최종 견적을 어떻게 나눠 보낼지는 Ven:Fit 어댑터 몫입니다([대응표](docs/venfit-integration.md#수행계획서-v18-기준-2026-12-19-이-절이-우선)).
+- **VDF·도담 공통 (2026-12-19, 수행계획서 v1.8):** 외부 견적 접수에서 순위·추천 사유를 빼고, 업체 선정 결과(`quote_award`)를 따로 기록합니다. VDF 메일에 구매요청에 붙는 일반 업무 메일(GEN)을 더했습니다. 업체 선정은 품목 행마다, 견적 접수는 공급사 문서 단위로 결과(`results[]`)를 돌려줍니다. ERP 수정이고 Ven:Fit 책임은 그대로입니다([대응표](docs/venfit-integration.md#수행계획서-v18-기준-2026-12-19-이-절이-우선)).
 - 실제 SMTP 발송, 운영 인증(SSO), 운영 배포는 범위 밖입니다. API 키·토큰은 시연용 고정값이며 환경변수(`VDF_API_KEY`, `DODAM_API_TOKEN`)로 바꿀 수 있습니다.
 
 벤핏 팀이 연결할 때 볼 대응표는 [docs/venfit-integration.md](docs/venfit-integration.md)에 있습니다.
