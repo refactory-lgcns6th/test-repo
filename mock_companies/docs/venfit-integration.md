@@ -1,12 +1,62 @@
 # 벤핏 연결 대응표
 
-벤핏 팀이 두 mock 회사에 어댑터를 붙일 때 보는 표입니다. 두 회사는 일부러 API 모양이 다릅니다. 벤핏 쪽 어댑터가 회사마다 다른 모양을 같은 내부 형식으로 바꾸는 구조를 전제로 합니다.
+벤핏 팀이 두 mock 회사에 어댑터를 붙일 때 보는 표입니다. 두 회사 모두 수행계획서 v1.8대로 **SAP S/4HANA 구조를 참고한 간이 ERP**입니다. 두 회사는 일부러 API 모양이 다릅니다. 벤핏 쪽 어댑터가 회사마다 다른 모양을 같은 내부 형식으로 바꾸는 구조를 전제로 합니다.
+
+## 수행계획서 v1.8 기준 (2026-12-19, 이 절이 우선)
+
+### 책임 구분
+
+ERP는 실제 ERP처럼 **자기 업무 문서만** 압니다. Ven:Fit의 개념(추천 순위, 최초·최종 유효 견적, 협상 생략 규칙, 견적요청 1건 = PR 1건)은 ERP에 없습니다. 그 개념을 ERP 문서 호출로 바꾸는 것은 Ven:Fit 백엔드의 **ERP 어댑터** 몫입니다.
+
+| 누가 | 하는 일 | 하지 않는 일 |
+| --- | --- | --- |
+| ERP (도담·VDF) | 품목·거래처·실적 조회, PR 등록(요청 키로 중복 방지), 공급사 견적 접수(같은 공급사 재견적은 revision), 업체 선정 결과 기록, 메일 발송·받은 메일 조회, 접수번호 발급 | 순위 매기기, 최초·최종 구분, 협상 판단, 발주서 자동 생성 |
+| ERP 어댑터 (venfit-backend `erp` 패키지) | Ven:Fit 요청을 회사별 API 모양으로 바꾸기, 요청 키 만들기, 아래 "기록 순서"대로 ERP 호출, 응답의 접수번호를 Ven:Fit 상태로 돌려주기 | 업무 판단 |
+| Ven:Fit | 업체 추천, 견적요청·협상 진행, 유효 견적 판정, 담당자 승인, 회신 원문 S3 저장과 PR·업체 연결, RFQ 1건 = PR 1건 규칙 | ERP 데이터 직접 수정 |
+
+### 연동 5가지 대응 (§라)
+
+| v1.8 연동 | VDF디스플레이 | 도담푸드 |
+| --- | --- | --- |
+| ① 품목 기준정보 조회 | `GET /master/items?q=` | `GET /master/sites/IC/items?q=` (품목코드·품목명·규격, 공백으로 나눈 낱말 모두 포함, 2026-12-19 추가) |
+| ② PR 등록·조회 | `POST /purchase/purchase-requests` (`external_id`), `GET …?external_id=` | `POST /purchase/sites/IC/approval-requests` (`interface_key`), `GET …?interface_key=` |
+| ③ 거래처·실적 조회 | `GET /master/suppliers` (`active`), `GET /purchase/purchase-history` | `GET /master/sites/IC/vendors` (`use_yn`), `GET /purchase/sites/IC/purchase-history` |
+| ④ 견적·선정 결과 등록·수신 조회 | 견적 `POST/GET /purchase/quote-handoffs` → `receipt_no` `QH-…`, 선정 `POST/GET /purchase/quote-awards` → `receipt_no` `QA-…` | 견적 `POST/GET /purchase/sites/IC/quote-inbox` → `QI…`, 선정 `POST/GET /purchase/sites/IC/quote-awards` → `QA…` |
+| ⑤ 메일 발송·수신 | 발송: 발송 건에는 `POST /mail/documents {order_id}`(RFQ), 구매요청에는 `POST /mail/documents {request_key, supplier, subject, body}`(일반 업무 메일 GEN) → `approve` → `dispatch`. 수신: `GET /mail/inbox?request_key=&supplier=` | ERP 메일 없음. 수행계획서대로 독립 메일 시스템(시연은 Mailpit) |
+
+둘 다 발주서는 만들지 않습니다. 접수 응답의 `status`는 늘 `received`입니다(받았으면 바로 접수).
+
+### 기록 순서 (어댑터가 FR-15를 ERP 호출로 바꾸는 법)
+
+| Ven:Fit 기록 | VDF 호출 | 도담 호출 |
+| --- | --- | --- |
+| 최초 유효 견적 | `quote-handoffs` 한 번(업체 전부). 공급사마다 rev1 | `quote-inbox` 한 번. 거래처마다 `revision` 1 |
+| 최종 유효 견적 (협상한 경우) | `quote-handoffs` 한 번 더, 협상한 업체만. 같은 발송 건에 rev2 | `quote-inbox` 한 번 더. 같은 거래처는 `revision` 2 |
+| 협상 생략 | 최초를 한 번만 보내고 최종으로도 씀 (ERP 호출 없음) | 같음 |
+| 업체 선정 결과 | `quote-awards {offer_id, reason}` (최신 revision 견적만, PR 하나에 하나) | `quote-awards {vendor_code, reason}` (그 거래처의 마지막 견적 접수번호가 같이 남음) |
+
+- 선정이 기록된 PR·품의는 견적을 더 받지 않습니다(`409`).
+- 키 규칙은 그대로: VDF `approval_key`, 도담 `handoff_key`·`award_key`. 같은 키·같은 내용은 `200 replay`, 다른 내용은 `409`.
+
+### 바뀐 계약 (2026-12-19)
+
+| 전 | 후 | 이유 |
+| --- | --- | --- |
+| 견적 전송에 `selection_reason` 필수, 배열 순서·`rank`가 순위 | `selection_reason`·`rank` 없음. 선택 `note`, 응답은 받은 순서 `seq`와 `revision` | 순위·추천 사유는 Ven:Fit 판단이라 ERP가 갖지 않음 |
+| 선정 결과를 견적 전송에 섞음 | `quote-awards`로 따로 | v1.8 FR-15: 견적과 선정 결과를 각각 기록 |
+| VDF 새 키로 다시 보내면 견적요청서가 하나 더 생김 | 이미 외부 견적이 있는 공급사는 같은 발송 건에 revision | 실제 ERP의 견적 개정과 같게 |
+| 도담 품목 검색 없음 | `?q=` | v1.8 ① 품목명·규격으로 찾기 |
+| VDF 메일은 견적요청서 발송 건에만 | 구매요청에 붙는 일반 업무 메일(GEN), 받은 메일 조회도 외부 API로 엶 | v1.8 ⑤ 독촉·재문의·협상 메일, 회신 받기 |
+
+스키마가 바뀌어서 이미 만든 DB는 `python -B run.py --reset`으로 다시 만들어야 합니다.
+
+아래 절들은 그 전 기록입니다. 위 절과 다르면 위 절을 따릅니다.
 
 ## 접속 정보
 
 아래 예시 값(`C01/IC/park`, `E2001`, `PR-1042` 등)은 **시연 데이터**입니다. 시연 데이터는 `python -B run.py --reset --demo`나 compose의 `MOCK_ERP_DEMO=1`로 넣습니다. 그냥 띄우면 회사와 관리자 계정만 있는 빈 ERP이고, 사용자·품목·거래처는 고객사 관리자가 등록합니다. 계약(주소, 헤더, 요청·응답 모양)은 어느 쪽이든 같습니다. `run.py`, `docker compose`, kind(`deploy/local-up.ps1`) 어느 것으로 띄워도 주소가 같습니다.
 
-| 항목 | VDF디스플레이 (B형) | 도담푸드 (K-ERP형) |
+| 항목 | VDF디스플레이 | 도담푸드 |
 | --- | --- | --- |
 | 기본 주소 | `http://127.0.0.1:8101/api` | `http://127.0.0.1:8201/erp` |
 | 회사 인증 | `X-Api-Key: vdf-demo-key` | `Authorization: Bearer dodam-demo-token` |
@@ -18,7 +68,7 @@
 
 **외부 API는 아래 대응표의 경로만 엽니다.** 그 밖의 경로(1차·2차 승인, 견적요청서(`/rfqs`)·작성 정책(`/rfq-policy`)·첨부 내려받기(`/attachments`), 회신 견적 등록, 발주 확정·취소, 발주 등록, 입고 등)는 Ven:Fit 외부 API에서 `404`입니다. 그런 업무는 회사 직원이 직원용 진입점(VDF 8100, 도담 8200)으로 합니다. 허용 목록은 `vdf/gateway/app.py`, `dodam/gateway/app.py`의 `VENFIT_ROUTES`에 있습니다.
 
-VDF 메일은 견적요청(RFQ) 메일만 만들 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보내는 것이라 외부 API에서 만들기(`POST /mail/documents`에 `template: "PO"`), 승인, 발송 모두 `403`입니다. 이 경로의 기존 호출(`template` 없이 `order_id`만)은 그대로 RFQ 메일입니다.
+VDF 메일은 외부 API에서 견적요청(RFQ) 메일과 구매요청에 붙는 일반 업무 메일(GEN)만 만들 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보내는 것이라 외부 API에서 만들기(`POST /mail/documents`에 `template: "PO"`), 승인, 발송 모두 `403`입니다. 기존 호출(`template` 없이 `order_id`만)은 그대로 RFQ 메일, `order_id` 없이 `request_key`를 주면 GEN입니다.
 
 ## 수행계획서 v1.0 시나리오와 대응
 
@@ -151,7 +201,8 @@ VDF는 워크북과 달리, 벤핏이 자동으로 하는 구간에 ERP 직원 �
 
 ## 아직 합의가 필요한 것
 
-- 도담의 `quote_inbox`는 K-ERP 참고 모델에 없던 테이블입니다. 실제 K-ERP류 ERP에 견적 수신 기능이 없다면, 벤핏이 추천 견적을 어디로 넘길지(별도 수신함 / 발주 초안의 단가 근거 / 첨부 문서)는 팀에서 정해야 합니다.
+- (닫음, 2026-12-19) 도담도 수행계획서 v1.8대로 S/4HANA 참고라 견적 접수(`quote-inbox`)와 업체 선정(`quote-awards`)을 ERP 문서로 둡니다.
+- 사용자 기반 ERP 호출의 ERP용 토큰(v1.8 OIDC SSO)은 mock에서 회사 키 + 사용자 헤더로 흉내 냅니다. 토큰 교환을 넣을지는 어댑터 작업 때 정합니다.
 - 응답 항목 필수 규칙(위 "2026-12-07에 더한 선택 필드")은 가정입니다. 실제 고객사 정책이 다르면 두 회사의 `policy.py` 표만 바꾸면 됩니다.
 - 2026-12-08에 더한 `external_id`·`interface_key`와 VDF `offers`, 그리고 같은 날 오후에 더한 `pack_uom_code`·`pack_qty_milli`, 도담 `use_yn`·`received`·`last_received_at`, `receipt_no`, `?external_id=`·`?interface_key=` 필터는 Ven:Fit 계약에 더하는 항목입니다. 수행계획서 v1.0 §5.4대로 계약 변경 Issue로 Ven:Fit 팀과 맞춰야 합니다.
 - 도담(K-ERP형)의 포장단위·입수량과 사용여부(Y/N)는 국산 ERP 공개 문서로 확인하지 못한 가정입니다. 실제 고객사 ERP의 이름이 다르면 어댑터 대응만 바뀝니다.

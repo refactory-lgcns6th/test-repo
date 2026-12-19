@@ -13,6 +13,7 @@ from kit.web import HttpError, call, make_gateway
 
 PO_MAIL = "Ven:Fit은 견적요청(RFQ) 메일만 다룰 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보냅니다."
 
+OUTSIDE_TEMPLATES = ("RFQ", "GEN")  # 외부 연동이 쓸 수 있는 메일: 견적요청, 일반 업무 메일. 발주서(PO)는 직원만.
 VENFIT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET", r"/master/(items|me|suppliers|prices)"),
     ("GET", r"/purchase/purchase-history"),
@@ -21,9 +22,12 @@ VENFIT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET", r"/purchase/purchase-requests/[^/]+/offers"),
     ("GET", r"/purchase/quote-handoffs"),
     ("POST", r"/purchase/quote-handoffs"),
+    ("GET", r"/purchase/quote-awards"),
+    ("POST", r"/purchase/quote-awards"),
     ("POST", r"/mail/documents"),
     ("GET", r"/mail/documents/\d+"),
     ("POST", r"/mail/documents/\d+/(approve|dispatch)"),
+    ("GET", r"/mail/inbox(/\d+)?"),
 )]
 
 
@@ -35,11 +39,11 @@ def authorize(req):
     path = f"/{req.params['svc']}/{req.params.get('rest', '')}".rstrip("/")
     if not any(m == req.method and p.fullmatch(path) for m, p in VENFIT_ROUTES):
         raise HttpError(404, "경로 없음")
-    if path == "/mail/documents" and req.json.get("template", "RFQ") != "RFQ":
+    if path == "/mail/documents" and req.json.get("template", "GEN" if req.json.get("request_key") else "RFQ") not in OUTSIDE_TEMPLATES:
         raise HttpError(403, PO_MAIL)
     if m := re.fullmatch(r"/mail/documents/(\d+)/(approve|dispatch)", path):  # 직원이 만든 발주서 메일을 승인·발송하는 것도 막는다
         st, doc = call(URLS["mail"], "GET", f"/documents/{m[1]}", {"X-Erp-User": req.header("X-Erp-User") or ""})
-        if st == 200 and doc["template"] != "RFQ":
+        if st == 200 and doc["template"] not in OUTSIDE_TEMPLATES:
             raise HttpError(403, PO_MAIL)
 
 

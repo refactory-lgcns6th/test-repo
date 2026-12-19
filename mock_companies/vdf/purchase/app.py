@@ -1,10 +1,12 @@
 """VDF디스플레이 구매 서비스.
 
 구매요청(PR) → 1차 승인(요청 부서 팀장) → 2차 승인(구매팀) → 견적요청서(RFQ, Ven:Fit 가상 고객사 RFQ 정책)
-→ 공급사별 발송 건(purchase_order draft/sent) → 공급사 회신 견적 → 추천 견적 수신 → 같은 발송 건을 발주로 전환.
+→ 공급사별 발송 건(purchase_order draft/sent) → 공급사 회신 견적(revision 으로 개정) → 업체 선정 → 같은 발송 건을 발주로 전환.
+SAP S/4HANA 구매 흐름(Purchase Requisition → RFQ → Supplier Quotation → Award → Purchase Order)을 참고했다.
 PR 과 RFQ 는 품목 단위로 연결된다: PR 하나를 여러 RFQ 로 나누거나, 여러 PR 의 품목을 RFQ 하나로 묶을 수 있다.
-벤핏이 쓰는 곳은 두 군데다: PR 등록(POST /purchase-requests), 추천 견적 수신(POST /quote-handoffs).
-RFQ 작성, 회신 견적 입력, 발주 확정(award)은 ERP 구매 담당자의 일이며 벤핏 범위 밖이다.
+외부 시스템이 쓰는 곳은 세 군데다: PR 등록(POST /purchase-requests), 외부 견적 수신(POST /quote-handoffs), 업체 선정 결과 수신(POST /quote-awards).
+어떤 견적을 언제 보낼지, 협상 전·후 견적을 어떻게 나눌지는 보내는 쪽(연동 어댑터)이 정한다. ERP 는 받은 문서를 기록하고 접수번호를 돌려줄 뿐이다.
+RFQ 작성, 회신 견적 입력, 발주 확정(purchase-orders/{id}/award)은 ERP 구매 담당자의 일이다.
 """
 import base64
 from datetime import date, datetime, timedelta
@@ -180,6 +182,7 @@ def pr_view(c, user: User, pr: dict, detail: bool) -> dict:
                                                     "AND record_id=? AND after_state IN ('20','30') ORDER BY id", (pr["company_id"], key)))]
         out["handoffs"] = [h["approval_key"] for h in rows(c.execute(
             "SELECT approval_key FROM quote_handoff WHERE company_id=? AND request_key=? ORDER BY created_at", (pr["company_id"], key)))]
+        out["award"] = (one(c.execute("SELECT approval_key FROM quote_award WHERE company_id=? AND request_key=?", (pr["company_id"], key))) or {}).get("approval_key")
         out["history"] = rows(c.execute(
             "SELECT actor, before_state, after_state, reason, happened_at FROM audit_event WHERE company_id=? AND record_id=? ORDER BY id",
             (pr["company_id"], key)))
@@ -581,7 +584,7 @@ def add_offer(req):
 
 
 def record_offer(c, user: User, order_id, data: dict) -> int:
-    """회신 견적 한 건을 검사하고 저장한다. 직원 입력(add_offer)과 Ven:Fit 견적 내용 수신(receive_handoff)이 같이 쓴다."""
+    """회신 견적 한 건을 검사하고 저장한다. 직원 입력(add_offer)과 외부 견적 수신(receive_handoff)이 같이 쓴다."""
     external, valid_till, lines = need(data, "external_number", "valid_till", "lines")
     if not data.get("meets", True) and not str(data.get("exceptions", "")).strip():
         raise HttpError(400, "요구조건을 충족하지 않으면 예외 및 변경사항을 적어 주세요.")
@@ -673,18 +676,41 @@ def compare_offers(req):
         return {"request_key": pr_key(pr["id"]), "need_by": pr["need_by"], "offers": [o for o in offers if o["lines"]]}
 
 
-# ---------- 추천 견적 수신 (벤핏 쓰기 지점 2) ----------
+# ---------- 외부 견적 수신 (외부 연동 쓰기 지점 2) ----------
+def offer_of_request(c, company: str, offer_id: str, request_id: int) -> dict | None:
+    """이 PR 품목이 들어 있는 회신 견적이면 견적·문서 정보를, 아니면 None."""
+    return one(c.execute("SELECT v.id, v.revision, v.order_id, h.state, h.partner_id AS supplier FROM vendor_offer v "
+                         "JOIN purchase_order h ON h.company_id=v.company_id AND h.id=v.order_id "
+                         "WHERE v.company_id=? AND v.id=? AND EXISTS(SELECT 1 FROM vendor_offer_line x JOIN purchase_order_line l ON l.company_id=x.company_id "
+                         "AND l.order_id=x.order_id AND l.line_no=x.order_line WHERE x.company_id=v.company_id AND x.offer_id=v.id AND l.request_id=?)",
+                         (company, int(offer_id) if str(offer_id).isdigit() else -1, request_id)))
+
+
+def is_latest(c, company: str, ov: dict) -> bool:
+    latest = c.execute("SELECT MAX(revision) FROM vendor_offer WHERE company_id=? AND order_id=?", (company, ov["order_id"])).fetchone()[0]
+    return ov["revision"] == latest and ov["state"] != "cancel"
+
+
+def next_receipt(c, table: str, company: str, prefix: str) -> str:
+    day = f"{prefix}-{date.today():%Y%m%d}-"  # 견적요청서 번호(RFQ-…)와 같은 방식: 그날 몇 번째인가
+    n = c.execute(f"SELECT count(*) FROM {table} WHERE company_id=? AND receipt_no LIKE ?", (company, day + "%")).fetchone()[0]
+    return f"{day}{n + 1:03d}"
+
+
 @app.route("POST", "/quote-handoffs")
 def receive_handoff(req):
-    """수행계획서 v1.0 시나리오 07 / FR-15: 추천 업체 전부의 견적을 순위(배열 순서)와 함께 받는다. 둘 중 하나만 보낸다.
+    """외부 소싱 시스템이 받은 공급사 견적을 ERP 에 등록한다. S/4HANA 에서 SAP Ariba 같은 외부 소싱이 공급사 견적(Supplier Quotation)을
+    만들어 넣는 자리다. 둘 중 하나만 보낸다.
     - offer_ids: ERP 에 이미 등록된 회신 견적 ID.
-    - offers: Ven:Fit 이 받은 공급사 견적 내용. 견적요청서와 공급사별 발송 건을 만들고 회신 견적으로 기록한다
-      (SAP Ariba 연동이 S/4HANA 에 공급사 견적을 만드는 것과 같은 자리). 직원은 이 견적으로 바로 발주할 수 있다.
+    - offers: 공급사 견적 내용. 이 PR 로 외부에서 받은 적이 있는 공급사면 그 발송 건에 새 revision 으로 쌓고(견적 개정),
+      처음인 공급사면 견적요청서와 발송 건을 만들어 회신 견적으로 기록한다.
+    한 번 보낼 때마다 ERP 접수번호(QH-…)가 하나 생긴다. 어떤 견적을 언제 보낼지(협상 전·후 등)는 보내는 쪽이 정한다.
     발주는 만들지 않는다. 같은 approval_key 로 같은 내용을 다시 보내면 처음 결과를, 다른 내용이면 409."""
     user = resolve_user(req)
     require_role(user, "buyer")
     data = req.json
-    key, approval_key, reason = need(data, "request_key", "approval_key", "selection_reason")
+    key, approval_key = need(data, "request_key", "approval_key")
+    note = str(data.get("note", ""))
     offer_ids, offers = data.get("offer_ids"), data.get("offers")
     if (offer_ids is None) == (offers is None):
         raise HttpError(400, "offer_ids(등록된 견적 ID)와 offers(견적 내용) 중 하나만 보내 주세요.")
@@ -692,58 +718,72 @@ def receive_handoff(req):
         raise HttpError(400, "offer_ids 는 견적 ID 배열, offers 는 견적 배열이어야 합니다.")
     with store.write() as c:
         pr = load_pr(c, user, key)
-        if pr["pa_001"] != "30":
-            raise HttpError(409, "2차 승인(구매팀)까지 끝난 요청만 추천 견적을 받을 수 있습니다.")
         prev = one(c.execute("SELECT * FROM quote_handoff WHERE company_id=? AND approval_key=?", (user.company, approval_key)))
-        sent = fingerprint([pr_key(pr["id"]), offers if offer_ids is None else [str(x) for x in offer_ids]])
+        sent = fingerprint([pr_key(pr["id"]), note, offers if offer_ids is None else [str(x) for x in offer_ids]])
         if prev:
             if prev["content_hash"] != sent:
                 raise HttpError(409, "같은 approval_key 로 다른 내용이 이미 전송되었습니다.")
             return 200, handoff_view(c, user.company, approval_key, replay=True)
+        if pr["pa_001"] != "30":
+            raise HttpError(409, "2차 승인(구매팀)까지 끝난 요청만 견적을 받을 수 있습니다.")
+        if one(c.execute("SELECT 1 FROM quote_award WHERE company_id=? AND request_key=?", (user.company, pr_key(pr["id"])))):
+            raise HttpError(409, "업체 선정이 기록된 요청입니다. 견적을 더 받지 않습니다.")
         wanted = [str(x) for x in (offer_ids if offers is None else record_handoff_offers(c, user, pr, offers))]
         if len(set(wanted)) != len(wanted):
             raise HttpError(400, "같은 견적이 두 번 들어 있습니다.")
         for oid in wanted:
-            ov = one(c.execute("SELECT v.revision, v.order_id, h.state FROM vendor_offer v JOIN purchase_order h ON h.company_id=v.company_id AND h.id=v.order_id "
-                               "WHERE v.company_id=? AND v.id=? AND EXISTS(SELECT 1 FROM vendor_offer_line x JOIN purchase_order_line l ON l.company_id=x.company_id "
-                               "AND l.order_id=x.order_id AND l.line_no=x.order_line WHERE x.company_id=v.company_id AND x.offer_id=v.id AND l.request_id=?)",
-                               (user.company, int(oid) if oid.isdigit() else -1, pr["id"])))
+            ov = offer_of_request(c, user.company, oid, pr["id"])
             if not ov:
                 raise HttpError(400, f"이 요청의 견적이 아닙니다: {oid}")
-            latest = c.execute("SELECT MAX(revision) FROM vendor_offer WHERE company_id=? AND order_id=?", (user.company, ov["order_id"])).fetchone()[0]
-            if ov["revision"] != latest or ov["state"] == "cancel":
+            if not is_latest(c, user.company, ov):
                 raise HttpError(409, f"최신 견적이 아니거나 취소된 문서입니다: {oid}")
-        day = f"QH-{date.today():%Y%m%d}-"  # 견적요청서 번호(RFQ-…)와 같은 방식: 그날 몇 번째인가
-        n = c.execute("SELECT count(*) FROM quote_handoff WHERE company_id=? AND receipt_no LIKE ?", (user.company, day + "%")).fetchone()[0]
-        c.execute("INSERT INTO quote_handoff(company_id,plant_code,approval_key,request_key,actor,selection_reason,content_hash,receipt_no) VALUES (?,?,?,?,?,?,?,?)",
-                  (user.company, user.plant, approval_key, pr_key(pr["id"]), user.login, reason, sent, f"{day}{n + 1:03d}"))
+        receipt = next_receipt(c, "quote_handoff", user.company, "QH")
+        c.execute("INSERT INTO quote_handoff(company_id,plant_code,approval_key,request_key,actor,note,content_hash,receipt_no) VALUES (?,?,?,?,?,?,?,?)",
+                  (user.company, user.plant, approval_key, pr_key(pr["id"]), user.login, note, sent, receipt))
         c.executemany("INSERT INTO quote_handoff_offer VALUES (?,?,?,?)", [(user.company, approval_key, oid, i) for i, oid in enumerate(wanted, 1)])
-        audit(c, user, "quote_handoff", approval_key, None, "received", f"{pr_key(pr['id'])} 추천 견적 {len(wanted)}건 수신")
+        audit(c, user, "quote_handoff", approval_key, None, "received", f"{pr_key(pr['id'])} 외부 견적 {len(wanted)}건 접수 {receipt}")
         return 201, handoff_view(c, user.company, approval_key, replay=False)
 
 
-def record_handoff_offers(c, user: User, pr: dict, offers: list) -> list[int]:
-    """Ven:Fit 이 보낸 견적 내용을 ERP 문서로 남긴다: 견적요청서 하나 + 공급사별 발송 건(sent) + 회신 견적. 회신 견적 ID 를 순서대로 돌려준다.
-    품목은 request_line(PR 줄 번호)으로 가리키고, 견적요청서 줄 번호도 같은 번호로 둔다. ERP 에 없는 공급사·품목은 400.
-    shortcut: 새 approval_key 로 다시 보내면 견적요청서가 하나 더 생긴다. 기존 발송 건에 revision 으로 쌓아야 하면 바꾼다."""
-    key = pr_key(pr["id"])
-    nos = sorted({int(ln.get("request_line", 0)) for off in offers for ln in off.get("lines", [])})
-    made = make_rfq(c, user, {"title": f"Ven:Fit 추천 견적 {key}", "due_at": f"{date.today()} 23:59",
-                              "lines": [{"request_key": key, "request_line": n, "line_no": n} for n in nos],
-                              "suppliers": [{"supplier": need(off, "supplier")[0], "contact": off.get("contact", "S1")} for off in offers]})
-    out = []
-    for off, doc in zip(offers, made["documents"]):
-        _sent(c, user, doc["order_id"], "Ven:Fit 으로 견적요청·회신")
-        out.append(record_offer(c, user, doc["order_id"], {**off, "lines": [{**ln, "order_line": ln.get("request_line")} for ln in off.get("lines", [])]}))
+def external_documents(c, company: str, request_key: str) -> dict:
+    """이 PR 로 외부에서 받은 견적이 있는 발송 건: 공급사 → 문서 ID. 취소·발주된 문서는 빼서, 그 공급사는 새 견적요청서로 받는다."""
+    out = {}
+    for r in rows(c.execute("SELECT DISTINCT h.partner_id, h.id FROM quote_handoff q JOIN quote_handoff_offer o ON o.company_id=q.company_id AND o.approval_key=q.approval_key "
+                            "JOIN vendor_offer v ON v.company_id=o.company_id AND v.id=CAST(o.native_offer_key AS INTEGER) "
+                            "JOIN purchase_order h ON h.company_id=v.company_id AND h.id=v.order_id "
+                            "WHERE q.company_id=? AND q.request_key=? AND h.state IN ('draft','sent') ORDER BY h.id", (company, request_key))):
+        out.setdefault(r["partner_id"], r["id"])
     return out
+
+
+def record_handoff_offers(c, user: User, pr: dict, offers: list) -> list[int]:
+    """외부에서 받은 견적 내용을 ERP 문서로 남기고 회신 견적 ID 를 보낸 순서대로 돌려준다.
+    이미 외부 견적이 있는 공급사는 그 발송 건에 revision 을 올리고, 처음인 공급사는 견적요청서 하나 + 공급사별 발송 건(sent)을 새로 만든다.
+    품목은 request_line(PR 줄 번호)으로 가리키고, 견적요청서 줄 번호도 같은 번호로 둔다. ERP 에 없는 공급사·품목은 400."""
+    key = pr_key(pr["id"])
+    suppliers = [need(off, "supplier")[0] for off in offers]
+    if len(set(suppliers)) != len(suppliers):
+        raise HttpError(400, "한 번에 같은 공급사 견적을 두 건 보낼 수 없습니다.")
+    docs = external_documents(c, user.company, key)
+    fresh = [off for off in offers if off["supplier"] not in docs]
+    if fresh:
+        nos = sorted({int(ln.get("request_line", 0)) for off in fresh for ln in off.get("lines", [])})
+        made = make_rfq(c, user, {"title": f"외부 소싱 견적 {key}", "due_at": f"{date.today()} 23:59",
+                                  "lines": [{"request_key": key, "request_line": n, "line_no": n} for n in nos],
+                                  "suppliers": [{"supplier": off["supplier"], "contact": off.get("contact", "S1")} for off in fresh]})
+        for off, doc in zip(fresh, made["documents"]):
+            _sent(c, user, doc["order_id"], "외부 소싱으로 견적요청·회신")
+            docs[off["supplier"]] = doc["order_id"]
+    return [record_offer(c, user, docs[off["supplier"]], {**off, "lines": [{**ln, "order_line": ln.get("request_line")} for ln in off.get("lines", [])]})
+            for off in offers]
 
 
 def handoff_view(c, company: str, approval_key: str, replay: bool) -> dict:
     h = one(c.execute("SELECT * FROM quote_handoff WHERE company_id=? AND approval_key=?", (company, approval_key)))
-    offers = rows(c.execute("SELECT native_offer_key, rank FROM quote_handoff_offer WHERE company_id=? AND approval_key=? ORDER BY rank", (company, approval_key)))
-    return {"receipt_no": h["receipt_no"], "approval_key": approval_key, "request_key": h["request_key"], "actor": h["actor"], "selection_reason": h["selection_reason"],
-            "received_at": h["created_at"], "replay": replay,
-            "offers": [{"rank": o["rank"], **offer_view(c, company, int(o["native_offer_key"]), pr_id(h["request_key"]))} for o in offers]}
+    offers = rows(c.execute("SELECT native_offer_key, seq FROM quote_handoff_offer WHERE company_id=? AND approval_key=? ORDER BY seq", (company, approval_key)))
+    return {"receipt_no": h["receipt_no"], "status": "received", "approval_key": approval_key, "request_key": h["request_key"], "actor": h["actor"],
+            "note": h["note"], "received_at": h["created_at"], "replay": replay,
+            "offers": [{"seq": o["seq"], **offer_view(c, company, int(o["native_offer_key"]), pr_id(h["request_key"]))} for o in offers]}
 
 
 @app.route("GET", "/quote-handoffs")
@@ -754,7 +794,64 @@ def list_handoffs(req):
         args: list = [user.company, user.plant]
         if req.query.get("request_key"):
             sql += " AND request_key=?"; args.append(req.query["request_key"].upper())
+        if req.query.get("approval_key"):
+            sql += " AND approval_key=?"; args.append(req.query["approval_key"])
         return [handoff_view(c, user.company, r["approval_key"], replay=False) for r in rows(c.execute(sql + " ORDER BY created_at", args))]
+
+
+# ---------- 업체 선정 결과 수신 (외부 연동 쓰기 지점 3) ----------
+@app.route("POST", "/quote-awards")
+def receive_award(req):
+    """견적 중 하나를 선정(Award)했다는 결과를 기록한다. S/4HANA 견적 비교에서 견적을 Awarded 로 바꾸는 자리이고,
+    발주는 만들지 않는다(구매 담당자가 이 결과를 보고 /purchase-orders/{id}/award 로 발주한다).
+    PR 하나에 선정 결과는 하나다. 같은 approval_key 로 같은 내용을 다시 보내면 처음 결과를, 다른 내용이거나 이미 다른 선정이 있으면 409."""
+    user = resolve_user(req)
+    require_role(user, "buyer")
+    data = req.json
+    key, approval_key, offer_id, reason = need(data, "request_key", "approval_key", "offer_id", "reason")
+    if not str(reason).strip():
+        raise HttpError(400, "선정 사유를 적어 주세요.")
+    with store.write() as c:
+        pr = load_pr(c, user, key)
+        sent = fingerprint([pr_key(pr["id"]), str(offer_id), reason])
+        prev = one(c.execute("SELECT * FROM quote_award WHERE company_id=? AND approval_key=?", (user.company, approval_key)))
+        if prev:
+            if prev["content_hash"] != sent:
+                raise HttpError(409, "같은 approval_key 로 다른 내용이 이미 전송되었습니다.")
+            return 200, award_view(c, user.company, approval_key, replay=True)
+        if pr["pa_001"] != "30":
+            raise HttpError(409, "2차 승인(구매팀)까지 끝난 요청만 업체를 선정할 수 있습니다.")
+        if one(c.execute("SELECT 1 FROM quote_award WHERE company_id=? AND request_key=?", (user.company, pr_key(pr["id"])))):
+            raise HttpError(409, "이 요청에는 이미 업체 선정이 기록되어 있습니다.")
+        ov = offer_of_request(c, user.company, offer_id, pr["id"])
+        if not ov:
+            raise HttpError(400, f"이 요청의 견적이 아닙니다: {offer_id}")
+        if not is_latest(c, user.company, ov):
+            raise HttpError(409, f"최신 견적이 아니거나 취소된 문서입니다: {offer_id}")
+        receipt = next_receipt(c, "quote_award", user.company, "QA")
+        c.execute("INSERT INTO quote_award(company_id,plant_code,approval_key,request_key,offer_id,actor,reason,content_hash,receipt_no) VALUES (?,?,?,?,?,?,?,?,?)",
+                  (user.company, user.plant, approval_key, pr_key(pr["id"]), ov["id"], user.login, reason, sent, receipt))
+        audit(c, user, "quote_award", approval_key, None, "awarded", f"{pr_key(pr['id'])} {ov['supplier']} 견적 선정 {receipt}")
+        return 201, award_view(c, user.company, approval_key, replay=False)
+
+
+def award_view(c, company: str, approval_key: str, replay: bool) -> dict:
+    a = one(c.execute("SELECT * FROM quote_award WHERE company_id=? AND approval_key=?", (company, approval_key)))
+    return {"receipt_no": a["receipt_no"], "status": "received", "approval_key": approval_key, "request_key": a["request_key"], "actor": a["actor"],
+            "reason": a["reason"], "received_at": a["created_at"], "replay": replay, "offer": offer_view(c, company, a["offer_id"], pr_id(a["request_key"]))}
+
+
+@app.route("GET", "/quote-awards")
+def list_awards(req):
+    user = resolve_user(req)
+    with store.read() as c:
+        sql = "SELECT approval_key FROM quote_award WHERE company_id=? AND plant_code=?"
+        args: list = [user.company, user.plant]
+        if req.query.get("request_key"):
+            sql += " AND request_key=?"; args.append(req.query["request_key"].upper())
+        if req.query.get("approval_key"):
+            sql += " AND approval_key=?"; args.append(req.query["approval_key"])
+        return [award_view(c, user.company, r["approval_key"], replay=False) for r in rows(c.execute(sql + " ORDER BY created_at", args))]
 
 
 # ---------- 발주 확정·취소 (ERP 구매 담당자의 일) ----------

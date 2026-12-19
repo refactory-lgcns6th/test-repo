@@ -3,6 +3,7 @@
 Ven:Fit 이 하는 일은 외부 API(gateway)로, ERP 담당자가 하는 일은 직원용 진입점(web)으로 부른다.
 """
 import unittest
+from urllib.parse import quote
 
 from tests.support import Client, eventually, start
 
@@ -51,12 +52,13 @@ class DodamFlowTest(unittest.TestCase):
         self.assertEqual(st, 409, "종결된 품의는 발주 불가")
 
     def test_3_flow_three_remainders(self):
-        # 벤핏이 보낸 추천 견적 접수 → 발주는 생기지 않음
-        body = {"handoff_key": "vf-1", "request_no": REQ, "selection_reason": "V100 납기 충족", "offers": [
-            {"rank": 1, "vendor_code": "V100", "vendor_name": "한맥위생", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 95000, "delivery_on": "2026-12-15"}]},
-            {"rank": 2, "vendor_code": "V200", "vendor_name": "청솔기계", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 93000, "delivery_on": "2026-12-21"}]}]}
+        # 외부에서 받은 거래처 견적 접수 → 발주는 생기지 않음
+        body = {"handoff_key": "vf-1", "request_no": REQ, "offers": [
+            {"vendor_code": "V100", "vendor_name": "한맥위생", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 95000, "delivery_on": "2026-12-15"}]},
+            {"vendor_code": "V200", "vendor_name": "청솔기계", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 93000, "delivery_on": "2026-12-21"}]}]}
         st, inbox = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)
-        self.assertEqual((st, len(inbox["offers"])), (201, 2), inbox)
+        self.assertEqual((st, len(inbox["offers"]), inbox["status"]), (201, 2, "received"), inbox)
+        self.assertEqual([(o["seq"], o["revision"]) for o in inbox["offers"]], [(1, 1), (2, 1)])
         self.assertRegex(inbox["receipt_no"], r"^QI\d{11}$", "ERP 가 매긴 접수번호(FR-15)")
         again = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)[1]
         self.assertEqual((again["replay"], again["receipt_no"]), (True, inbox["receipt_no"]), "재전송은 같은 접수번호")
@@ -66,6 +68,24 @@ class DodamFlowTest(unittest.TestCase):
         changed = {**body, "offers": [{**first, "lines": [{**first["lines"][0], "unit_price_minor": 90000}]}, body["offers"][1]]}
         self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", changed)[0], 409, "같은 키·같은 품의라도 단가가 다르면 거절")
         self.assertEqual(self.vf_buyer("GET", f"/purchase/sites/IC/purchase-orders?request_no={REQ}")[1], [])
+
+        # 같은 거래처의 재견적은 revision 2, 새 접수번호
+        st, second = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", {"handoff_key": "vf-2", "request_no": REQ, "note": "V100 단가 조정", "offers": [
+            {"vendor_code": "V100", "vendor_name": "한맥위생", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 91000, "delivery_on": "2026-12-15"}]}]})
+        self.assertEqual((st, second["offers"][0]["revision"], second["note"]), (201, 2, "V100 단가 조정"), second)
+        self.assertNotEqual(second["receipt_no"], inbox["receipt_no"])
+
+        # 업체선정 결과: 접수한 거래처만, 품의 하나에 하나, 발주는 생기지 않음
+        award = {"award_key": "aw-1", "request_no": REQ, "vendor_code": "V100", "reason": "납기 충족, 조정 단가 최저"}
+        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", {**award, "vendor_code": "V300"})[0], 400, "견적 없는 거래처")
+        st, aw = self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", award)
+        self.assertEqual((st, aw["quote_receipt_no"]), (201, second["receipt_no"]), "그 거래처의 마지막 견적")
+        self.assertRegex(aw["receipt_no"], r"^QA\d{11}$")
+        self.assertTrue(self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", award)[1]["replay"])
+        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", {**award, "award_key": "aw-2"})[0], 409, "선정은 하나")
+        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", {**body, "handoff_key": "vf-3"})[0], 409, "선정 뒤에는 견적을 더 받지 않는다")
+        self.assertEqual([a["receipt_no"] for a in self.vf_buyer("GET", f"/purchase/sites/IC/quote-awards?request_no={REQ}")[1]], [aw["receipt_no"]])
+        self.assertEqual(self.vf_buyer("GET", f"/purchase/sites/IC/purchase-orders?request_no={REQ}")[1], [], "선정만 기록, 발주 없음")
 
         # 단가 출처 규칙
         def po(lines, vendor="V100"):
@@ -144,6 +164,9 @@ class DodamFlowTest(unittest.TestCase):
         st, items = self.vf_buyer("GET", "/master/sites/IC/items")
         pack = {i["item_code"]: (i["pack_uom_code"], i["pack_qty_milli"]) for i in items}
         self.assertEqual((st, pack["FG-50"], pack["SV-50"]), (200, ("BX", 50000), (None, None)), "입수량 50, 포장 정보 없으면 낱개")
+        found = self.vf_buyer("GET", "/master/sites/IC/items?q=" + quote("클램프 SUS304"))[1]
+        self.assertEqual([i["item_code"] for i in found], ["CL-50"], "품목명·규격으로 찾기(낱말 모두 포함)")
+        self.assertEqual(self.vf_buyer("GET", "/master/sites/IC/items?q=" + quote("없는품목"))[1], [])
         use = {v["vendor_code"]: v["use_yn"] for v in self.vf_buyer("GET", "/master/sites/IC/vendors")[1]}
         self.assertEqual((use["V100"], use["V470"]), ("Y", "N"), "거래를 멈춘 거래처도 목록에 남고 사용여부로 구분")
         rows = lambda item: [(h["order_no"], h["ordered"], h["received"], h["last_received_at"])
