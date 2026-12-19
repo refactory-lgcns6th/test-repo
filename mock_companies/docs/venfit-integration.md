@@ -2,6 +2,8 @@
 
 벤핏 팀이 두 mock 회사에 어댑터를 붙일 때 보는 표입니다. 두 회사는 일부러 API 모양이 다릅니다. 벤핏 쪽 어댑터가 회사마다 다른 모양을 같은 내부 형식으로 바꾸는 구조를 전제로 합니다.
 
+> **2026-12-19 VDF 구조 변경.** VDF를 실제 ERP(Odoo 18 구매 + OCA purchase_request) 구조로 고쳤습니다. ERP를 고치기 위한 변경이고 Ven:Fit 연동 설계는 바꾸지 않았습니다. 이런 ERP와 연동하는 것은 Ven:Fit 어댑터의 책임입니다. VDF 쪽 경로·필드는 **[VDF 어댑터용 API](vdf-adapter-api.md)가 기준**이고, 이 문서의 VDF 열은 그 요약입니다. 아래 2026-12-07·12-08 절의 VDF 내용 중 `quote-handoffs`, `offers`, `award`, `status.code`, `approvals`, `rfqs`는 없어졌습니다.
+
 ## 접속 정보
 
 아래 예시 값(`C01/IC/park`, `E2001`, `PR-1042` 등)은 **시연 데이터**입니다. 시연 데이터는 `python -B run.py --reset --demo`나 compose의 `MOCK_ERP_DEMO=1`로 넣습니다. 그냥 띄우면 회사와 관리자 계정만 있는 빈 ERP이고, 사용자·품목·거래처는 고객사 관리자가 등록합니다. 계약(주소, 헤더, 요청·응답 모양)은 어느 쪽이든 같습니다. `run.py`, `docker compose`, kind(`deploy/local-up.ps1`) 어느 것으로 띄워도 주소가 같습니다.
@@ -9,16 +11,14 @@
 | 항목 | VDF디스플레이 (B형) | 도담푸드 (K-ERP형) |
 | --- | --- | --- |
 | 기본 주소 | `http://127.0.0.1:8101/api` | `http://127.0.0.1:8201/erp` |
-| 회사 인증 | `X-Api-Key: vdf-demo-key` | `Authorization: Bearer dodam-demo-token` |
-| 사용자 식별 | `X-Erp-User: C01/IC/park` (회사/사업장/로그인) | `X-Emp-No: E2001` (사번), 사업장은 경로 `/sites/IC` |
+| 회사 인증 | 직원별 `X-Api-Key` (시연 `vdf-demo-<로그인>`) | `Authorization: Bearer dodam-demo-token` |
+| 사용자 식별 | 키 주인이 곧 사용자 (`X-Erp-User`는 무시) | `X-Emp-No: E2001` (사번), 사업장은 경로 `/sites/IC` |
 | 권한 모델 | 역할 3종 (requester · buyer · approver) + 회사·사업장 범위 | 사번 × 사업장 × 메뉴 × 행위 |
 | 범위 밖 문서 | `404` (존재 여부도 숨김) | 권한 없으면 `403`, 문서 없으면 `404` |
 | 요청 키 | `PR-1042` (숫자 ID에 접두어) | `QP20261201001` (품의번호) |
-| 요청 상태 | `status.code` 10 등록 → 20 1차 승인(팀장) → 30 2차 승인(구매팀). 코드는 그대로이고 이름만 바뀌었습니다(2026-12-07) | `approval_state` draft → submitted → approved / rejected, 종결은 `closed` 따로 |
+| 요청 상태 | `state.code` draft → to_approve(단계 승인 두 개: 팀장 → 구매팀) → approved → done, 반려 rejected | `approval_state` draft → submitted → approved / rejected, 종결은 `closed` 따로 |
 
-**외부 API는 아래 대응표의 경로만 엽니다.** 그 밖의 경로(1차·2차 승인, 견적요청서(`/rfqs`)·작성 정책(`/rfq-policy`)·첨부 내려받기(`/attachments`), 회신 견적 등록, 발주 확정·취소, 발주 등록, 입고 등)는 Ven:Fit 외부 API에서 `404`입니다. 그런 업무는 회사 직원이 직원용 진입점(VDF 8100, 도담 8200)으로 합니다. 허용 목록은 `vdf/gateway/app.py`, `dodam/gateway/app.py`의 `VENFIT_ROUTES`에 있습니다.
-
-VDF 메일은 견적요청(RFQ) 메일만 만들 수 있습니다. 발주서 메일은 ERP 구매 담당자가 보내는 것이라 외부 API에서 만들기(`POST /mail/documents`에 `template: "PO"`), 승인, 발송 모두 `403`입니다. 이 경로의 기존 호출(`template` 없이 `order_id`만)은 그대로 RFQ 메일입니다.
+**VDF는 경로 허용 목록이 없습니다.** 키 주인 직원의 역할만큼 됩니다(Odoo 외부 API와 같음). 구매 담당자 키면 RFQ 작성·회신 입력·비교·발주 확정까지, 요청자 키면 구매요청 등록·승인 요청까지입니다. 도담은 예전처럼 `dodam/gateway/app.py`의 `VENFIT_ROUTES`에 있는 경로만 엽니다.
 
 ## 수행계획서 v1.0 시나리오와 대응
 
@@ -32,13 +32,13 @@ VDF 메일은 견적요청(RFQ) 메일만 만들 수 있습니다. 발주서 메
 | **시나리오 02 PR 등록** (FR-02, 쓰기 ①) | `POST /purchase/purchase-requests` 요청자 계정으로. 요청 키 `external_id` | `POST /purchase/sites/IC/approval-requests` 요청자 사번으로 (`submit: true`면 상신까지). 요청 키 `interface_key` |
 | 요청 목록·상세, 품목별 잔량 | `GET /purchase/purchase-requests[/{key}]` → `lines[].requested/ordered/remaining`. 요청 키로 찾기 `?external_id=` | `GET /purchase/sites/IC/approval-requests[/{no}]` → `lines[].requested/ordered/remaining`. 연계 키로 찾기 `?interface_key=` |
 | 견적요청 메일 | 회사 메일 서비스 사용 가능: `POST /mail/documents` → `GET /mail/documents/{id}` → `approve` → `dispatch` (초안 수정 `PUT`은 직원용에서만) | 회사 ERP에 메일 기능 없음 (벤핏 쪽에서 처리) |
-| 추천 견적에 넣을 견적 ID | `GET /purchase/purchase-requests/{key}/offers` (회신 견적 비교, `offer_ids`로 보낼 때만) | (견적 내용 자체를 보내므로 필요 없음) |
-| **시나리오 07 견적정보 전송** (FR-15, 쓰기 ②) | `POST /purchase/quote-handoffs`: 견적 내용(`offers`) 또는 ERP에 등록된 견적 ID(`offer_ids`) 중 하나를 순위대로 | `POST /purchase/sites/IC/quote-inbox` (견적 내용 자체를 순위대로) |
-| 발주 결과 조회 | `GET /purchase/purchase-requests/{key}`의 `documents[].state == purchase` | `GET /purchase/sites/IC/purchase-orders?request_no=` |
-| PR 상신 | (등록 즉시 `10 등록`) | `POST /purchase/sites/IC/approval-requests/{no}/submit` |
-| 보낸 추천 견적·ERP 접수번호 조회 | `GET /purchase/quote-handoffs?request_key=` → `receipt_no` | `GET /purchase/sites/IC/quote-inbox?request_no=` → `receipt_no` |
+| 공급사 회신 입력·비교 | 회신은 공급사별 RFQ 행에 `PUT /purchase/purchase-orders/{id}`, 비교 `GET /purchase/purchase-orders/{id}/compare` | (견적 내용 자체를 보내므로 필요 없음) |
+| **시나리오 07 견적정보 전송** (FR-15, 쓰기 ②) | 별도 수신함 없음. 회신을 RFQ에 적고 추천 품목을 `POST /purchase/purchase-orders/{id}/lines/{n}/choose`로 고릅니다. 확정은 `POST .../confirm` | `POST /purchase/sites/IC/quote-inbox` (견적 내용 자체를 순위대로) |
+| 발주 결과 조회 | `GET /purchase/purchase-requests/{key}`의 `documents[].state`가 `to approve`·`purchase`·`done` | `GET /purchase/sites/IC/purchase-orders?request_no=` |
+| PR 상신 | `POST /purchase/purchase-requests/{key}/request-approval` | `POST /purchase/sites/IC/approval-requests/{no}/submit` |
+| 보낸 추천 견적·ERP 접수번호 조회 | (없음, RFQ 문서 이름 `P00073`과 `alternative_group`이 그 역할) | `GET /purchase/sites/IC/quote-inbox?request_no=` → `receipt_no` |
 
-두 회사 모두 추천 견적을 받아도 **발주는 만들지 않습니다.** 발주는 각 회사 ERP에서 구매 담당자가 확정합니다.
+도담은 추천 견적을 받아도 **발주를 만들지 않습니다.** VDF는 `choose`까지는 발주가 아니고, `confirm`을 불러야 발주가 됩니다(금액 기준 이상이면 구매팀 승인 대기). 발주는 각 회사 ERP에서 구매 담당자가 확정합니다.
 
 ## 2026-12-07에 더한 선택 필드
 

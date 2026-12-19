@@ -95,9 +95,10 @@ class VdfMasterTest(unittest.TestCase):
                           X_Api_Key=jung)
         self.assertEqual(st, 201, pr)
         key = pr["request_key"]
-        self.assertEqual(self.web("POST", f"/purchase/purchase-requests/{key}/review", {}, X_Erp_User="C01/GS/ko")[0], 200, "1차 승인: 보전팀 팀장")
-        st, pr = self.web("POST", f"/purchase/purchase-requests/{key}/approve", {}, X_Erp_User="C01/GS/oh")
-        self.assertEqual((st, pr["status"]["code"], pr["lines"][0]["uom_label"]), (200, "30", "세트"))
+        self.assertEqual(self.api("POST", f"/purchase/purchase-requests/{key}/request-approval", {}, X_Api_Key=jung)[0], 200)
+        self.assertEqual(self.web("POST", f"/purchase/purchase-requests/{key}/validate", {}, X_Erp_User="C01/GS/ko")[0], 200, "1단계: 보전팀 팀장")
+        st, pr = self.web("POST", f"/purchase/purchase-requests/{key}/validate", {}, X_Erp_User="C01/GS/oh")
+        self.assertEqual((st, pr["state"]["code"], pr["lines"][0]["uom_label"]), (200, "approved", "세트"))
         st, prices = self.api("GET", "/master/prices?item=PUMP-50", X_Api_Key=yoon)
         self.assertEqual([p["supplier"] for p in prices], ["V09"])
 

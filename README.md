@@ -60,7 +60,8 @@
 ## 무엇을 만들었나
 
 - **Ven:Fit이 붙을 고객사 ERP를 진짜처럼.** VDF(Odoo 18형)과 도담(K-ERP형)은 서로 모르는 두 회사입니다. DB, Kafka, 네트워크, 인증이 모두 따로이고, 직원 화면은 실제 ERP 화면 배치를 따릅니다.
-- **Ven:Fit 전용 외부 API 하나.** 회사마다 gateway가 허용 목록에 있는 경로만 엽니다. Ven:Fit이 쓰는 곳은 **PR 등록**과 **추천 견적 전송** 두 곳뿐이고, 승인·발주 확정·입고는 회사 직원이 합니다. 응답을 못 받고 다시 보내도 요청 키로 한 번만 처리되고, VDF는 견적 내용을 받아 회신 견적으로 기록합니다(수행계획서 v1.0, 실제 ERP 방식 기준).
+- **회사마다 외부 API 하나.** VDF는 Odoo처럼 직원별 API 키로 들어와 그 직원 역할만큼 합니다(경로 허용 목록 없음). 도담은 gateway가 허용 목록에 있는 경로만 엽니다. 응답을 못 받고 다시 보내도 요청 키로 한 번만 처리됩니다.
+- **ERP는 실제 ERP 구조로.** VDF는 2026-12-19에 Odoo 18 구매 + OCA purchase_request 구조로 고쳤습니다(단계 승인, 공급사별 RFQ와 대안, RFQ 행에 회신, 금액 기준 발주 승인, 잠금). ERP를 고치기 위한 변경이고 Ven:Fit 연동 설계는 바꾸지 않았습니다. 이런 ERP와 붙는 것은 Ven:Fit 어댑터의 책임이고, 어댑터가 부를 API는 [VDF 어댑터용 API](mock_companies/docs/vdf-adapter-api.md)에 있습니다.
 - **마이크로서비스와 이벤트.** 서비스 10개(회사마다 기준정보·구매·메일/입고·gateway·web)가 각자 DB를 갖고, 조회는 내부 API로, 상태 변화는 트랜잭셔널 아웃박스를 거친 Kafka 이벤트로 알립니다. 같은 이벤트가 두 번 와도 한 번만 반영합니다.
 - **GitOps 배포.** kind 클러스터에 Argo CD가 회사별 네임스페이스로 배포하고, NetworkPolicy로 회사끼리 막습니다. 로컬에서는 `pip install` 없이 표준 라이브러리만으로 같은 주소에 뜹니다.
 - **업무 규칙은 서버가 지킵니다.** 잔량 초과 발주, 입고된 발주의 취소(이중 구매), 재고 중복 반영, 수정 전 견적으로 발주, 다른 사업장 권한 부여 같은 실수를 막고, 각각 자동 테스트로 재현합니다.
@@ -76,7 +77,7 @@
 | <img src="docs/images/vdf/g01-pr-list.png" alt="VDF 구매요청 목록"> | <img src="docs/images/vdf/g06-rfq-compose.png" alt="VDF 견적요청 메일 작성"> |
 | 구매요청 목록과 상세 (상태 바, 잔량) | 견적요청 메일 작성 |
 | <img src="docs/images/vdf/g04-pr-venfit.png" alt="VDF Ven:Fit 추천"> | <img src="docs/images/vdf/g07-po-award.png" alt="VDF 회신 견적으로 발주"> |
-| Ven:Fit이 보낸 추천 견적 (1·2순위) | 회신 견적으로 부분 발주, 합계 792,000원 |
+| Ven:Fit이 보낸 추천 견적 (1·2순위, 2026-12-19 구조 변경 전 화면) | 회신 견적으로 부분 발주, 합계 792,000원 (구조 변경 전 화면) |
 
 </details>
 
@@ -127,7 +128,7 @@
 flowchart LR
   VF["Ven:Fit<br/>(이 저장소 밖)"]
   subgraph G["VDF디스플레이"]
-    GG["gateway :8101<br/>Ven:Fit 허용 경로만"] --> GS["기준정보 · 구매 · 메일"]
+    GG["gateway :8101<br/>직원 API 키"] --> GS["기준정보 · 구매 · 메일"]
     GW["web :8100<br/>직원 화면"] --> GS
     GS -. 상태 변화 .- GK[("Kafka")]
   end
@@ -174,6 +175,7 @@ Python 3.11 이상만 있으면 됩니다. 저장소 루트에서 실행합니�
 | --- | --- |
 | [mock_companies/README.md](mock_companies/README.md) | mock ERP 전체 설명: 기준정보, 직원 화면, 구조, Kafka 이벤트, 회사별 API |
 | [mock_companies/docs/venfit-integration.md](mock_companies/docs/venfit-integration.md) | Ven:Fit 연결 대응표 |
+| [mock_companies/docs/vdf-adapter-api.md](mock_companies/docs/vdf-adapter-api.md) | VDF 어댑터용 API (2026-12-19 구조 기준) |
 | [ERP_first/README.md](ERP_first/README.md) · [SYSTEM_FLOW.md](ERP_first/SYSTEM_FLOW.md) | 기존 시연 ERP의 실행, 데이터 구조, 화면·버튼별 API |
 | [ERP_second/README.md](ERP_second/README.md) · [MANUAL.md](ERP_second/MANUAL.md) | 나루결 ERP 실행과 인수인계 |
 | [docs/README.md](docs/README.md) | docs 폴더 안내 (매뉴얼, 이미지, 법령 원문) |

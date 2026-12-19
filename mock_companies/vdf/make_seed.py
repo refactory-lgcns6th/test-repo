@@ -1,6 +1,6 @@
 """VDF디스플레이 시연 데이터 생성기: vdf/master·purchase·mail 의 seed.sql 을 새로 쓴다.
 실행(mock_companies 에서): python -B -m vdf.make_seed   → 같은 결과가 나온다(난수 씨앗 고정). 고친 뒤에는 테스트를 돌린다.
-고정값(테스트·Ven:Fit 계약): PR-1042(MAT-100101 10 + MAT-100102 20, V01·V02 단가), PR-1043·RFQ-20261207-001(V14·V16·V07 draft),
+고정값(테스트): PR-1042(MAT-100101 10 + MAT-100102 20, V01·V02 단가, 팀장 승인 대기), PR-1043·RFQ 묶음 P00001(문서 1~3, V14·V16·V07 draft),
 V12 MAT-100142 6EA 98,000원 납기 2026-11-25 확정 발주, 계정(kim·park·choi·jung·…), 거래처 코드 V01~.
 """
 import hashlib
@@ -240,6 +240,11 @@ PRS = [
     (1041, "2026-11-30", "PT", "lim", "ZCON", "모듈 라인 IPA 보충", "모듈 라인 세정용 IPA 보충", [("MAT-300101", 10, "")], "10"),
 ]
 DEPT_OF = {(m[0], m[1]): m[2] for m in MEMBERS}
+PDEPT = {p[0]: p[3] for p in PLANTS}
+PDEPT["AS"] = "P100"
+TIER = ((1, "요청 부서 팀장 승인"), (2, "구매팀 승인"))
+LIMIT = 5000000  # 회사 구매 설정의 주문 승인 기준(세금 포함). bootstrap 의 purchase_setting 기본값과 같게
+LOCK_BEFORE = "2026-11-20"  # 납기가 모두 이 날 전인 발주는 입고 끝나 잠금(done)
 
 
 def at(d, hm):
@@ -248,135 +253,167 @@ def at(d, hm):
 
 class Book:
     def __init__(self):
-        self.pr, self.prl, self.audit, self.rfq, self.rfql, self.po, self.pol, self.off, self.offl, self.award = ([] for _ in range(10))
-        self.mail, self.deliv, self.att = [], [], []
-        self.rfq_id = self.po_id = self.off_id = self.mail_id = 0
-        self.rfq_day = {}
+        self.pr, self.prl, self.tier, self.po, self.pol, self.mail, self.deliv = ([] for _ in range(7))
+        self.po_id = self.mail_id = 0
         self.events = []  # (시각, 행) audit 정렬용
 
     def ev(self, when, plant, actor, entity, record, before, after, reason):
         self.events.append((when, ("C01", plant, actor, entity, record, before, after, reason, when)))
 
+    def doc(self, oid):
+        return next(o for o in self.po if o["id"] == oid)
+
+    def lines(self, oid):
+        return [ln for ln in self.pol if ln["order"] == oid]
+
 
 B = Book()
-B.po_id = 3  # 1~3 은 RFQ-20261207-001 의 발송 건(테스트·매뉴얼이 order_id 1 을 쓴다)
+B.po_id = 3  # 1~3 은 PR-1043 RFQ 묶음 P00001~P00003 (테스트·매뉴얼이 order_id 1 을 쓴다)
 
 
-def add_pr(pid, on, plant, who, dtype, title, reason, lines, state, need_days=None, extra=None):
-    dept = DEPT_OF[(plant, who)]
-    need = (D(on) + timedelta(days=need_days or rng.choice([14, 17, 21, 24]))).isoformat()
-    pdept = "P100" if plant == "AS" else "PUR"
-    B.pr.append((pid, "C01", plant, who, on, need, reason, title, dept, pdept, (extra or {}).get("remark", ""), state, dtype))
-    for n, (code, qty_, equip) in enumerate(lines, 1):
-        B.prl.append(("C01", pid, n, code, "", "", ITEM[code][3], qty_ * 1000, None, equip, ""))
+def add_pr(pid, on, plant, who, dtype, title, reason, lines, state, need=None, remark="", times=None):
+    """state: tier1(팀장 승인 대기), tier2(구매팀 승인 대기), approved. lines = [(line_no, 자재|None, 품목명, 규격, 단위, 수량, 납기, 설비, 비고)]"""
+    dept, pdept = DEPT_OF[(plant, who)], PDEPT[plant]
+    need = need or (D(on) + timedelta(days=rng.choice([14, 17, 21, 24]))).isoformat()
+    B.pr.append({"row": [pid, "C01", plant, who, on, need, reason, title, dept, pdept, remark, dtype], "state": "to_approve" if state != "approved" else "approved"})
+    for n, code, nm, spec, uom, qty_, nb, equip, note in lines:
+        B.prl.append(("C01", pid, n, code, nm, spec, uom, qty_ * 1000, nb, equip, note))
     t = D(on)
-    B.ev(at(on, f"09:{10 + pid % 40:02d}"), plant, who, "purchase_request", f"PR-{pid}", None, "10", "구매요청 등록")
-    if state in ("20", "30"):
-        B.ev(at(t + timedelta(days=1), "10:20"), plant, LEAD[(plant, dept)], "purchase_request", f"PR-{pid}", "10", "20", "요청 내용 확인, 승인합니다.")
-    if state == "30":
-        B.ev(at(t + timedelta(days=2), "15:10"), plant, SECOND[plant], "purchase_request", f"PR-{pid}", "20", "30", "구매 진행 가능")
+    t0, t1, t2 = times or (at(on, f"09:{10 + pid % 40:02d}"), at(t + timedelta(days=1), "10:20"), at(t + timedelta(days=2), "15:10"))
+    key = f"PR-{pid}"
+    B.ev(t0, plant, who, "purchase_request", key, None, "draft", "구매요청 작성")
+    B.ev(t0[:-5] + f"{int(t0[-5:-3]) + 1:02d}:00", plant, who, "purchase_request", key, "draft", "to_approve", "승인 요청")
+    lead, second = LEAD[(plant, dept)], SECOND[plant]
+    r1 = ("approved", lead, t1, "요청 내용 확인, 승인합니다.") if state in ("tier2", "approved") else ("pending", None, None, "")
+    r2 = ("approved", second, t2, "구매 진행 가능") if state == "approved" else ("pending" if state == "tier2" else "waiting", None, None, "")
+    for (seq, name), d, (st, by, when, comment) in zip(TIER, (dept, pdept), (r1, r2)):
+        B.tier.append(("C01", pid, seq, name, d, st, by, when, comment))
+    if r1[0] == "approved":
+        B.ev(t1, plant, lead, "purchase_request", key, "to_approve", "to_approve", f"요청 부서 팀장 승인: {r1[3]}")
+    if r2[0] == "approved":
+        B.ev(t2, plant, second, "purchase_request", key, "to_approve", "approved", f"구매팀 승인: {r2[3]}")
     return need
 
 
-def new_rfq(plant, on, buyer, title, lines):
-    """lines = [(pr_id, pr_line, code, qty, need)] → rfq id"""
-    B.rfq_id += 1
-    k = B.rfq_day[on] = B.rfq_day.get(on, 0) + 1
-    name = f"RFQ-{on.replace('-', '')}-{k:03d}"
-    due = (D(on) + timedelta(days=3)).isoformat()
-    B.rfq.append((B.rfq_id, "C01", plant, name, "STANDARD", title, 0, on, buyer, f"구매팀 {NAME[(plant, buyer)]}", f"{due} 18:00", "KRW",
-                  "납품 및 검수 완료 후 30일", 30, "", 1, ""))
-    for n, (pid, pl, code, qty_, need) in enumerate(lines, 1):
-        it = ITEM[code]
-        B.rfql.append(("C01", B.rfq_id, n * 10, pid, pl, code, it[1], it[2], qty_ * 1000, it[3], need, SHIP[plant], 1))
-    B.ev(at(on, "11:00"), plant, buyer, "rfq", str(B.rfq_id), None, "created", "견적요청서 작성 (일반 물품 견적)")
-    return B.rfq_id, name, due, lines
+def item_lines(pid, items, need):
+    return [(n, code, "", "", ITEM[code][3], qty_, None, equip, "") for n, (code, qty_, equip) in enumerate(items, 1)]
 
 
-def new_doc(rid, name, plant, vendor, lines, on, buyer):
-    B.po_id += 1
-    B.po.append([B.po_id, "C01", f"{name}-{vendor}", rid, name, vendor, "S1", plant, "KRW", SHIP[plant], "draft", None])
-    for n, (pid, pl, code, qty_, need) in enumerate(lines, 1):
-        B.pol.append(["C01", B.po_id, n * 10, pid, pl, code, ITEM[code][3], qty_ * 1000, None, None, None])
-    B.ev(at(on, "11:05"), plant, buyer, "purchase_order", str(B.po_id), None, "draft", f"{name} 발송 건 생성 ({vendor})")
-    return B.po_id
+def new_group(plant, on, buyer, title, lines, vendors, due=None, remark="", hm="11:00"):
+    """같은 요구를 공급사마다 RFQ 한 장씩 만든다(첫 장의 이름이 대안 묶음 이름). lines = [(pr, pr_line, line_no, 자재, 품목명, 규격, 모델, 수량, 납기)]"""
+    due = due or f"{(D(on) + timedelta(days=3)).isoformat()} 18:00"
+    docs, group = [], None
+    for vendor in vendors:
+        B.po_id += 1
+        oid, name = B.po_id, f"P{B.po_id:05d}"
+        group = group or name
+        B.po.append({"id": oid, "name": name, "group": group, "vendor": vendor, "plant": plant, "state": "draft", "confirmed_at": None, "approved_by": None,
+                     "buyer": buyer, "on": on, "title": title, "contact": f"구매팀 {NAME[(plant, buyer)]}", "due": due, "remark": remark,
+                     "ref": None, "valid_till": None, "pay": "", "ship": 0, "replied_at": None})
+        for pid, pl, no, code, nm, spec, model, qty_, need in lines:
+            B.pol.append({"order": oid, "no": no, "pid": pid, "pl": pl, "code": code, "name": nm or ITEM[code][1], "spec": spec or ITEM[code][2], "model": model,
+                          "uom": ITEM[code][3] if code else "EA", "req": qty_ * 1000, "need": need, "qty": qty_ * 1000, "unit": None, "tax": None, "due": None})
+        reason = f"RFQ 작성 (일반 물품 견적, {vendor})" if not docs else f"{group}의 대안 RFQ 작성 ({vendor})"
+        B.ev(at(on, hm[:3] + f"{int(hm[3:]) + len(docs):02d}"), plant, buyer, "purchase_order", str(oid), None, "draft", reason)
+        docs.append(oid)
+    return docs
 
 
-def rfq_body(rid):
-    r = next(x for x in B.rfq if x[0] == rid)
-    out = [f"견적요청서 {r[3]} (일반 물품 견적)", f"제목: {r[5]}", f"구매기업: VDF디스플레이 / 구매 담당자: {r[9]}",
-           f"요청일: {r[7]} / 견적 제출 기한: {r[10]}", f"통화: KRW / 지급 조건: {r[12]}", "요구 견적 유효기간: 견적 제출일로부터 30일 이상",
+def rfq_body(o):
+    out = [f"견적요청서 {o['name']} (일반 물품 견적)", f"제목: {o['title']}", f"구매기업: VDF디스플레이 / 구매 담당자: {o['contact']}",
+           f"요청일: {o['on']} / 견적 제출 기한: {o['due']}", "통화: KRW / 지급 조건: 납품 및 검수 완료 후 30일", "요구 견적 유효기간: 견적 제출일로부터 30일 이상",
            "부분 견적: 허용", "", "[구매 요청 품목]"]
-    for ln in (x for x in B.rfql if x[1] == rid):
-        out.append(" / ".join([f"{ln[2]}. {ln[6]}", ln[7], f"{ln[8] // 1000} {ln[9]}", f"요구 납기 {ln[10]}", f"납품 장소 {ln[11]}", "대체품 허용"]))
-    out += ["", "[회신 항목] 품목마다 적어 주세요. 공급하지 않는 품목은 비워 두시면 됩니다.", ", ".join(policy.COMMON_RESPONSE), "", "본 견적요청은 발주를 보장하지 않습니다."]
-    return "\n".join(out)
+    for ln in B.lines(o["id"]):
+        out.append(" / ".join([f"{ln['no']}. {ln['name']}", ln["spec"], *([f"모델 {ln['model']}"] if ln["model"] else []), f"{ln['req'] // 1000} {ln['uom']}",
+                               f"요구 납기 {ln['need']}", f"납품 장소 {SHIP[o['plant']]}", "대체품 허용"]))
+    out += ["", "[회신 항목] 품목마다 적어 주세요. 공급하지 않는 품목은 비워 두시면 됩니다.", ", ".join(policy.COMMON_RESPONSE)]
+    if o["remark"]:
+        out += ["", "[기타 견적 조건]"] + [f"- {x}" for x in o["remark"].splitlines()]
+    return "\n".join(out + ["", "본 견적요청은 발주를 보장하지 않습니다."])
 
 
-def mail(oid, plant, buyer, template, when, state):
-    o = next(x for x in B.po if x[0] == oid)
+def mail(oid, buyer, template, when, state):
+    o = B.doc(oid)
     B.mail_id += 1
-    vendor = o[5]
+    vendor, plant = o["vendor"], o["plant"]
     if template == "RFQ":
-        subject, body = f"[VDF디스플레이] 견적 요청 {o[2]}", f"{SUP[vendor]} 담당자님께,\n\n아래와 같이 견적을 요청드립니다.\n\n{rfq_body(o[3])}\n\nVDF디스플레이 구매팀 드림"
+        subject, body = f"[VDF디스플레이] 견적 요청 {o['name']}", f"{SUP[vendor]} 담당자님께,\n\n아래와 같이 견적을 요청드립니다.\n\n{rfq_body(o)}\n\nVDF디스플레이 구매팀 드림"
     else:
-        lines = "\n".join(f"- {l[5]} {l[7] // 1000}{l[6]} × {l[8]:,}원, 납기 {l[10]}" for l in B.pol if l[1] == oid and l[7] > 0)
-        subject = f"[VDF디스플레이] 발주서 {o[2]}"
+        lines = "\n".join(f"- {l['code']} {l['qty'] // 1000}{l['uom']} × {l['unit']:,}원, 납기 {l['due']}" for l in B.lines(oid) if l["qty"] > 0)
+        subject = f"[VDF디스플레이] 발주서 {o['name']}"
         body = f"{SUP[vendor]} 담당자님께,\n\n아래와 같이 발주합니다. 납기 안에 납품해 주시고, 일정이 바뀌면 회신 부탁드립니다.\n\n{lines}\n\n납품 장소: {SHIP[plant]}\nVDF디스플레이 구매팀 드림"
     to = EMAIL.get(vendor, f"sales@{vendor.lower()}.example")
-    B.mail.append(("C01", B.mail_id, oid, buyer, plant, template, subject, body, None, to, 1, state))
+    B.mail.append(["C01", B.mail_id, oid, buyer, plant, template, subject, body, None, to, 1, state])
     B.deliv.append(("C01", B.mail_id, to, f"seed-{template.lower()}-{B.mail_id}", 1, "accepted", when))
-    if template == "RFQ":
-        o[10] = "sent"
-        B.ev(when, plant, buyer, "purchase_order", str(oid), "draft", "sent", f"견적요청 메일 {B.mail_id} 발송")
+    if template == "RFQ" and o["state"] == "draft":
+        o["state"] = "sent"
+        B.ev(when, plant, buyer, "purchase_order", str(oid), "draft", "sent", f"RFQ 메일 {B.mail_id} 발송")
 
 
-def place(oid, prices, when, plant, buyer, reason, award_offer=None):
-    o = next(x for x in B.po if x[0] == oid)
-    for l in (x for x in B.pol if x[1] == oid):
-        if l[2] in prices:
-            qty_, unit, due = prices[l[2]]
-            l[7], l[8], l[9], l[10] = qty_, unit, 1000, due
+def gross(oid):
+    total = 0
+    for l in B.lines(oid):
+        if l["qty"] and l["unit"] is not None:
+            net = (l["qty"] * l["unit"] + 500) // 1000
+            total += net + (net * l["tax"] + 5000) // 10000
+    return total
+
+
+def place(oid, prices, when, buyer, reason):
+    """발주 확정. prices = {line_no: (수량, 단가, 납기)}, 없는 행은 수량 0. 기준 금액 이상이면 구매팀 승인(to approve → purchase)."""
+    o = B.doc(oid)
+    for l in B.lines(oid):
+        if l["no"] in prices:
+            l["qty"], l["unit"], l["due"] = prices[l["no"]]
+            l["tax"] = 1000
         else:
-            l[7] = 0
-    before = o[10]
-    o[10], o[11] = "purchase", when
-    if award_offer:
-        B.award.append(("C01", oid, award_offer, buyer, when))
-    B.ev(when, plant, buyer, "purchase_order", str(oid), before, "purchase", reason)
+            l["qty"] = 0
+    before, g = o["state"], gross(oid)
+    if g >= LIMIT:
+        B.ev(when, o["plant"], buyer, "purchase_order", str(oid), before, "to approve", f"{reason} ({g:,}원), {LIMIT:,}원 이상이라 구매팀 승인 대기")
+        later = f"{when[:11]}{int(when[11:13]) + 2:02d}{when[13:]}"
+        o["approved_by"] = SECOND[o["plant"]]
+        B.ev(later, o["plant"], o["approved_by"], "purchase_order", str(oid), "to approve", "purchase", "발주 승인")
+        o["state"], o["confirmed_at"] = "purchase", later
+    else:
+        B.ev(when, o["plant"], buyer, "purchase_order", str(oid), before, "purchase", f"{reason} ({g:,}원)")
+        o["state"], o["confirmed_at"] = "purchase", when
+    last = max(l["due"] for l in B.lines(oid) if l["qty"])
+    if last < LOCK_BEFORE:
+        B.ev(at(last, "17:30"), o["plant"], buyer, "purchase_order", str(oid), "purchase", "done", "입고 완료, 발주 잠금")
+        o["state"] = "done"
 
 
-def cancel(oid, when, plant, buyer, reason):
-    o = next(x for x in B.po if x[0] == oid)
-    B.ev(when, plant, buyer, "purchase_order", str(oid), o[10], "cancel", reason)
-    o[10] = "cancel"
+def cancel(oid, when, buyer, reason):
+    o = B.doc(oid)
+    B.ev(when, o["plant"], buyer, "purchase_order", str(oid), o["state"], "cancel", reason)
+    o["state"] = "cancel"
 
 
-def offer(oid, plant, buyer, received, lines, valid=30, partial=False):
-    """lines = rfq 줄 → 견적. 단가표 단가 ±6% (공급사 단가표가 없으면 1순위 단가 기준)."""
-    o = next(x for x in B.po if x[0] == oid)
-    vendor = o[5]
-    B.off_id += 1
-    num = f"{vendor}-Q{received[2:4]}{received[5:7]}{B.off_id:03d}"
-    B.off.append(("C01", B.off_id, oid, 1, num, (D(received[:10]) + timedelta(days=valid)).isoformat(), "KRW",
-                  rng.choice(["월말 마감 익월 30일", "납품 후 30일 현금", "검수 후 45일"]), rng.choice([0, 0, 0, 30000, 50000]), received))
+def offer(oid, received, valid=30, partial=False):
+    """공급사 회신을 그 RFQ 행에 적는다. 단가표 단가 ±6% (공급사 단가표가 없으면 1순위 단가 기준). partial 이면 마지막 품목은 공급 불가."""
+    o = B.doc(oid)
+    vendor, lines = o["vendor"], B.lines(oid)
+    num = f"{vendor}-Q{received[2:4]}{received[5:7]}{oid:03d}"
+    o.update(ref=num, valid_till=(D(received[:10]) + timedelta(days=valid)).isoformat(), replied_at=received,
+             pay=rng.choice(["월말 마감 익월 30일", "납품 후 30일 현금", "검수 후 45일"]), ship=rng.choice([0, 0, 0, 30000, 50000]))
     got = {}
-    for n, (pid, pl, code, qty_, need) in enumerate(lines, 1):
+    for n, l in enumerate(lines, 1):
         if partial and n == len(lines) and len(lines) > 1:
+            l["qty"] = 0
             continue
-        base = next((p for v, p, _ in PRICES[code] if v == vendor), PRICES[code][0][1])
-        lead = next((l for v, _, l in PRICES[code] if v == vendor), PRICES[code][0][2] + 5)
-        unit = int(round(base * rng.uniform(0.94, 1.06), -2 if base >= 10000 else -1))
-        due = (D(received[:10]) + timedelta(days=lead)).isoformat()
-        B.offl.append(("C01", B.off_id, oid, n * 10, qty_ * 1000, unit, 1000, due))
-        got[n * 10] = (qty_ * 1000, unit, due)
-    B.ev(received, plant, buyer, "vendor_offer", str(B.off_id), None, "rev1", f"{o[2]} 회신 견적 등록")
-    return B.off_id, got
+        base = next((p for v, p, _ in PRICES[l["code"]] if v == vendor), PRICES[l["code"]][0][1])
+        lead = next((d for v, _, d in PRICES[l["code"]] if v == vendor), PRICES[l["code"]][0][2] + 5)
+        l["unit"] = int(round(base * rng.uniform(0.94, 1.06), -2 if base >= 10000 else -1))
+        l["tax"], l["due"] = 1000, (D(received[:10]) + timedelta(days=lead)).isoformat()
+        got[l["no"]] = (l["qty"], l["unit"], l["due"])
+    B.ev(received, o["plant"], o["buyer"], "purchase_order", str(oid), o["state"], o["state"], f"공급사 회신 반영 (견적번호 {num})")
+    return got
 
 
-def vendors_for(lines, k=3):
+def vendors_for(items, k=3):
     vs = []
-    for _, _, code, _, _ in lines:
+    for code, _, _ in items:
         for v, _, _ in PRICES[code]:
             if v not in INACTIVE and v not in vs:
                 vs.append(v)
@@ -384,99 +421,99 @@ def vendors_for(lines, k=3):
 
 
 for pid, on, plant, who, dtype, title, reason, items, flow in PRS:
-    state = flow if flow in ("10", "20") else "30"
-    need = add_pr(pid, on, plant, who, dtype, title, reason, items, state)
+    state = {"10": "tier1", "20": "tier2"}.get(flow, "approved")
+    need = add_pr(pid, on, plant, who, dtype, title, reason, item_lines(pid, items, None), state)
     if flow in ("10", "20", "wait", "rfq2"):
         continue
     buyer = rng.choice(BUYER[plant])
     day = (D(on) + timedelta(days=rng.choice([3, 4]))).isoformat()
-    lines = [(pid, n, code, qty_, need) for n, (code, qty_, _) in enumerate(items, 1)]
-    if flow == "direct":  # 단가표 1순위 거래처로 바로 발주
-        rid, name, due, _ = new_rfq(plant, day, buyer, title, lines)
+    lines = [(pid, n, n * 10, code, "", "", "", qty_, need) for n, (code, qty_, _) in enumerate(items, 1)]
+    if flow == "direct":  # 회신 없이 단가표 1순위 거래처로 바로 발주
         by = {}
         for ln in lines:
-            by.setdefault(PRICES[ln[2]][0][0], []).append(ln)
-        for vendor, mine in by.items():
-            oid = new_doc(rid, name, plant, vendor, lines, day, buyer)
+            by.setdefault(PRICES[ln[3]][0][0], []).append(ln)
+        docs = new_group(plant, day, buyer, title, lines, list(by))
+        for oid, (vendor, mine) in zip(docs, by.items()):
             when = at(day, "16:" + f"{10 + len(B.po) % 40:02d}")
             pr_ = {}
-            for n, ln in enumerate(lines, 1):
-                if ln in mine:
-                    unit, lead = price(ln[2], vendor, D(day))
-                    pr_[n * 10] = (ln[3] * 1000, unit, (D(day) + timedelta(days=lead)).isoformat())
-            place(oid, pr_, when, plant, buyer, "단가표 단가로 바로 발주 확정")
-            mail(oid, plant, buyer, "PO", at(day, "16:50"), "queued")
+            for ln in mine:
+                unit, lead = price(ln[3], vendor, D(day))
+                pr_[ln[2]] = (ln[7] * 1000, unit, (D(day) + timedelta(days=lead)).isoformat())
+            place(oid, pr_, when, buyer, "단가표 단가로 발주 확정")
+            mail(oid, buyer, "PO", at(day, "16:50"), "queued")
         continue
-    rid, name, due, _ = new_rfq(plant, day, buyer, title, lines)
-    docs = [new_doc(rid, name, plant, v, lines, day, buyer) for v in vendors_for(lines)]
+    docs = new_group(plant, day, buyer, title, lines, vendors_for(items))
+    due = B.doc(docs[0])["due"][:10]
     for oid in docs:
-        mail(oid, plant, buyer, "RFQ", at(day, "14:00"), "queued")
+        mail(oid, buyer, "RFQ", at(day, "14:00"), "queued")
     got = {}
     for i, oid in enumerate(docs):
         if flow == "open" and i == len(docs) - 1 and len(docs) > 1:
             continue  # 마지막 공급사는 아직 회신 없음
         recv = at((D(day) + timedelta(days=1 + i % 3)).isoformat(), f"{10 + i}:{rng.randint(0, 5)}0")
-        got[oid] = offer(oid, plant, buyer, recv, lines, partial=(i == 1))
+        got[oid] = offer(oid, recv, partial=(i == 1))
     if flow == "open":
         continue
-    total = lambda g: sum(q_ * u // 1000 for q_, u, _ in g[1].values()) / max(1, len(g[1])) - 10 ** 9 * len(g[1])
-    win = min(got, key=lambda o: total(got[o]))
+    score = lambda g: sum(q_ * u // 1000 for q_, u, _ in g.values()) / max(1, len(g)) - 10 ** 9 * len(g)
+    win = min(got, key=lambda o: score(got[o]))
     when = at((D(due) + timedelta(days=1)).isoformat(), "10:30")
-    place(win, got[win][1], when, plant, buyer, f"견적 {got[win][0]}로 발주 확정", award_offer=got[win][0])
+    place(win, got[win], when, buyer, f"견적 {B.doc(win)['ref']}로 발주 확정")
     for m in B.mail:
         if m[2] == win and m[5] == "RFQ":
-            B.mail[B.mail.index(m)] = m[:-1] + ("closed",)
+            m[11] = "closed"
     for oid in docs:
         if oid != win:
-            cancel(oid, at((D(due) + timedelta(days=1)).isoformat(), "10:40"), plant, buyer, "다른 공급사 견적으로 발주 확정, 낙찰 제외")
-    mail(win, plant, buyer, "PO", at((D(due) + timedelta(days=1)).isoformat(), "11:20"), "queued")
+            cancel(oid, at((D(due) + timedelta(days=1)).isoformat(), "10:40"), buyer, f"{B.doc(win)['name']} 확정으로 대안 취소")
+    mail(win, buyer, "PO", at((D(due) + timedelta(days=1)).isoformat(), "11:20"), "queued")
 
-# PR-1024·1027 을 묶은 견적요청서: 공급사마다 자기 품목만 단가표 단가로 확정 (V12 진공펌프 오일 6EA 98,000원, 납기 11-25)
-lines2 = [(1024, 1, "MAT-200110", 4, "2026-11-23"), (1024, 2, "MAT-200111", 5, "2026-11-23"), (1024, 3, "MAT-100142", 6, "2026-11-23"),
-          (1027, 1, "MAT-100152", 1, "2026-11-26"), (1027, 2, "MAT-100151", 6, "2026-11-26"), (1027, 3, "MAT-100150", 9, "2026-11-26")]
+# PR-1024·1027 을 묶은 RFQ: 공급사마다 RFQ 한 장, 각자 자기 품목만 단가표 단가로 확정 (V12 진공펌프 오일 6EA 98,000원, 납기 11-25)
 for r in B.pr:
-    if r[0] in (1024, 1027):
-        B.pr[B.pr.index(r)] = r[:5] + (("2026-11-23" if r[0] == 1024 else "2026-11-26"),) + r[6:]
-rid, name, due, _ = new_rfq("IC", "2026-11-16", "park", "증착기 2호기 PM·반송 로봇 3호기 오버홀 자재", lines2)
-for vendor, rows_n in (("V10", [1]), ("V18", [2]), ("V12", [3]), ("V09", [4]), ("V13", [5]), ("V03", [6])):
-    oid = new_doc(rid, name, "IC", vendor, lines2, "2026-11-16", "park")
-    when = "2026-11-18 10:05:00" if vendor == "V12" else at("2026-11-18", f"10:{10 + rows_n[0]:02d}")
-    pr_ = {}
-    for n in rows_n:
-        ln = lines2[n - 1]
-        unit, lead = price(ln[2], vendor, D("2026-11-18"))
-        pr_[n * 10] = (ln[3] * 1000, unit, (D("2026-11-18") + timedelta(days=lead)).isoformat())
-    place(oid, pr_, when, "IC", "park", "단가표 단가로 바로 발주 확정")
-    mail(oid, "IC", "park", "PO", at("2026-11-18", "11:00"), "queued")
+    if r["row"][0] in (1024, 1027):
+        r["row"][5] = "2026-11-23" if r["row"][0] == 1024 else "2026-11-26"
+lines2 = [(1024, 1, 10, "MAT-200110", "", "", "", 4, "2026-11-23"), (1024, 2, 20, "MAT-200111", "", "", "", 5, "2026-11-23"), (1024, 3, 30, "MAT-100142", "", "", "", 6, "2026-11-23"),
+          (1027, 1, 40, "MAT-100152", "", "", "", 1, "2026-11-26"), (1027, 2, 50, "MAT-100151", "", "", "", 6, "2026-11-26"), (1027, 3, 60, "MAT-100150", "", "", "", 9, "2026-11-26")]
+pick = (("V10", 1), ("V18", 2), ("V12", 3), ("V09", 4), ("V13", 5), ("V03", 6))
+docs = new_group("IC", "2026-11-16", "park", "증착기 2호기 PM·반송 로봇 3호기 오버홀 자재", lines2, [v for v, _ in pick])
+for oid, (vendor, n) in zip(docs, pick):
+    when = "2026-11-18 10:05:00" if vendor == "V12" else at("2026-11-18", f"10:{10 + n:02d}")
+    ln = lines2[n - 1]
+    unit, lead = price(ln[3], vendor, D("2026-11-18"))
+    place(oid, {ln[2]: (ln[7] * 1000, unit, (D("2026-11-18") + timedelta(days=lead)).isoformat())}, when, "park", "단가표 단가로 발주 확정")
+    mail(oid, "park", "PO", at("2026-11-18", "11:00"), "queued")
 
-# PR-1042 (Ven:Fit E2E 기준): 증착기 2호기 도가니, 등록 상태
-B.pr.append((1042, "C01", "IC", "kim", "2026-12-01", "2026-12-18", "증착기 2호기 증발원 도가니 균열, PM 교체", "", "FAC", "PUR", "", "10", "ZMNT"))
-B.prl += [("C01", 1042, 1, "MAT-100101", "", "", "EA", 10000, None, "증착기 2호기", ""), ("C01", 1042, 2, "MAT-100102", "", "", "EA", 20000, None, "증착기 2호기", "")]
-B.ev("2026-12-01 09:00:00", "IC", "kim", "purchase_request", "PR-1042", None, "10", "구매요청 등록")
+# PR-1042 (Ven:Fit E2E 기준): 증착기 2호기 도가니, 팀장 승인 대기
+add_pr(1042, "2026-12-01", "IC", "kim", "ZMNT", "", "증착기 2호기 증발원 도가니 균열, PM 교체",
+       [(1, "MAT-100101", "", "", "EA", 10, None, "증착기 2호기", ""), (2, "MAT-100102", "", "", "EA", 20, None, "증착기 2호기", "")], "tier1",
+       need="2026-12-18", times=("2026-12-01 09:00:00", None, None))
 
-# PR-1043 (Ven:Fit 가상 고객사 PR 양식 예시): 아산 TFE 증착기 A 정기 보전, 30번은 미등록 자재
-B.pr.append((1043, "C01", "AS", "M12345", "2026-12-07", "2026-12-28", "TFE 증착기 A 정기 PM 및 노후 부품 교체", "TFE 증착기 정기 보전 부품 구매", "MNT", "P100",
-             "모든 품목은 당사 표준 사양에 적합해야 함\n납품 장소: 아산 제1공장 자재창고 (창고코드: WH01)\n기타 문의: 설비보전팀 김민준 (내선 4231)", "30", "ZMNT"))
-B.prl += [("C01", 1043, 10, "MAT-100110", "", "", "EA", 20000, "2026-12-24", "TFE 증착기 A", "정기 교체 (기존 사양 동일)"),
-          ("C01", 1043, 20, "MAT-300106", "", "", "EA", 10000, "2026-12-24", "TFE 증착기 A", "증착률 모니터 수명 경보"),
-          ("C01", 1043, 30, None, "피라니 진공 게이지", "측정범위 5×10⁻⁴~1,000 Torr, DC 24V, 아날로그 출력 0~10V", "EA", 5000, "2026-12-28", "TFE 증착기 B",
-           "신규 적용 (제조사 무관, 동등 사양 허용)")]
-B.ev("2026-12-07 09:12:00", "AS", "M12345", "purchase_request", "PR-1043", None, "10", "구매요청 등록")
-B.ev("2026-12-07 10:24:00", "AS", "M10021", "purchase_request", "PR-1043", "10", "20", "요청 내용 확인, 승인합니다.")
-B.ev("2026-12-07 14:03:00", "AS", "P10007", "purchase_request", "PR-1043", "20", "30", "구매 진행 가능")
-B.rfq_id += 1
-B.rfq.append((B.rfq_id, "C01", "AS", "RFQ-20261207-001", "STANDARD", "TFE 증착기 정기 보전 부품 견적 요청", 0, "2026-12-07", "P10031", "구매팀 박민수",
-              "2026-12-10 18:00", "KRW", "납품 및 검수 완료 후 30일", 30, "", 1,
-              "배송비 및 부가가치세 포함 여부 명시\n기존 설비와의 호환 여부 확인\n대체품 제안 시 제품 사양서 첨부\n요청 수량 전체를 공급하기 어려운 경우 공급 가능 수량 명시\n견적 유효기간 및 지급 조건 명시"))
-r1 = [(10, "MAT-100110", "글라스 리프트 핀", "알루미나 세라믹, φ6 x 120mm", "LP-A6120", 20000, "2026-12-24"),
-      (20, "MAT-300106", "QCM 크리스탈 센서", "6MHz, 금 전극", "QC-6G", 10000, "2026-12-24"),
-      (30, None, "피라니 진공 게이지", "5×10⁻⁴~1,000 Torr, DC 24V", "", 5000, "2026-12-28")]
-B.rfql_r1 = [("C01", B.rfq_id, n, 1043, n, code, nm, spec, model, qm, "EA", need, "아산 제1공장 자재창고", 1) for n, code, nm, spec, model, qm, need in r1]
-for oid, vendor in ((1, "V14"), (2, "V16"), (3, "V07")):
-    B.po.append([oid, "C01", f"RFQ-20261207-001-{vendor}", B.rfq_id, "RFQ-20261207-001", vendor, "S1", "AS", "KRW", "아산 제1공장 자재창고", "draft", None])
-    for n, code, *_rest in r1:
-        B.pol.append(["C01", oid, n, 1043, n, code, "EA", _rest[3], None, None, None])
-B.ev("2026-12-07 15:20:00", "AS", "P10031", "rfq", str(B.rfq_id), None, "created", "견적요청서 작성 (일반 물품 견적)")
+# PR-1043 (Ven:Fit 가상 고객사 PR 양식 예시): 아산 TFE 증착기 A 정기 보전, 30번은 미등록 자재. 승인 완료, 공급사 셋에 RFQ draft
+add_pr(1043, "2026-12-07", "AS", "M12345", "ZMNT", "TFE 증착기 정기 보전 부품 구매", "TFE 증착기 A 정기 PM 및 노후 부품 교체",
+       [(10, "MAT-100110", "", "", "EA", 20, "2026-12-24", "TFE 증착기 A", "정기 교체 (기존 사양 동일)"),
+        (20, "MAT-300106", "", "", "EA", 10, "2026-12-24", "TFE 증착기 A", "증착률 모니터 수명 경보"),
+        (30, None, "피라니 진공 게이지", "측정범위 5×10⁻⁴~1,000 Torr, DC 24V, 아날로그 출력 0~10V", "EA", 5, "2026-12-28", "TFE 증착기 B", "신규 적용 (제조사 무관, 동등 사양 허용)")],
+       "approved", need="2026-12-28",
+       remark="모든 품목은 당사 표준 사양에 적합해야 함\n납품 장소: 아산 제1공장 자재창고 (창고코드: WH01)\n기타 문의: 설비보전팀 김민준 (내선 4231)",
+       times=("2026-12-07 09:12:00", "2026-12-07 10:24:00", "2026-12-07 14:03:00"))
+saved, B.po_id = B.po_id, 0
+new_group("AS", "2026-12-07", "P10031", "TFE 증착기 정기 보전 부품 견적 요청",
+          [(1043, 10, 10, "MAT-100110", "글라스 리프트 핀", "알루미나 세라믹, φ6 x 120mm", "LP-A6120", 20, "2026-12-24"),
+           (1043, 20, 20, "MAT-300106", "QCM 크리스탈 센서", "6MHz, 금 전극", "QC-6G", 10, "2026-12-24"),
+           (1043, 30, 30, None, "피라니 진공 게이지", "5×10⁻⁴~1,000 Torr, DC 24V", "", 5, "2026-12-28")],
+          ["V14", "V16", "V07"], due="2026-12-10 18:00", hm="15:20",
+          remark="배송비 및 부가가치세 포함 여부 명시\n기존 설비와의 호환 여부 확인\n대체품 제안 시 제품 사양서 첨부\n요청 수량 전체를 공급하기 어려운 경우 공급 가능 수량 명시\n견적 유효기간 및 지급 조건 명시")
+B.po_id = saved
+
+# 품목이 모두 발주된 구매요청은 완료(done)
+for r in B.pr:
+    pid = r["row"][0]
+    if r["state"] != "approved":
+        continue
+    mine = [l for l in B.prl if l[1] == pid]
+    ordered = lambda pl: sum(x["qty"] for x in B.pol if x["pid"] == pid and x["pl"] == pl and B.doc(x["order"])["state"] in ("to approve", "purchase", "done"))
+    if all(ordered(l[2]) >= l[7] for l in mine):
+        r["state"] = "done"
+        last = max(B.doc(x["order"])["confirmed_at"] for x in B.pol if x["pid"] == pid and x["qty"] and B.doc(x["order"])["confirmed_at"])
+        B.ev(last, r["row"][2], r["row"][3], "purchase_request", f"PR-{pid}", "approved", "done", "모든 품목 발주 완료")
 
 
 # PR-1043 첨부: 작은 견본 PDF·PNG
@@ -487,21 +524,24 @@ ATTACHMENTS = """INSERT INTO attachment(company_id,plant_code,owner,owner_id,lin
 
 
 def purchase_sql():
-    att = ATTACHMENTS
     audit = [r for _, r in sorted(B.events, key=lambda e: e[0])]
-    out = ["-- 가상 데이터. vdf/make_seed.py 로 만든 것이다. 직접 고치지 말고 생성기를 고쳐 다시 만든다: 2026-09-01~12-07 구매요청 44건과 견적요청·회신 견적·발주 이력.",
-           "-- 고정값: PR-1042(Ven:Fit E2E 기준 요청, 등록 상태), PR-1043·RFQ-20261207-001(가상 고객사 양식 예시, 발송 건 1~3 draft).",
-           insert("purchase_request", ["id", "company_id", "plant_code", "requested_by", "requested_on", "need_by", "reason", "title", "dept_code", "purchasing_dept", "remark", "pa_001", "doc_type"], B.pr),
+    po = [(o["id"], "C01", o["name"], o["group"], o["vendor"], "S1", o["plant"], "KRW", SHIP[o["plant"]], o["state"], o["confirmed_at"], o["approved_by"],
+           o["buyer"], o["on"], "STANDARD", o["title"], 0, o["contact"], o["due"], "납품 및 검수 완료 후 30일", 30, "", 1, o["remark"],
+           o["ref"], o["valid_till"], o["pay"], o["ship"], o["replied_at"]) for o in sorted(B.po, key=lambda o: o["id"])]
+    pol = [("C01", l["order"], l["no"], l["pid"], l["pl"], l["code"], l["name"], l["spec"], l["model"], l["uom"], l["req"], l["need"], SHIP[B.doc(l["order"])["plant"]], 1,
+            l["qty"], l["unit"], l["tax"], l["due"]) for l in sorted(B.pol, key=lambda l: (l["order"], l["no"]))]
+    out = ["-- 가상 데이터. vdf/make_seed.py 로 만든 것이다. 직접 고치지 말고 생성기를 고쳐 다시 만든다: 2026-09-01~12-07 구매요청 44건과 RFQ·공급사 회신·발주 이력.",
+           "-- 고정값: PR-1042(Ven:Fit E2E 기준 요청, 팀장 승인 대기), PR-1043·RFQ 묶음 P00001(가상 고객사 양식 예시, 문서 1~3 draft).",
+           insert("purchase_request", ["id", "company_id", "plant_code", "requested_by", "requested_on", "need_by", "reason", "title", "dept_code", "purchasing_dept", "remark", "doc_type", "state"],
+                  [r["row"] + [r["state"]] for r in B.pr]),
            insert("purchase_request_line", ["company_id", "request_id", "line_no", "product_code", "item_name", "specification", "uom_code", "qty_milli", "need_by", "equipment", "note"], B.prl),
-           "-- 첨부는 작은 견본 파일이다.", att,
-           insert("rfq", ["id", "company_id", "plant_code", "name", "rfq_type", "title", "urgent", "requested_on", "buyer", "contact", "due_at", "currency", "payment_terms", "valid_days", "delivery_terms", "partial_ok", "remark"], B.rfq),
-           insert("rfq_line", ["company_id", "rfq_id", "line_no", "request_id", "request_idx", "item_code", "item_name", "specification", "qty_milli", "uom_code", "need_by", "ship_to", "substitute_ok"], B.rfql),
-           insert("rfq_line", ["company_id", "rfq_id", "line_no", "request_id", "request_idx", "item_code", "item_name", "specification", "model_no", "qty_milli", "uom_code", "need_by", "ship_to", "substitute_ok"], B.rfql_r1),
-           insert("purchase_order", ["id", "company_id", "name", "rfq_id", "alternative_group", "partner_id", "contact_code", "plant_code", "currency", "ship_to", "state", "confirmed_at"], sorted(B.po)),
-           insert("purchase_order_line", ["company_id", "order_id", "line_no", "request_id", "request_idx", "product_code", "uom_code", "qty_milli", "unit_minor", "tax_bp", "delivery_on"], sorted(B.pol, key=lambda l: (l[1], l[2]))),
-           insert("vendor_offer", ["company_id", "id", "order_id", "revision", "external_number", "valid_till", "currency", "payment_terms", "shipping_minor", "received_at"], B.off),
-           insert("vendor_offer_line", ["company_id", "offer_id", "order_id", "order_line", "offered_milli", "unit_minor", "tax_bp", "delivery_on"], B.offl),
-           insert("award", ["company_id", "order_id", "offer_id", "actor", "awarded_at"], B.award),
+           insert("tier_review", ["company_id", "request_id", "sequence", "name", "reviewer_dept", "status", "done_by", "done_at", "comment"], B.tier),
+           "-- 첨부는 작은 견본 파일이다.", ATTACHMENTS,
+           insert("purchase_order", ["id", "company_id", "name", "alternative_group", "partner_id", "contact_code", "plant_code", "currency", "ship_to", "state", "confirmed_at", "approved_by",
+                                     "buyer", "requested_on", "rfq_type", "title", "urgent", "contact", "due_at", "payment_terms", "valid_days", "delivery_terms", "partial_ok", "remark",
+                                     "partner_ref", "quote_valid_till", "quote_payment_terms", "shipping_minor", "replied_at"], po),
+           insert("purchase_order_line", ["company_id", "order_id", "line_no", "request_id", "request_idx", "product_code", "item_name", "specification", "model_no", "uom_code",
+                                          "requested_milli", "need_by", "ship_to", "substitute_ok", "qty_milli", "unit_minor", "tax_bp", "delivery_on"], pol),
            insert("audit_event", ["company_id", "plant_code", "actor", "entity", "record_id", "before_state", "after_state", "reason", "happened_at"], audit)]
     return "\n".join(out)
 
@@ -522,58 +562,53 @@ def shifted(when, days=0, hm=None):
 def inbound():
     out = []
     def reply(m, received, body, attachment=None, read=True):
-        v = next(x for x in B.po if x[0] == m[2])[5]
+        v = B.doc(m[2])["vendor"]
         n, t = REPLIERS[int(v[1:]) % len(REPLIERS)]
         text = (f"VDF디스플레이 {NAME[(m[4], m[3])]} 님께,\n\n{SUP[v]} {n} {t}입니다.\n{body}\n\n"
                 f"{SUP[v]} 영업팀 {n} {t}\n02-{3000 + int(v[1:]) * 37}-{1000 + int(v[1:]) * 211 % 9000}")
         out.append([m[4], m[1], m[2], m[9], f"{SUP[v]} {n}", f"RE: {m[6]}", text, attachment, received, received[:11] + "17:30:00" if read else None])
-    rfq_lines = lambda rid: [x for x in B.rfql if x[1] == rid]
     sent = {d[1]: d[6] for d in B.deliv}
     for m in B.mail:
-        o = next(x for x in B.po if x[0] == m[2])
+        o = B.doc(m[2])
+        lines = B.lines(o["id"])
         if m[5] == "RFQ":
-            off = next((f for f in B.off if f[2] == m[2]), None)
-            lines = rfq_lines(o[3])
-            if off:
-                got = {l[3]: l for l in B.offl if l[1] == off[1]}
+            if o["replied_at"]:
                 rows_ = []
                 for ln in lines:
-                    if ln[2] in got:
-                        g = got[ln[2]]
-                        rows_.append(f"- {ln[5]} {ln[6]} {g[4] // 1000}{ln[9]} × {g[5]:,}원, 납기 {g[7]}")
+                    if ln["unit"] is not None:
+                        rows_.append(f"- {ln['code']} {ln['name']} {ln['qty'] // 1000}{ln['uom']} × {ln['unit']:,}원, 납기 {ln['due']}")
                     else:
-                        rows_.append(f"- {ln[5]} {ln[6]}: 당사 취급 품목이 아니어서 이번 견적에서 제외했습니다.")
-                body = (f"요청하신 견적요청 {o[4]} 건 견적서를 첨부와 같이 보내드립니다.\n\n[견적 요약] 견적번호 {off[4]}\n" + "\n".join(rows_)
-                        + f"\n배송비: {off[8]:,}원 / 부가세 별도 / 지급 조건: {off[7]} / 견적 유효기한: {off[5]}\n\n검토 후 회신 부탁드립니다. 감사합니다.")
-                reply(m, off[9], body, f"견적서_{off[4]}.pdf")
-            elif o[10] == "sent":  # 회신 대기: 기한 연장 요청 또는 규격 문의
-                r = next(x for x in B.rfq if x[0] == o[3])
+                        rows_.append(f"- {ln['code']} {ln['name']}: 당사 취급 품목이 아니어서 이번 견적에서 제외했습니다.")
+                body = (f"요청하신 견적요청 {o['name']} 건 견적서를 첨부와 같이 보내드립니다.\n\n[견적 요약] 견적번호 {o['ref']}\n" + "\n".join(rows_)
+                        + f"\n배송비: {o['ship']:,}원 / 부가세 별도 / 지급 조건: {o['pay']} / 견적 유효기한: {o['valid_till']}\n\n검토 후 회신 부탁드립니다. 감사합니다.")
+                reply(m, o["replied_at"], body, f"견적서_{o['ref']}.pdf")
+            elif o["state"] == "sent":  # 회신 대기: 기한 연장 요청 또는 규격 문의
                 ln = lines[0]
                 if irng.random() < 0.5:
-                    body = (f"견적요청 {o[4]} 건 관련하여 제조사 재고를 확인하고 있습니다.\n견적 제출 기한({r[10][:10]})을 "
-                            f"{(D(r[10][:10]) + timedelta(days=2)).isoformat()}까지 연장해 주실 수 있을지 문의드립니다.\n가능하시면 회신 부탁드립니다.")
+                    body = (f"견적요청 {o['name']} 건 관련하여 제조사 재고를 확인하고 있습니다.\n견적 제출 기한({o['due'][:10]})을 "
+                            f"{(D(o['due'][:10]) + timedelta(days=2)).isoformat()}까지 연장해 주실 수 있을지 문의드립니다.\n가능하시면 회신 부탁드립니다.")
                 else:
-                    body = (f"견적요청 {o[4]} 건 견적 준비 중 확인할 사항이 있어 연락드립니다.\n{ln[5]} {ln[6]}({ln[7]}) 건은 기존 설비 장착 제품과 같은 사양으로 보면 될까요?\n"
+                    body = (f"견적요청 {o['name']} 건 견적 준비 중 확인할 사항이 있어 연락드립니다.\n{ln['code']} {ln['name']}({ln['spec']}) 건은 기존 설비 장착 제품과 같은 사양으로 보면 될까요?\n"
                             "도면이나 기존 제품 사진을 보내 주시면 호환 여부를 확인해 견적드리겠습니다.")
                 received = shifted(sent[m[1]], 1, f"{irng.choice([9, 10, 13, 15]):02d}:{irng.choice([5, 25, 40]):02d}")
                 reply(m, received, body, read=received < UNREAD_FROM)
         else:  # 발주서 메일
-            lines = [l for l in B.pol if l[1] == m[2] and l[7] > 0]
+            lines = [l for l in lines if l["qty"] > 0]
             received = shifted(sent[m[1]], 1, f"{irng.choice([9, 10, 11, 14]):02d}:{irng.choice([0, 15, 35, 50]):02d}")
             k = irng.random()
             if k < 0.12 and lines:
                 l = lines[0]
-                body = (f"발주서 {o[2]} 잘 받았습니다.\n다만 {l[5]} {ITEM[l[5]][1]} 건은 제조사 입고가 늦어져 납기를 {l[10]}에서 "
-                        f"{(D(l[10]) + timedelta(days=5)).isoformat()}로 조정 요청드립니다.\n나머지 품목은 예정대로 납품하겠습니다. 양해 부탁드립니다.")
+                body = (f"발주서 {o['name']} 잘 받았습니다.\n다만 {l['code']} {ITEM[l['code']][1]} 건은 제조사 입고가 늦어져 납기를 {l['due']}에서 "
+                        f"{(D(l['due']) + timedelta(days=5)).isoformat()}로 조정 요청드립니다.\n나머지 품목은 예정대로 납품하겠습니다. 양해 부탁드립니다.")
                 reply(m, received, body, read=received < UNREAD_FROM)
             elif k < 0.75:
-                body = f"발주서 {o[2]} 잘 받았습니다.\n요청하신 납기에 맞춰 {SHIP[m[4]]}로 납품하겠습니다. 주문 확인서를 첨부합니다.\n감사합니다."
-                reply(m, received, body, f"주문확인서_{o[2]}.pdf", read=received < UNREAD_FROM)
-            due = min((l[10] for l in lines), default="")
+                body = f"발주서 {o['name']} 잘 받았습니다.\n요청하신 납기에 맞춰 {SHIP[m[4]]}로 납품하겠습니다. 주문 확인서를 첨부합니다.\n감사합니다."
+                reply(m, received, body, f"주문확인서_{o['name']}.pdf", read=received < UNREAD_FROM)
+            due = min((l["due"] for l in lines), default="")
             if "2026-11-30" <= due <= "2026-12-08":  # 납품일 아침: 출고 안내와 거래명세서
-                body = (f"발주서 {o[2]} 건 오늘 출고하여 {SHIP[m[4]]}에 오후 중 도착 예정입니다.\n"
+                body = (f"발주서 {o['name']} 건 오늘 출고하여 {SHIP[m[4]]}에 오후 중 도착 예정입니다.\n"
                         "거래명세서를 첨부하니 입고 검수 후 이상이 있으면 알려 주십시오.")
-                reply(m, at(due, "08:" + f"{irng.choice([10, 20, 40])}"), body, f"거래명세서_{o[2]}.pdf", read=due < UNREAD_FROM)
+                reply(m, at(due, "08:" + f"{irng.choice([10, 20, 40])}"), body, f"거래명세서_{o['name']}.pdf", read=due < UNREAD_FROM)
     out.sort(key=lambda r: (r[8], r[1]))
     return [("C01", i, *r) for i, r in enumerate(out, 1)]
 
@@ -591,4 +626,5 @@ def mail_sql():
 if __name__ == "__main__":
     for name, text in (("master", master_sql()), ("purchase", purchase_sql()), ("mail", mail_sql())):
         (HERE / name / "seed.sql").write_text(text, encoding="utf-8", newline="\n")  # Windows 에서도 UTF-8·LF
-    print(f"PR {len(B.pr)}, RFQ {len(B.rfq)}, 발송 건 {len(B.po)} (발주 {sum(o[10] == 'purchase' for o in B.po)}), 견적 {len(B.off)}, 메일 {len(B.mail)}")
+    states = [o["state"] for o in B.po]
+    print(f"PR {len(B.pr)}, RFQ·발주 문서 {len(B.po)} (발주 {states.count('purchase')}, 잠김 {states.count('done')}, 취소 {states.count('cancel')}), 회신 {sum(bool(o['replied_at']) for o in B.po)}, 메일 {len(B.mail)}")

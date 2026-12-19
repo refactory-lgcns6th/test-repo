@@ -1,6 +1,6 @@
 """VDF디스플레이(B형): 인수인계서의 첫 공동 작업 확인 기준을 재현한다.
 
-Ven:Fit 이 하는 일은 외부 API(gateway)로, ERP 담당자가 하는 일은 직원용 진입점(web)으로 부른다.
+외부 시스템(어댑터)이 하는 일은 직원 API 키로 외부 API(gateway)에, ERP 직원이 하는 일은 직원용 진입점(web)에 부른다.
 """
 import unittest
 
@@ -46,7 +46,7 @@ class VdfFlowTest(unittest.TestCase):
         self.assertEqual(st, 404, "내부 API는 게이트웨이 밖으로 안 나간다")
         # 경로 허용 목록 대신 키 주인의 역할로 막는다(Odoo 그룹 권한과 같은 자리)
         self.assertEqual(self.vf_park("GET", "/master/stock")[0], 200, "구매 담당자 키로는 직원 화면에서 하는 조회를 다 할 수 있다")
-        self.assertEqual(self.kim("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403, "요청자 키로 승인은 못 한다")
+        self.assertEqual(self.kim("POST", "/purchase/purchase-requests/PR-1042/validate", {})[0], 403, "요청자 키로 승인은 못 한다")
 
     def test_2b_api_keys(self):
         st, made = self.park("POST", "/master/me/api-keys", {"name": "테스트 연동"})
@@ -56,21 +56,37 @@ class VdfFlowTest(unittest.TestCase):
         self.assertEqual(self.park("DELETE", f"/master/me/api-keys/{made['id']}")[0], 200)
         self.assertEqual(self.raw("GET", "/master/me", X_Api_Key=made["key"])[0], 401, "지운 키는 못 쓴다")
 
-    def test_3_full_flow_remaining(self):
-        # 1차 승인은 요청 부서(설비팀) 팀장, 2차 승인은 구매팀 승인자. 단계마다 다른 기록
-        self.assertEqual(self.choi("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403, "구매팀 승인자는 1차 승인 불가")
-        self.assertEqual(self.park("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403, "구매 담당자는 승인 불가")
-        st, pr = self.jung("POST", "/purchase/purchase-requests/PR-1042/review", {})
-        self.assertEqual((st, pr["status"]["code"]), (200, "20"))
-        self.assertEqual(self.jung("POST", "/purchase/purchase-requests/PR-1042/approve", {})[0], 403, "팀장은 2차 승인 불가")
-        st, pr = self.choi("POST", "/purchase/purchase-requests/PR-1042/approve", {})
-        self.assertEqual((pr["review"]["by"], pr["approval"]["by"]), ("jung", "choi"))
+    def approve(self, key):
+        """구매요청 승인 두 단계(OCA tier validation): 요청 부서 팀장(jung) → 구매팀 승인자(choi)."""
+        self.assertEqual(self.kim("POST", f"/purchase/purchase-requests/{key}/request-approval", {})[0], 200)
+        self.assertEqual(self.jung("POST", f"/purchase/purchase-requests/{key}/validate", {})[0], 200)
+        st, pr = self.choi("POST", f"/purchase/purchase-requests/{key}/validate", {})
+        self.assertEqual((st, pr["state"]["code"]), (200, "approved"), pr)
+        return pr
 
-        # 공급사별 RFQ 문서 두 개
-        st, rfq = self.park("POST", "/purchase/purchase-requests/PR-1042/rfqs", {"suppliers": [{"supplier": "V01"}, {"supplier": "V02"}]})
-        self.assertEqual(st, 201, rfq)
-        docs = {d["supplier"]: d for d in rfq["documents"]}
+    def new_pr(self, lines, reason="테스트 요청"):
+        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": reason, "lines": lines})
+        self.assertEqual((st, pr["state"]["code"]), (201, "draft"), pr)
+        return pr["request_key"]
+
+    def test_3_full_flow_remaining(self):
+        # 단계 승인: 1단계는 요청 부서(설비팀) 팀장, 2단계는 구매팀 승인자. 순서대로만 된다
+        self.assertEqual(self.choi("POST", "/purchase/purchase-requests/PR-1042/validate", {})[0], 403, "1단계는 구매팀 승인자가 못 한다")
+        self.assertEqual(self.park("POST", "/purchase/purchase-requests/PR-1042/validate", {})[0], 403, "구매 담당자는 승인 불가")
+        st, pr = self.jung("POST", "/purchase/purchase-requests/PR-1042/validate", {})
+        self.assertEqual((st, pr["state"]["code"], [r["status"] for r in pr["reviews"]]), (200, "to_approve", ["approved", "pending"]))
+        self.assertEqual(self.jung("POST", "/purchase/purchase-requests/PR-1042/validate", {})[0], 403, "팀장은 2단계 불가")
+        self.assertEqual(self.park("POST", "/purchase/purchase-requests/PR-1042/rfqs", {"suppliers": [{"supplier": "V01"}]})[0], 409, "승인 전에는 RFQ 불가")
+        st, pr = self.choi("POST", "/purchase/purchase-requests/PR-1042/validate", {})
+        self.assertEqual((pr["state"]["code"], [r["done_by"] for r in pr["reviews"]]), ("approved", ["jung", "choi"]))
+
+        # 공급사마다 RFQ 한 장, 둘째는 대안으로 묶인다(Odoo alternative RFQ)
+        st, made = self.park("POST", "/purchase/purchase-requests/PR-1042/rfqs", {"suppliers": [{"supplier": "V01"}, {"supplier": "V02"}]})
+        self.assertEqual(st, 201, made)
+        docs = {d["supplier"]: d for d in made["documents"]}
         v01, v02 = docs["V01"]["order_id"], docs["V02"]["order_id"]
+        self.assertEqual({d["alternative_group"] for d in made["documents"]}, {docs["V01"]["name"]})
+        self.assertRegex(docs["V01"]["name"], r"^P\d{5}$")
 
         # 메일 초안 → 수정 → 낡은 버전 승인 거절 → 승인 → 실패 → 재시도 성공 → 문서 sent
         st, mail = self.vf_park("POST", "/mail/documents", {"order_id": v01})
@@ -87,79 +103,73 @@ class VdfFlowTest(unittest.TestCase):
         self.assertEqual([a["outcome"] for a in d["attempts"]], ["failed", "accepted"], "성공한 수신자는 다시 보내지 않음")
         eventually(lambda: self.park("GET", f"/purchase/purchase-orders/{v01}")[1]["state"] == "sent")  # MailDispatched 이벤트
 
-        # 회신 견적 두 건
-        def offer(order, price):
-            st, o = self.park("POST", f"/purchase/purchase-orders/{order}/offers", {
-                "external_number": f"Q-{order}", "valid_till": "2026-12-31",
-                "lines": [{"order_line": 1, "offered_qty": 10, "unit_minor": price, "tax_bp": 1000, "delivery_on": "2026-12-16"},
-                          {"order_line": 2, "offered_qty": 20, "unit_minor": 3000, "tax_bp": 1000, "delivery_on": "2026-12-16"}]})
-            self.assertEqual(st, 201, o)
-            return o["offer_id"]
-        o1, o2 = offer(v01, 120000), offer(v02, 115000)
+        # 회신은 RFQ 행에 적는다. V02 는 2번 품목을 안 적었다 → 수량 0, 단가 없음
+        st, o1 = self.park("PUT", f"/purchase/purchase-orders/{v01}", {"partner_ref": "Q-V01", "valid_till": "2026-12-31", "lines": [
+            {"line_no": 1, "qty": 10, "unit_minor": 110000, "delivery_on": "2026-12-16"}, {"line_no": 2, "qty": 20, "unit_minor": 3000, "delivery_on": "2026-12-16"}]})
+        self.assertEqual((st, o1["reply"]["partner_ref"]), (200, "Q-V01"), o1)
+        st, o2 = self.vf_park("PUT", f"/purchase/purchase-orders/{v02}", {"partner_ref": "Q-V02", "lines": [{"line_no": 1, "unit_minor": 115000, "delivery_on": "2026-12-14"}]})
+        self.assertEqual(st, 200, o2)
+        self.assertEqual([(ln["qty"], ln["unit_minor"]) for ln in o2["lines"]], [(10, 115000), (0, None)])
 
-        # 추천 견적 2건 전송 → 발주 0건
-        body = {"request_key": "PR-1042", "approval_key": "h-1", "selection_reason": "V01 납기 충족, V02 단가 우위", "offer_ids": [o1, o2]}
-        st, h = self.vf_park("POST", "/purchase/quote-handoffs", body)
-        self.assertEqual((st, [x["rank"] for x in h["offers"]]), (201, [1, 2]))
-        st, again = self.vf_park("POST", "/purchase/quote-handoffs", body)
-        self.assertEqual((st, again["replay"]), (200, True), "같은 승인 키는 처음 결과")
-        self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", {**body, "offer_ids": [o2]})[0], 409)
-        self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", {**body, "approval_key": "h-x", "offer_ids": f"{o1}"})[0], 400, "배열이 아니면 거절")
-        lines, pr = self.lines()
-        self.assertEqual(sum(ln["ordered"] for ln in lines.values()), 0)
-        self.assertFalse([d for d in pr["documents"] if d["state"] == "purchase"])
+        # 대안 비교: 구매요청 품목별로 묶고 싼 순서
+        st, cmp = self.park("GET", f"/purchase/purchase-orders/{v02}/compare")
+        rows = {p["request_line"]: [r["supplier"] for r in p["rows"]] for p in cmp["products"]}
+        self.assertEqual(rows, {"PR-1042/1": ["V01", "V02"], "PR-1042/2": ["V01", "V02"]})
 
-        # ERP에서 V01 도가니 6개만 발주 → 잔량 4 / 20, 합계 792,000원
-        st, po = self.park("POST", f"/purchase/purchase-orders/{v01}/award", {"offer_id": o1, "lines": [{"order_line": 1, "qty": 6}]})
-        self.assertEqual(st, 200, po)
-        self.assertEqual(po["total"]["gross_minor"], 792000)
+        # V01 1번 행을 고르면 V02 같은 품목 행은 수량 0
+        st, chosen = self.park("POST", f"/purchase/purchase-orders/{v01}/lines/1/choose", {})
+        self.assertEqual(st, 200, chosen)
+        self.assertEqual(self.park("GET", f"/purchase/purchase-orders/{v02}")[1]["lines"][0]["qty"], 0)
+        self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{v02}/lines/2/choose", {})[0], 409, "회신 없는 행은 못 고른다")
+
+        # 확정: 열린 대안이 있으면 취소·유지를 정해야 한다. 도가니 6개만 → 합계 792,000원(기준 미만이라 바로 발주)
+        st, err = self.park("POST", f"/purchase/purchase-orders/{v01}/confirm", {"lines": [{"line_no": 1, "qty": 6}]})
+        self.assertEqual((st, err["error"]["alternatives"]), (409, [docs["V02"]["name"]]))
+        st, po = self.park("POST", f"/purchase/purchase-orders/{v01}/confirm", {"lines": [{"line_no": 1, "qty": 6}], "alternatives": "keep"})
+        self.assertEqual((st, po["state"], po["total"]["gross_minor"]), (200, "purchase", 792000), po)
         self.assertEqual(po["lines"][0]["request_line"], "PR-1042/1")
-        lines, _ = self.lines()
-        self.assertEqual((lines["MAT-100101"]["remaining"], lines["MAT-100102"]["remaining"]), (4, 20))
+        lines, pr = self.lines()
+        self.assertEqual((lines["MAT-100101"]["remaining"], lines["MAT-100102"]["remaining"]), (4, 0))
+        self.assertEqual(self.park("GET", f"/purchase/purchase-orders/{v02}")[1]["state"], "draft", "유지한 대안은 열린 채로")
 
-        # 발주 확정된 문서의 RFQ 메일은 닫힌다(PurchaseOrderAwarded 이벤트) → 더 보낼 수 없음
+        # 확정된 문서의 RFQ 메일은 닫힌다(PurchaseOrderConfirmed 이벤트) → 더 보낼 수 없음
         eventually(lambda: self.park("GET", f"/mail/documents/{mail['id']}")[1]["state"] == "closed")
         self.assertEqual(self.park("POST", f"/mail/documents/{mail['id']}/dispatch", {"outcome": "accepted"})[0], 409)
 
         # 잔량 초과 발주는 거절, 취소하면 잔량이 돌아온다
-        st, err = self.park("POST", f"/purchase/purchase-orders/{v02}/award", {"offer_id": o2, "lines": [{"order_line": 1, "qty": 5}]})
+        st, err = self.park("POST", f"/purchase/purchase-orders/{v02}/confirm", {"lines": [{"line_no": 1, "qty": 5}]})
         self.assertEqual(st, 409, err)
-        st, err = self.park("POST", f"/purchase/purchase-orders/{v02}/award", {"offer_id": "abc"})
-        self.assertEqual(st, 400, "숫자가 아닌 견적 ID는 연결이 끊기지 않고 400")
+        self.assertEqual(self.park("PUT", f"/purchase/purchase-orders/{v01}", {"lines": [{"line_no": 1, "unit_minor": 1, "delivery_on": "2026-12-16"}]})[0], 409, "발주된 문서에는 회신을 못 적는다")
         self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{v01}/cancel", {"reason": "테스트"})[0], 200)
-        lines, _ = self.lines()
-        self.assertEqual(lines["MAT-100101"]["remaining"], 10)
+        lines, pr = self.lines()
+        self.assertEqual((lines["MAT-100101"]["remaining"], pr["state"]["code"]), (10, "approved"))
 
-        # 같은 견적요청서를 같은 공급사에 다시 보내면 번호를 붙인 새 발송 건
-        st, again = self.park("POST", f"/purchase/rfqs/{rfq['rfq_id']}/suppliers", {"suppliers": [{"supplier": "V01"}]})
-        self.assertEqual((st, again["documents"][0]["name"]), (201, docs["V01"]["name"] + "-2"), again)
-        # 수정 견적(rev2)이 오면 rev1으로는 발주할 수 없다
-        offer(v02, 112000)
-        st, err = self.park("POST", f"/purchase/purchase-orders/{v02}/award", {"offer_id": o2})
-        self.assertEqual(st, 409, err)
-        self.assertIn("최신 견적", err["error"]["message"])
+        # 회신을 다시 받으면 덮어쓰고 변경 기록에 남는다
+        self.park("PUT", f"/purchase/purchase-orders/{v02}", {"partner_ref": "Q-V02-2", "lines": [{"line_no": 1, "unit_minor": 112000, "delivery_on": "2026-12-14"}]})
+        st, doc = self.park("GET", f"/purchase/purchase-orders/{v02}")
+        self.assertEqual(doc["lines"][0]["unit_minor"], 112000)
+        self.assertIn("공급사 회신 수정", doc["history"][-1]["reason"])
+        self.assertIn("115000 → 10×112000", doc["history"][-1]["reason"])
 
     def test_5_confirm_without_quote_and_po_mail(self):
-        """Odoo 18 RFQ의 Confirm Order: 회신 견적 없이 거래처 단가표로 바로 발주하고, 발주서를 메일로 보낸다."""
-        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "단가 계약품 보충",
-                                                                  "lines": [{"item_code": "MAT-100101", "qty": 2}, {"item_code": "MAT-100102", "qty": 10}]})
-        key = pr["request_key"]
-        self.assertEqual(self.jung("POST", f"/purchase/purchase-requests/{key}/review", {})[0], 200)
-        self.assertEqual(self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})[0], 200)
+        """Odoo 18 RFQ의 Confirm Order: 회신 없이 거래처 단가표로 바로 발주하고, 발주서를 메일로 보낸다. 잠근 발주는 못 취소한다."""
+        key = self.new_pr([{"item_code": "MAT-100101", "qty": 2}, {"item_code": "MAT-100102", "qty": 10}], "단가 계약품 보충")
+        self.approve(key)
         st, made = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})
         oid = made["documents"][0]["order_id"]
         st, rfq_mail = self.park("POST", "/mail/documents", {"order_id": oid})
         self.assertEqual(self.kim("POST", f"/purchase/purchase-orders/{oid}/confirm", {})[0], 403, "요청자 역할은 발주를 확정하지 못한다")
 
         st, po = self.park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})
-        self.assertEqual((st, po["state"], po["award"]), (200, "purchase", None), po)
+        self.assertEqual((st, po["state"]), (200, "purchase"), po)
         self.assertEqual([ln["unit_minor"] for ln in po["lines"]], [120000, 3000], "V01 단가표")
         self.assertEqual(po["total"]["gross_minor"], 297000)
         self.assertTrue(po["confirmed_at"])
-        self.assertEqual(sum(ln["remaining"] for ln in self.vf_park("GET", f"/purchase/purchase-requests/{key}")[1]["lines"]), 0)
+        st, pr = self.vf_park("GET", f"/purchase/purchase-requests/{key}")
+        self.assertEqual((sum(ln["remaining"] for ln in pr["lines"]), pr["state"]["code"]), (0, "done"), "다 발주되면 구매요청 완료")
         self.assertIn(oid, [h["order_id"] for h in self.vf_park("GET", "/purchase/purchase-history?supplier=V01")[1]])
 
-        # 견적요청 메일은 닫히고, 발주서 메일은 확정된 문서에만 쓸 수 있다 (Ven:Fit은 못 쓴다)
+        # 견적요청 메일은 닫히고, 발주서 메일은 확정된 문서에만 쓸 수 있다
         eventually(lambda: self.park("GET", f"/mail/documents/{rfq_mail['id']}")[1]["state"] == "closed")
         self.assertEqual(self.park("POST", "/mail/documents", {"order_id": oid})[0], 409)
         st, po_mail = self.park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})
@@ -168,19 +178,25 @@ class VdfFlowTest(unittest.TestCase):
         st, sent = self.park("POST", f"/mail/documents/{po_mail['id']}/approve", {"approval_key": f"po-{oid}", "revision": 1})
         self.assertEqual(self.park("POST", f"/mail/documents/{po_mail['id']}/dispatch", {"outcome": "accepted"})[1]["state"], "queued")
         self.assertEqual(self.park("GET", f"/purchase/purchase-orders/{oid}")[1]["state"], "purchase", "발주서 메일은 상태를 되돌리지 않는다")
-        # 발주를 취소하면 아직 안 보낸 발주서 메일도 닫힌다
+
+        # 잠금(Odoo Lock): 잠긴 발주도 발주서는 쓸 수 있고, 취소는 잠금을 풀어야 된다
+        self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{oid}/lock", {})[1]["state"], "done")
+        self.assertEqual(self.park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})[0], 201)
+        self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{oid}/cancel", {})[0], 409)
+        self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{oid}/unlock", {})[1]["state"], "purchase")
+        # 발주를 취소하면 아직 안 보낸 발주서 메일도 닫히고 구매요청은 다시 승인 완료
         draft = self.park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})[1]
         self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{oid}/cancel", {"reason": "테스트"})[0], 200)
         eventually(lambda: self.park("GET", f"/mail/documents/{draft['id']}")[1]["state"] == "closed")
+        self.assertEqual(self.vf_park("GET", f"/purchase/purchase-requests/{key}")[1]["state"]["code"], "approved")
 
-        # 최소 수량을 못 채우면 쓸 단가가 없다 → 회신 견적으로 확정하라는 안내
-        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "소량", "lines": [{"item_code": "MAT-100102", "qty": 5}]})
-        key = pr["request_key"]
-        self.jung("POST", f"/purchase/purchase-requests/{key}/review", {}); self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})
+        # 최소 수량을 못 채우면 쓸 단가가 없다 → 공급사 회신을 먼저 적으라는 안내
+        key = self.new_pr([{"item_code": "MAT-100102", "qty": 5}], "소량")
+        self.approve(key)
         oid = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})[1]["documents"][0]["order_id"]
         st, err = self.park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})
         self.assertEqual(st, 409, err)
-        self.assertIn("회신 견적", err["error"]["message"])
+        self.assertIn("공급사 회신", err["error"]["message"])
 
     def test_4_create_request_and_history(self):
         st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "예비품", "lines": [{"item_code": "MAT-100102", "qty": 5}]})
@@ -203,38 +219,54 @@ class VdfFlowTest(unittest.TestCase):
         a, b = (self.kim("POST", "/purchase/purchase-requests", body)[1]["request_key"] for _ in range(2))
         self.assertNotEqual(a, b, "키 없이 보내면 예전처럼 따로 등록")
 
-    def test_7_handoff_content(self):
-        """Ven:Fit 이 받은 견적 내용을 보내면 ERP 에 견적요청서·회신 견적이 생기고, 직원이 그 견적으로 발주한다."""
-        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "벤핏 견적",
+    def test_7_adapter_through_api_keys(self):
+        """외부 시스템(어댑터)은 직원 키로 직원이 하는 일을 똑같이 한다: 요청자 키로 구매요청, 구매 담당자 키로 RFQ·회신·확정."""
+        st, pr = self.kim("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "외부 연동 요청",
                                                                   "lines": [{"item_code": "MAT-100101", "qty": 4}, {"item_code": "MAT-100102", "qty": 8}]})
         key = pr["request_key"]
-        self.jung("POST", f"/purchase/purchase-requests/{key}/review", {}); self.choi("POST", f"/purchase/purchase-requests/{key}/approve", {})
-
-        def quote(supplier, price):
-            return {"supplier": supplier, "external_number": f"VF-{supplier}", "valid_till": "2026-12-31",
-                    "lines": [{"request_line": 1, "offered_qty": 4, "unit_minor": price, "tax_bp": 1000, "delivery_on": "2026-12-16"}]}
-        body = {"request_key": key, "approval_key": f"vf-{key}", "selection_reason": "V02 단가 우위", "offers": [quote("V02", 110000), quote("V01", 120000)]}
-        st, h = self.vf_park("POST", "/purchase/quote-handoffs", body)
-        self.assertEqual(st, 201, h)
-        self.assertEqual([(o["rank"], o["supplier"], o["lines"][0]["unit_minor"], o["request_key"]) for o in h["offers"]],
-                         [(1, "V02", 110000, key), (2, "V01", 120000, key)])
-        self.assertRegex(h["receipt_no"], r"^QH-\d{8}-\d{3}$", "ERP 가 매긴 접수번호(FR-15)")
-        again = self.vf_park("POST", "/purchase/quote-handoffs", body)[1]
-        self.assertEqual((again["replay"], again["receipt_no"]), (True, h["receipt_no"]), "같은 내용은 처음 결과와 같은 접수번호")
-        self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", {**body, "offers": [quote("V02", 100000), quote("V01", 120000)]})[0], 409, "같은 키, 다른 단가")
-        st, listed = self.vf_park("GET", f"/purchase/quote-handoffs?request_key={key}")
-        self.assertEqual((st, [x["receipt_no"] for x in listed]), (200, [h["receipt_no"]]), "보낸 추천 견적 조회에도 접수번호")
-        for b, why in (({**body, "approval_key": "vf-both", "offer_ids": [1]}, "offer_ids 와 offers 를 같이"),
-                       ({**body, "approval_key": "vf-v99", "offers": [quote("V99", 1)]}, "ERP 에 없는 공급사")):
-            self.assertEqual(self.vf_park("POST", "/purchase/quote-handoffs", b)[0], 400, why)
-
-        # 직원 화면: 견적 비교에 두 곳이 보이고, 1순위 견적으로 바로 발주 → 잔량이 준다
-        self.assertEqual(sorted(o["supplier"] for o in self.park("GET", f"/purchase/purchase-requests/{key}/offers")[1]["offers"]), ["V01", "V02"])
-        top = h["offers"][0]
-        st, po = self.park("POST", f"/purchase/purchase-orders/{top['order_id']}/award", {"offer_id": top["offer_id"]})
+        self.assertEqual(self.kim("POST", f"/purchase/purchase-requests/{key}/request-approval", {})[0], 200)
+        self.assertEqual(self.vf("C01/IC/jung", "POST", f"/purchase/purchase-requests/{key}/validate", {})[0], 200, "팀장 키로 1단계")
+        self.assertEqual(self.vf("C01/IC/choi", "POST", f"/purchase/purchase-requests/{key}/validate", {})[1]["state"]["code"], "approved")
+        st, made = self.vf_park("POST", "/purchase/purchase-orders", {
+            "supplier": "V02", "title": "외부 연동 RFQ", "due_at": "2026-12-20 18:00", "alternatives": [{"supplier": "V01"}],
+            "lines": [{"request_key": key, "request_line": 1}, {"request_key": key, "request_line": 2}]})
+        self.assertEqual(st, 201, made)
+        first, alt = made["order_id"], made["created_alternatives"][0]["order_id"]
+        self.assertEqual([ln["line_no"] for ln in made["lines"]], [10, 20])
+        self.vf_park("PUT", f"/purchase/purchase-orders/{first}", {"lines": [{"line_no": 10, "unit_minor": 110000, "delivery_on": "2026-12-16"}]})
+        self.vf_park("PUT", f"/purchase/purchase-orders/{alt}", {"lines": [{"line_no": 10, "unit_minor": 120000, "delivery_on": "2026-12-12"},
+                                                                         {"line_no": 20, "unit_minor": 3000, "delivery_on": "2026-12-12"}]})
+        st, cmp = self.vf_park("GET", f"/purchase/purchase-orders/{first}/compare")
+        self.assertEqual([r["supplier"] for r in cmp["products"][0]["rows"]], ["V02", "V01"], "1번 품목은 V02 가 싸다")
+        st, po = self.vf_park("POST", f"/purchase/purchase-orders/{first}/confirm", {"alternatives": "keep"})
         self.assertEqual((st, po["total"]["net_minor"]), (200, 440000), po)
-        lines = {ln["line_no"]: ln for ln in self.vf_park("GET", f"/purchase/purchase-requests/{key}")[1]["lines"]}
-        self.assertEqual((lines[1]["remaining"], lines[2]["remaining"]), (0, 8))
+        st, po2 = self.vf_park("POST", f"/purchase/purchase-orders/{alt}/confirm", {"lines": [{"line_no": 10, "qty": 0}]})
+        self.assertEqual((st, po2["total"]["net_minor"]), (200, 24000), "남은 대안에서 2번 품목만 발주")
+        st, pr = self.vf_park("GET", f"/purchase/purchase-requests/{key}")
+        self.assertEqual((pr["state"]["code"], [d["state"] for d in pr["documents"]]), ("done", ["purchase", "purchase"]))
+        self.assertEqual(self.kim("POST", f"/purchase/purchase-orders/{first}/cancel", {})[0], 403, "요청자 키로는 발주를 못 건드린다")
+
+    def test_10_reject_and_order_approval(self):
+        """반려(OCA reject_tier) → 초안으로 되돌림, 기준 금액 이상 발주는 구매팀 승인(Odoo to approve)."""
+        key = self.new_pr([{"item_code": "MAT-100101", "qty": 50}], "도가니 대량")
+        self.assertEqual(self.jung("POST", f"/purchase/purchase-requests/{key}/validate", {})[0], 409, "초안은 승인 대상이 아니다")
+        self.kim("POST", f"/purchase/purchase-requests/{key}/request-approval", {})
+        st, pr = self.jung("POST", f"/purchase/purchase-requests/{key}/reject", {"comment": "수량 근거 보완"})
+        self.assertEqual((st, pr["state"]["code"], pr["reviews"][0]["comment"]), (200, "rejected", "수량 근거 보완"))
+        self.assertEqual(self.kim("POST", f"/purchase/purchase-requests/{key}/reset", {})[1]["state"]["code"], "draft")
+        self.approve(key)
+
+        oid = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})[1]["documents"][0]["order_id"]
+        st, po = self.park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})
+        self.assertEqual((st, po["state"], po["total"]["gross_minor"]), (200, "to approve", 6600000), po)
+        self.assertEqual(self.vf_park("GET", f"/purchase/purchase-requests/{key}")[1]["lines"][0]["remaining"], 0, "승인 대기도 잔량에서 뺀다")
+        self.assertEqual(self.park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})[0], 409, "승인 전에는 발주서 메일 불가")
+        self.assertEqual(self.park("POST", f"/purchase/purchase-orders/{oid}/approve", {})[0], 403)
+        self.assertEqual(self.jung("POST", f"/purchase/purchase-orders/{oid}/approve", {})[0], 403, "구매팀 승인자만")
+        st, po = self.choi("POST", f"/purchase/purchase-orders/{oid}/approve", {})
+        self.assertEqual((po["state"], po["approved_by"]), ("purchase", "choi"))
+        self.assertEqual(self.choi("GET", "/purchase/settings")[1], {"double_validation": True, "double_validation_minor": 5000000})
+        self.assertEqual(self.park("PUT", "/purchase/settings", {"double_validation_minor": 1})[0], 403)
 
     def test_8_venfit_reads(self):
         """Ven:Fit 이 PR 등록 전·업체 추천 때 읽는 기준정보와 거래 실적(수행계획서 v1.0 §3.4)."""

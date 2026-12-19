@@ -86,10 +86,10 @@ kind delete cluster --name mock-erp
   - 빈 ERP는 기동할 때 `policy.py`의 정책 문서 기본값으로 버전 1을 만듭니다.
   - 도담 권한만 회수할 수 있습니다: `DELETE .../admin/permissions?site_code=&employee_id=&menu_code=&action_code=`
 - 연결된 코드(사업장·부서·단위·품목·거래처)가 없으면 409와 함께 무엇을 먼저 등록할지 알려 줍니다.
-- 이 경로들은 Ven:Fit 외부 API 허용 목록에 없어서 게이트웨이에서 404입니다.
+- 이 경로들은 관리자 역할만 됩니다. 도담은 Ven:Fit 외부 API 허용 목록에 없어서 게이트웨이에서 404이고, VDF는 외부 API로 와도 키 주인이 관리자가 아니면 403입니다.
 - 시연 데이터(`seed.sql`)는 `--demo`나 `VDF_SEED=1`, `DODAM_SEED=1`일 때만 들어갑니다. 테스트는 시연 데이터를 켜고 돕니다.
 - 시연 데이터는 실제로 몇 달 쓴 ERP처럼 넣었습니다.
-  - VDF: 2026-09-01~12-07 석 달 치. OLED 패널 공장 자재 48품목(`MAT-` 자재코드: 설비 예비품·클린룸·공정 소모품·유틸리티·전기), 거래처 32(1곳은 거래 중지), 단가 93(10/1 재계약으로 바뀐 단가 포함), 구매요청 44(인천·평택·아산), 견적요청서 39, 공급사별 발송 건 72(발주 46·취소 18·회신 대기 5), 회신 견적 40, 발송 메일 88
+  - VDF: 2026-09-01~12-07 석 달 치. OLED 패널 공장 자재 48품목(`MAT-` 자재코드: 설비 예비품·클린룸·공정 소모품·유틸리티·전기), 거래처 32(1곳은 거래 중지), 단가 93(10/1 재계약으로 바뀐 단가 포함), 구매요청 44(인천·평택·아산, 승인 대기 3·승인 완료 5·완료 36), 공급사별 RFQ·발주 문서 72(발주 12·잠김 34·취소 18·RFQ 8, 그중 4건은 구매팀 발주 승인을 거침), 회신 40, 발송 메일 88
     - VDF 시드 세 파일(`vdf/master`·`purchase`·`mail`의 `seed.sql`)은 생성기로 만듭니다. 직접 고치지 말고 `vdf/make_seed.py`를 고친 뒤 다시 만들고 테스트를 돌립니다. 같은 생성기면 몇 번을 돌려도 결과가 같습니다.
 
       ```cmd
@@ -100,7 +100,7 @@ kind delete cluster --name mock-erp
 
   - 도담: 품목 20, 거래처 20, 청구품의 20(작성·상신·승인·반려·종결), 발주 6, 입고 9(검사 대기·재고 반영)
   - 인수인계서 시나리오(PR-1042, QP20261201001)는 그대로 들어 있습니다.
-  - 가상 고객사 구매요청서 예시(VDF 아산 제1공장 `PR-1043`, TFE 증착기 보전 부품 3품목 중 1개는 미등록 자재)와 RFQ 작성 정책 §9 예시(`RFQ-20261207-001`, 일반 물품 견적)가 들어 있습니다.
+  - 가상 고객사 구매요청서 예시(VDF 아산 제1공장 `PR-1043`, TFE 증착기 보전 부품 3품목 중 1개는 미등록 자재)와 RFQ 작성 정책 §9 예시(RFQ 묶음 `P00001`: 문서 1~3, V14·V16·V07, 일반 물품 견적)가 들어 있습니다.
 
 ## 직원용 화면
 
@@ -113,10 +113,10 @@ kind delete cluster --name mock-erp
 
 | | VDF디스플레이 | 도담푸드 |
 | --- | --- | --- |
-| 구매요청·견적요청 항목 | Ven:Fit 가상 고객사 구매요청서 양식(문서유형, 제목, 요청 부서, 구매 담당 조직, 품목별 납기·설비, 2단계 승인, 첨부)과 견적요청서(RFQ) 작성 정책(유형 4종, 유형별 필수·선택·조건부 항목, 부분 견적·대체품). 정책 표는 `purchase/policy.py` | 같은 양식과 정책. 결재는 K-ERP처럼 한 번이고 결재이력을 남깁니다. 유형별 항목 수준은 관리자가 **견적요청정책** 화면에서 바꿉니다(기본값은 `policy.py`, 바꿀 때마다 새 버전) |
-| 근거 | Odoo 18 구매 앱 공식 문서: [Requests for quotation](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/rfq.html), [Call for tenders](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/calls_for_tenders.html) | 뉴젠 K-ERP 공개 제안서: p.17 구매 흐름, p.19 공통 화면, p.48 그리드, p.51 종결관리 |
+| 구매요청·견적요청 항목 | Ven:Fit 가상 고객사 구매요청서 양식(문서유형, 제목, 요청 부서, 구매 담당 조직, 품목별 납기·설비, 단계 승인 두 개, 첨부)과 견적요청서(RFQ) 작성 정책(유형 4종, 유형별 필수·선택·조건부 항목, 부분 견적·대체품). 정책 표는 `purchase/policy.py` | 같은 양식과 정책. 결재는 K-ERP처럼 한 번이고 결재이력을 남깁니다. 유형별 항목 수준은 관리자가 **견적요청정책** 화면에서 바꿉니다(기본값은 `policy.py`, 바꿀 때마다 새 버전) |
+| 근거 | Odoo 18 구매 앱 공식 문서: [Requests for quotation](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/rfq.html), [Call for tenders](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/calls_for_tenders.html), [Purchase order approval](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/control_bills.html). 구매요청과 단계 승인은 OCA [purchase_request](https://github.com/OCA/purchase-workflow/tree/18.0/purchase_request)·[purchase_request_tier_validation](https://github.com/OCA/purchase-workflow/tree/18.0/purchase_request_tier_validation) | 뉴젠 K-ERP 공개 제안서: p.17 구매 흐름, p.19 공통 화면, p.48 그리드, p.51 종결관리 |
 | 배치 | SAP Fiori형: 위 셸 바(메뉴·사업장·계정), 이동 경로 + 필터 줄, 건수 줄 + 신규가 붙은 목록(견적요청은 보낼 것·회신 대기 타일), 상세(머리에 제목·주 동작·핵심 값·진행 단계, 본문 탭, 오른쪽 변경 기록). | 왼쪽 트리 메뉴, 열린 화면 탭 + 툴바(조회·신규·저장·인쇄·닫기), 회사·사업장·사원 줄과 화면 기능 버튼, 조회조건, 왼쪽 목록 + 오른쪽 상세 탭, 아래 안내 줄 |
-| 업무 | 구매요청 등록 → 1차 승인(요청 부서 팀장) → 2차 승인(구매팀) → 견적요청서 작성(유형별 항목, 여러 PR 품목) → 공급사 추가 → 이메일로 보내기 → 회신 견적 등록(부분·대체품·유형별 응답) → 품목별 비교 → 이 견적으로 발주(미등록 자재는 자재코드 지정). 견적 없이 발주 확정, 발주서 이메일·인쇄, 취소, Ven:Fit 추천 보기 | 청구품의등록·상신 → 청구품의승인(결재 의견, 승인·반려) → 견적요청등록(발송 처리) → 견적접수비교(응답 등록, 이 견적으로 발주) 또는 발주등록(단가 이력에서 선택) → 발주서 출력, 종결처리 → 입고처리(입고의뢰·입고 → 검사 → 재고 반영). 추천견적접수에서 바로 발주 작성 |
+| 업무 | 구매요청 초안 → 승인 요청 → 단계 승인(요청 부서 팀장 → 구매팀, 반려·초안으로) → RFQ 작성(공급사마다 한 장, 대안으로 묶음, 유형별 항목, 여러 요청 품목) → 이메일로 보내기 → 회신을 RFQ 행에 입력(부분·대체품·유형별 응답) → 대안 비교와 품목별 선택 → 발주 확정(대안 취소·유지, 미등록 자재는 자재코드 지정, 기준 금액 이상이면 구매팀 발주 승인) → 발주서 이메일·인쇄, 잠금·잠금 해제, 취소 | 청구품의등록·상신 → 청구품의승인(결재 의견, 승인·반려) → 견적요청등록(발송 처리) → 견적접수비교(응답 등록, 이 견적으로 발주) 또는 발주등록(단가 이력에서 선택) → 발주서 출력, 종결처리 → 입고처리(입고의뢰·입고 → 검사 → 재고 반영). 추천견적접수에서 바로 발주 작성 |
 | 기준정보 | 사업장, 부서, 사용자(역할), 단위, 품목, 거래처, 거래처 담당자, 단가, 재고 참고 | 사업장, 사원, 권한(부여·회수), 품목, 거래처, 단가, 구매단계설정(새 버전), 견적요청정책(새 버전) |
 
 실제 ERP에 있어서 더한 기능:
@@ -124,9 +124,9 @@ kind delete cluster --name mock-erp
 - **VDF 발주 확정** (Odoo의 Confirm Order): 회신 견적 없이 견적요청에서 바로 발주합니다. `POST /purchase/purchase-orders/{id}/confirm`
   - 단가는 그 공급사 단가표에서 고릅니다. 오늘 유효하고 최소 주문 수량이 발주 수량 이하인 것 중, 최소 주문 수량이 가장 큰 것(같으면 싼 것)입니다.
   - 납기는 오늘 + 납기 일수입니다. 세율은 10%로 고정입니다(`shortcut:`).
-  - 쓸 수 있는 단가가 없는 줄이 있으면 409와 함께 회신 견적을 등록하라고 알려 줍니다.
+  - 쓸 수 있는 단가가 없는 줄이 있으면 409와 함께 공급사 회신을 먼저 적으라고 알려 줍니다.
 - **VDF 발주서 이메일** (Odoo의 Send PO by Email): 메일 템플릿 `PO`를 씁니다. `POST /mail/documents {order_id, template: "PO"}`
-  - 발주 상태에서만 만들 수 있습니다. Ven:Fit 외부 API로는 만들기·승인·발송 모두 403입니다.
+  - 발주·잠김 상태에서만 만들 수 있습니다.
 - **도담 발주서 출력과 종결처리 창** (K-ERP 발주서, 종결관리): 결재란이 있는 발주서를 인쇄하고, 종결일자·종결사유 창으로 발주와 청구품의를 종결합니다. 서버 API는 그대로입니다.
 
 화면 규칙과 근거:
@@ -134,7 +134,7 @@ kind delete cluster --name mock-erp
 - 지금 어느 단계이고 다음에 누가 무엇을 하는지 늘 보여 주고, 오류는 서버가 준 원인과 다음 할 일을 그대로 보여 줍니다. 근거: [Babaian et al. (2014)](https://www.scitepress.org/Papers/2014/50990/50990.pdf)의 진행 안내·오류 설명 원칙.
 - 앞 단계에서 정해진 값은 다시 입력받지 않습니다. 근거: [Topi et al. (2005)](https://www.scitepress.org/Papers/2005/25223/25223.pdf)가 지적한 반복 입력 문제.
   - 견적 수량은 RFQ 수량으로 채웁니다.
-  - 발주 수량은 잔량이나 Ven:Fit 추천 수량으로, 단가는 고른 거래처의 단가 이력으로 채웁니다.
+  - 발주 수량은 잔량이나 RFQ 행의 지금 수량으로, 단가는 회신 단가나 거래처 단가 이력으로 채웁니다.
   - 입고 수량은 미도착 수량으로 채웁니다.
 - 다른 서비스가 이벤트로 반영하는 결과(메일 발송 → RFQ 발송됨, 재고 반영 → 발주의 재고반영 수량)는 작업 직후 한 번 더 읽어 보여 줍니다.
 - 도담 입고처리는 검사 필수 사업장에서 검사 전인 입고를 "검사 대기"로 보여 주고, 검사 뒤에만 재고 반영 버튼을 냅니다(라인 상태 API의 `inspection_required`).
@@ -147,10 +147,10 @@ mock_companies/
 ├─ run.py              실행기 (전체 / 회사별 / 서비스 하나)
 ├─ kit/web.py          두 회사가 함께 쓰는 작은 HTTP·SQLite 도구 (표준 라이브러리)
 ├─ vdf/              VDF디스플레이
-│  ├─ gateway/         Ven:Fit 외부 API. X-Api-Key 검사, 대응표 경로만 /api/{master|purchase|mail}/... 로 넘김
+│  ├─ gateway/         외부 API. 직원별 X-Api-Key 를 그 직원(X-Erp-User)으로 바꿔 /api/{master|purchase|mail}/... 로 넘김(/internal 만 막음)
 │  ├─ web/             직원용 진입점. 모든 업무 경로를 내부 서비스로 넘김
 │  ├─ master/          조직·사용자·거래처·품목·단가·예시 재고 + 기준정보 관리(/admin)
-│  ├─ purchase/        구매요청 → 공급사별 RFQ → 회신 견적 → 추천 견적 수신 → 발주 전환
+│  ├─ purchase/        구매요청(단계 승인) → 공급사별 RFQ(대안 묶음) → 회신·비교·선택 → 발주 확정(금액 기준 승인) → 잠금
 │  └─ mail/            견적요청 메일 초안·발송 승인·로컬 발송 큐
 ├─ dodam/              도담푸드
 │  ├─ gateway/         Ven:Fit 외부 API. Bearer 토큰 검사, 대응표 경로만 /erp/{master|purchase|receiving}/... 로 넘김
@@ -191,50 +191,56 @@ mock_companies/
 
 ## VDF디스플레이 (B형)
 
-헤더 두 개가 필요합니다: `X-Api-Key: vdf-demo-key`, `X-Erp-User: 회사/사업장/로그인`.
+2026-12-19부터 Odoo 18 구매 앱과 OCA purchase_request 구조를 따릅니다. ERP를 실제 구조로 고친 것이고 Ven:Fit 연동 설계는 바꾸지 않았습니다. 이런 ERP와 붙는 것은 Ven:Fit 어댑터의 책임입니다. 어댑터가 부를 API는 [docs/vdf-adapter-api.md](docs/vdf-adapter-api.md)에 있습니다.
+
+- 직원용(8100)은 `X-Erp-User: 회사/사업장/로그인`으로 계정을 고릅니다(`shortcut:`, 운영이면 SSO).
+- 외부 API(8101)는 직원별 `X-Api-Key` 하나로 들어오고, 그 직원의 역할만큼만 됩니다. 시연 키는 `vdf-demo-<로그인>`입니다.
 
 | 계정 | 역할 | 용도 |
 | --- | --- | --- |
 | `C01/IC/kim` | requester | 인천 설비팀. 본인 요청만 보임 |
-| `C01/IC/jung` · `ahn` · `oh` | approver | 인천 설비팀·생산팀·품질팀 팀장. 자기 부서 요청의 1차 승인 |
-| `C01/IC/park` | buyer | 인천 구매. 견적요청서, 회신 견적, 추천 견적 수신, 발주 |
-| `C01/IC/choi` | approver | 인천 구매팀. 2차 승인 |
-| `C01/PT/moon` · `seo` | approver | 평택 설비팀 1차 승인 · 평택 구매팀 2차 승인 |
+| `C01/IC/jung` · `ahn` · `oh` | approver | 인천 설비팀·생산팀·품질팀 팀장. 자기 부서 요청의 1단계 승인 |
+| `C01/IC/park` | buyer | 인천 구매. RFQ, 회신 입력, 비교·선택, 발주 확정 |
+| `C01/IC/choi` | approver | 인천 구매팀. 2단계 승인과 금액 기준 발주 승인, 구매 설정 |
+| `C01/PT/moon` · `seo` | approver | 평택 설비팀 1단계 · 평택 구매팀 2단계 |
 | `C01/AS/M12345` | requester | 아산 제1공장 설비보전팀 김민준. `PR-1043` 요청자 |
-| `C01/AS/M10021` · `P10007` | approver | 아산 설비보전팀 1차 승인(이성민) · 아산 구매팀 `P100` 2차 승인(박지현) |
-| `C01/AS/P10031` | buyer | 아산 구매팀 박민수. `RFQ-20261207-001` 담당 |
+| `C01/AS/M10021` · `P10007` | approver | 아산 설비보전팀 1단계(이성민) · 아산 구매팀 `P100` 2단계(박지현) |
+| `C01/AS/P10031` | buyer | 아산 구매팀 박민수. RFQ 묶음 `P00001` 담당 |
 | `C01/PT/lee` | buyer | 다른 사업장 (평택). 인천 요청이 안 보여야 함 |
 | `C02/IC/han` | buyer | 다른 회사 (VDF소재). 인천 요청이 안 보여야 함 |
 
-아래 경로는 직원용(8100)에서 모두 열리고, Ven:Fit 외부 API(8101)에서는 [대응표](docs/venfit-integration.md) 경로만 열립니다.
+시드 구매요청 `PR-1042`: 증발원 도가니 `MAT-100101` 10개 + 증발원 플랜지 가스켓 `MAT-100102` 20개, 상태 `to_approve`(팀장 승인 차례).
 
-시드 구매요청 `PR-1042`: 증발원 도가니 `MAT-100101` 10개 + 증발원 플랜지 가스켓 `MAT-100102` 20개, 상태 `10 등록`.
+상태는 Odoo와 같습니다.
 
-1차 승인은 PR의 요청 부서 승인자만, 2차 승인은 사업장의 구매 담당 조직(기준정보 사업장의 `purchasing_dept`, 기본 `PUR`) 승인자만 할 수 있습니다. 다른 부서 승인자는 403입니다.
+- 구매요청: `draft` → `to_approve` → `approved` → `done`(품목이 모두 발주됨), 반려는 `rejected`. 단계 승인은 1단계 요청 부서 승인자, 2단계 사업장 구매 담당 조직(기준정보 사업장의 `purchasing_dept`, 기본 `PUR`) 승인자 순서로만 됩니다. 다른 부서 승인자는 403입니다.
+- RFQ·발주: `draft` → `sent` → (`to approve`) → `purchase` → `done`(잠김), `cancel`. 공급사마다 한 장이고 같은 요구로 보낸 문서는 `alternative_group`으로 묶입니다. 세금 포함 합계가 회사 기준(기본 5,000,000원, `PUT /purchase/settings`) 이상이면 확정할 때 `to approve`로 갑니다.
 
 | 작업 | 경로 (`/api` 뒤) |
 | --- | --- |
-| 구매요청 목록·상세 (품목별 요청·발주·잔량) | `GET /purchase/purchase-requests`, `GET /purchase/purchase-requests/PR-1042`. 요청 키로 찾기 `?external_id=` |
-| 구매요청 등록 | `POST /purchase/purchase-requests` `{need_by, reason, lines:[{item_code, qty}]}`. 선택: `title`, `doc_type`, `remark`, `attachments`, 품목별 `need_by`·`equipment`·`note`, 미등록 자재는 `item_name`·`specification`·`uom`, 요청 키 `external_id`(같은 키로 다시 보내면 409와 처음 `request_key`) |
-| 1차 승인 / 2차 승인 (approver) | `POST /purchase/purchase-requests/{key}/review`, `/approve` `{comment}` |
+| 구매요청 목록·상세 (품목별 요청·발주·잔량, 승인 단계) | `GET /purchase/purchase-requests[?state=&external_id=]`, `GET /purchase/purchase-requests/PR-1042` |
+| 구매요청 등록 (초안) | `POST /purchase/purchase-requests` `{need_by, reason, lines:[{item_code, qty}]}`. 선택: `title`, `doc_type`, `remark`, `attachments`, 품목별 `need_by`·`equipment`·`note`, 미등록 자재는 `item_name`·`specification`·`uom`, 요청 키 `external_id`(같은 키로 다시 보내면 409와 처음 `request_key`) |
+| 승인 요청 / 초안으로 | `POST /purchase/purchase-requests/{key}/request-approval`, `/reset` |
+| 단계 승인 / 반려 (approver) | `POST /purchase/purchase-requests/{key}/validate`, `/reject` `{comment}` |
 | 작성 정책 (유형별 항목 표) | `GET /purchase/rfq-policy` |
-| 견적요청서 작성·목록·상세 | `POST /purchase/rfqs` `{rfq_type, title, due_at, lines:[{request_key, request_line, qty, ...}], attrs, suppliers}`, `GET /purchase/rfqs`, `GET /purchase/rfqs/{id}` |
-| 공급사 추가 (공급사별 발송 건) | `POST /purchase/rfqs/{id}/suppliers` `{suppliers:[{supplier:"V01"}]}` |
-| 일반 물품 견적요청 바로 만들기 | `POST /purchase/purchase-requests/{key}/rfqs` `{suppliers:[{supplier:"V01"}, {supplier:"V02"}]}` (예전 경로 그대로, PR 전 품목) |
+| RFQ 작성 (공급사별, 대안 묶음) | `POST /purchase/purchase-orders` `{supplier, rfq_type, title, due_at, lines:[{request_key, request_line, qty, ...}], attrs, alternatives:[{supplier}]}` |
+| 승인된 요청으로 바로 만들기 | `POST /purchase/purchase-requests/{key}/rfqs` `{suppliers:[{supplier:"V01"}, {supplier:"V02"}]}` |
+| 대안 더하기 | `POST /purchase/purchase-orders/{id}/alternatives` `{suppliers:[{supplier}]}` |
+| RFQ·발주 목록·상세 | `GET /purchase/purchase-orders?state=&request_key=&alternative_group=`, `GET /purchase/purchase-orders/{id}` |
+| 공급사 회신 입력 | `PUT /purchase/purchase-orders/{id}` `{partner_ref, valid_till, lines:[{line_no, qty, unit_minor, delivery_on}]}` (없는 행은 공급 불가, 다시 보내면 덮어쓰고 기록) |
+| 대안 비교 / 품목 선택 | `GET /purchase/purchase-orders/{id}/compare`, `POST /purchase/purchase-orders/{id}/lines/{line_no}/choose` |
+| 발주 확정 | `POST /purchase/purchase-orders/{id}/confirm` `{alternatives: "cancel"\|"keep", lines:[{line_no, qty, item_code}]}`. 회신 단가가 없는 행은 단가표, 미등록 자재는 `item_code` 필요 |
+| 발주 승인 / 잠금 / 잠금 해제 / 취소 | `POST .../approve`(구매팀 승인자), `.../lock`, `.../unlock`, `.../cancel` |
 | 첨부 내려받기 | `GET /purchase/attachments/{id}` |
-| 견적요청·발주 목록 | `GET /purchase/purchase-orders?state=draft,sent` (`state`는 `draft`·`sent`·`purchase`·`cancel`을 쉼표로) |
 | 메일 초안 → 수정 → 승인 → 발송 | `POST /mail/documents {order_id, template}` (`RFQ` 기본, 발주서는 `PO`), `PUT /mail/documents/{id}`, `POST .../approve {approval_key, revision}`, `POST .../dispatch {outcome}` |
-| 메일함 (직원 화면만): 받은 메일 / 보낸 메일 | 받은 메일(공급사 회신) `GET /mail/inbox` (최근 것부터, `?order_id=`로 그 문서의 회신만), `GET /mail/inbox/{id}`, `POST /mail/inbox/{id}/read`. 실제 수신은 없고 시연 데이터만 있음. 보낸 메일 `GET /mail/documents` (`?order_id=` 없으면 사업장 전체, 회신 수 `replies`) |
-| 회신 견적 등록 / 비교 | `POST /purchase/purchase-orders/{id}/offers`, `GET /purchase/purchase-requests/{key}/offers` |
-| **추천 견적 수신** (발주 안 만듦) | `POST /purchase/quote-handoffs` `{request_key, approval_key, selection_reason, offer_ids:[1순위, 2순위]}` 또는 `offer_ids` 대신 견적 내용 `offers:[{supplier, external_number, valid_till, lines:[{request_line, offered_qty, unit_minor, tax_bp, delivery_on}]}]`(견적요청서·회신 견적을 ERP가 만듦). 응답·목록(`GET /purchase/quote-handoffs?request_key=`)에 ERP 접수번호 `receipt_no`(`QH-YYYYMMDD-NNN`) |
-| 회신 견적으로 발주 (ERP 구매 담당자) / 취소 | `POST /purchase/purchase-orders/{id}/award {offer_id, lines:[{order_line, qty, item_code}]}`, `/cancel`. 미등록 자재 줄은 `item_code`가 없으면 409 |
-| 견적 없이 발주 확정 (단가표) | `POST /purchase/purchase-orders/{id}/confirm` |
-| 기준정보·발주 이력 | `GET /master/items` (포장 `pack_uom_code`·`pack_qty_milli`), `/master/suppliers` (`active`), `/master/prices?item=&on=`, `GET /purchase/purchase-history?item=` (약속 납기 `delivery_on`. 시연 데이터에 지난 확정 발주 3건) |
+| 메일함: 받은 메일 / 보낸 메일 | 받은 메일(공급사 회신) `GET /mail/inbox` (최근 것부터, `?order_id=`로 그 문서의 회신만), `GET /mail/inbox/{id}`, `POST /mail/inbox/{id}/read`. 실제 수신은 없고 시연 데이터만 있음. 보낸 메일 `GET /mail/documents` (`?order_id=` 없으면 사업장 전체, 회신 수 `replies`) |
+| 직원 API 키 | `GET`·`POST /master/me/api-keys` `{name}`(원문은 이때만), `DELETE /master/me/api-keys/{id}` |
+| 기준정보·발주 이력 | `GET /master/items` (포장 `pack_uom_code`·`pack_qty_milli`), `/master/suppliers` (`active`), `/master/prices?item=&on=`, `GET /purchase/purchase-history?item=` (발주·잠김, 약속 납기 `delivery_on`) |
 
 cmd에서 확인하는 예:
 
 ```bat
-curl -s -H "X-Api-Key: vdf-demo-key" -H "X-Erp-User: C01/IC/park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
+curl -s -H "X-Api-Key: vdf-demo-park" http://127.0.0.1:8101/api/purchase/purchase-requests/PR-1042
 ```
 
 ## 도담푸드 (K-ERP형)
@@ -275,9 +281,10 @@ K-ERP 참고 DDL이 막지 못하던 규칙을 앱에서 강제합니다: 과입
 
 ## 원본 모델과 다른 점
 
-- **VDF:** 메일·첨부는 메일 서비스, `code_detail`(구매요청 상태 코드)은 구매 서비스로 옮겼습니다. 사람 이름 칸(`member.name`)과 견적 수신 시각, 발주 확정자 칸, 발주 확정 일시 칸(`purchase_order.confirmed_at`)을 더했습니다.
-- **VDF·도담 공통 (2026-12-07):** 가상 고객사 구매요청서 양식과 RFQ 작성 정책을 따르려고 구매요청 칸(문서유형, 제목, 부서, 구매 담당 조직, 비고, 품목별 납기·설비·비고, 미등록 자재)과 `attachment`, 견적요청서(`rfq`, `rfq_line`, `rfq_attr`), 응답 유형별 항목 테이블을 더했습니다. VDF는 공급사별 `purchase_order`를 발송 건으로 그대로 쓰고 `rfq_id`로 견적요청서에 잇습니다. 도담은 `rfq_vendor`(발송 처리), `rfq_response`(회차)와 결재이력 `approval_request_event`를 더했습니다.
+- **VDF:** 메일·첨부는 메일 서비스, `code_detail`(구매요청 문서유형 코드)은 구매 서비스로 옮겼습니다. 사람 이름 칸(`member.name`)과 견적 수신 시각, 발주 확정자 칸, 발주 확정 일시 칸(`purchase_order.confirmed_at`)을 더했습니다.
+- **VDF·도담 공통 (2026-12-07):** 가상 고객사 구매요청서 양식과 RFQ 작성 정책을 따르려고 구매요청 칸(문서유형, 제목, 부서, 구매 담당 조직, 비고, 품목별 납기·설비·비고, 미등록 자재)과 `attachment`, 견적요청서(`rfq`, `rfq_line`, `rfq_attr`), 응답 유형별 항목 테이블을 더했습니다. (VDF는 2026-12-19에 견적요청서·회신 견적 테이블을 없애고 아래처럼 바꿨습니다.) 도담은 `rfq_vendor`(발송 처리), `rfq_response`(회차)와 결재이력 `approval_request_event`를 더했습니다.
 - **도담:** K-ERP 참고 모델에는 견적 테이블이 없어서, 벤핏의 15번 단계(추천 견적 전송)가 들어갈 자리로 `quote_inbox`(+`quote_inbox_line`)를 더했습니다. 접수만 하고 발주는 만들지 않습니다. 사번 이름을 보여 주려고 `employee`도 더했습니다. 이 둘은 벤핏 쪽과 합의가 필요한 **임시 설계**입니다.
-- 실제 SMTP 발송, 운영 인증(SSO), 운영 배포는 범위 밖입니다. API 키·토큰은 시연용 고정값이며 환경변수(`VDF_API_KEY`, `DODAM_API_TOKEN`)로 바꿀 수 있습니다.
+- **VDF (2026-12-19, Odoo 18 구조):** 구매요청은 `state`와 단계 승인 `tier_review`(OCA tier.review)로, 견적요청서(`rfq` 등)·회신 견적(`vendor_offer` 등)·`award`·`quote_handoff`는 없애고 공급사별 `purchase_order`(+`alternative_group`)와 그 행(`purchase_order_line`)에 요구와 회신을 같이 둡니다. 회사 구매 설정 `purchase_setting`(주문 승인 금액)과 직원 API 키 `api_key`를 더했습니다.
+- 실제 SMTP 발송, 운영 인증(SSO), 운영 배포는 범위 밖입니다. 도담 토큰은 시연용 고정값이며 환경변수(`DODAM_API_TOKEN`)로 바꿀 수 있습니다. VDF 키는 직원이 만들고 해시로만 저장합니다.
 
 벤핏 팀이 연결할 때 볼 대응표는 [docs/venfit-integration.md](docs/venfit-integration.md)에 있습니다.

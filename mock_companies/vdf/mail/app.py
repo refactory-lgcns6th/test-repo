@@ -2,7 +2,7 @@
 
 실제 SMTP 발송은 하지 않는다. dispatch 의 outcome 으로 성공·실패를 흉내 낸다.
 첫 발송이 성공하면 MailDispatched 이벤트로 구매 서비스에 알린다(RFQ 문서 draft → sent).
-구매 서비스가 발주 확정·취소를 알려 오면(PurchaseOrderAwarded/Confirmed/Cancelled) 그 문서의 견적요청(RFQ) 메일을 closed 로 닫는다.
+구매 서비스가 발주 확정·취소를 알려 오면(PurchaseOrderConfirmed/Cancelled) 그 문서의 견적요청(RFQ) 메일을 closed 로 닫는다.
 공급사가 회신한 메일은 받은 메일(/inbox)로 본다. 실제 수신은 없고 시연 데이터만 있다.
 발주서(PO) 메일은 발주가 확정된 문서에만 쓴다. 견적요청 본문({rfq})은 구매 서비스가 RFQ 작성 정책대로 만들어 준다.
 """
@@ -28,7 +28,7 @@ def on_order_closed(c, event):
 
 
 app.on_startup(lambda: consume(store, "vdf-mail", ["vdf.purchase.events"],
-                               {"PurchaseOrderAwarded": on_order_closed, "PurchaseOrderConfirmed": on_order_closed, "PurchaseOrderCancelled": on_order_closed}))
+                               {"PurchaseOrderConfirmed": on_order_closed, "PurchaseOrderCancelled": on_order_closed}))
 
 
 def require_open(d: dict):
@@ -89,7 +89,7 @@ def create_draft(req):
     if st != 200:
         raise HttpError(404 if st == 404 else 502, "구매 문서를 찾을 수 없습니다.")
     template_id = data.get("template", "RFQ")
-    if order["state"] not in (("purchase",) if template_id == "PO" else ("draft", "sent")):
+    if order["state"] not in (("purchase", "done") if template_id == "PO" else ("draft", "sent")):
         raise HttpError(409, f"{order['state']} 상태 문서에는 {'발주서' if template_id == 'PO' else '견적요청'} 메일을 쓸 수 없습니다.")
     st, contact = master(f"/internal/contacts/{user.company}/{order['supplier']}/{order['contact']}")
     st2, plant = master(f"/internal/plants/{user.company}/{user.plant}")
