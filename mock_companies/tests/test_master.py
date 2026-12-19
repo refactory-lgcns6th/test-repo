@@ -55,7 +55,7 @@ class VdfMasterTest(unittest.TestCase):
     def setUpClass(cls):
         env = start()
         cls.web = Client(env["vdf_web"], {})
-        cls.api = Client(env["vdf"], {"X-Api-Key": "vdf-demo-key"})
+        cls.api = Client(env["vdf"], {})
 
     def admin(self, entity, body):
         return self.web("PUT", f"/master/admin/{entity}", body, X_Erp_User="C01/HQ/admin")
@@ -87,18 +87,18 @@ class VdfMasterTest(unittest.TestCase):
         self.assertIn("먼저 등록", err["error"]["message"])
         self.assertEqual(self.web("PUT", "/master/admin/items", {"code": "X"}, X_Erp_User="C01/IC/park")[0], 403, "관리자만")
         self.assertIn("jung", [a["login"] for a in self.web("GET", "/master/accounts")[1]])
-        for m, p in (("PUT", "/master/admin/items"), ("GET", "/master/admin/items"), ("GET", "/master/accounts")):
-            self.assertEqual(self.api(m, p, {} if m == "PUT" else None, X_Erp_User="C01/HQ/admin")[0], 404, f"게이트웨이 밖: {m} {p}")
-
-        # 새로 등록한 사람·품목으로 업무가 돈다 (요청 등록은 Ven:Fit 외부 API로)
+        # 새로 등록한 직원이 자기 API 키를 만들면 외부 API 로 업무를 한다
+        key = lambda who: self.web("POST", "/master/me/api-keys", {"name": "외부 연동"}, X_Erp_User=who)[1]["key"]
+        jung, yoon = key("C01/GS/jung"), key("C01/GS/yoon")
+        self.assertEqual(self.api("PUT", "/master/admin/items", {"code": "X"}, X_Api_Key=yoon)[0], 403, "외부 API 도 키 주인 역할대로: 관리자만")
         st, pr = self.api("POST", "/purchase/purchase-requests", {"need_by": later(), "reason": "펌프 교체", "lines": [{"item_code": "PUMP-50", "qty": 1}]},
-                          X_Erp_User="C01/GS/jung")
+                          X_Api_Key=jung)
         self.assertEqual(st, 201, pr)
         key = pr["request_key"]
         self.assertEqual(self.web("POST", f"/purchase/purchase-requests/{key}/review", {}, X_Erp_User="C01/GS/ko")[0], 200, "1차 승인: 보전팀 팀장")
         st, pr = self.web("POST", f"/purchase/purchase-requests/{key}/approve", {}, X_Erp_User="C01/GS/oh")
         self.assertEqual((st, pr["status"]["code"], pr["lines"][0]["uom_label"]), (200, "30", "세트"))
-        st, prices = self.api("GET", "/master/prices?item=PUMP-50", X_Erp_User="C01/GS/yoon")
+        st, prices = self.api("GET", "/master/prices?item=PUMP-50", X_Api_Key=yoon)
         self.assertEqual([p["supplier"] for p in prices], ["V09"])
 
 

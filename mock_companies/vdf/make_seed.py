@@ -3,6 +3,7 @@
 고정값(테스트·Ven:Fit 계약): PR-1042(MAT-100101 10 + MAT-100102 20, V01·V02 단가), PR-1043·RFQ-20261207-001(V14·V16·V07 draft),
 V12 MAT-100142 6EA 98,000원 납기 2026-11-25 확정 발주, 계정(kim·park·choi·jung·…), 거래처 코드 V01~.
 """
+import hashlib
 import random
 from datetime import date, timedelta
 from pathlib import Path
@@ -165,6 +166,10 @@ def master_sql():
            insert("department", ["company_id", "plant_code", "code", "name"], [("C01", *d) for d in DEPTS] + [("C02", "IC", "PUR", "구매팀")]),
            insert("member", ["company_id", "plant_code", "login", "dept_code", "role", "name"],
                   [("C01", p, l, d, r, n) for p, l, d, r, n in MEMBERS] + [("C02", "IC", "han", "PUR", "buyer", "한소재")]),
+           "-- 시연용 API 키: 원문은 'vdf-demo-<로그인>' (예: vdf-demo-park). 운영이면 직원이 /master/me/api-keys 로 직접 만든다.",
+           insert("api_key", ["company_id", "plant_code", "login", "name", "key_hash"],
+                  [("C01", p, l, "외부 연동(시연)", hashlib.sha256(f"vdf-demo-{l}".encode()).hexdigest()) for p, l, d, r, n in MEMBERS]
+                  + [("C02", "IC", "han", "외부 연동(시연)", hashlib.sha256(b"vdf-demo-han").hexdigest())]),
            insert("uom", ["code", "label_ko"], UOMS),
            insert("supplier", ["company_id", "code", "name", "active"], [("C01", c, n, 0 if c in INACTIVE else 1) for c, n in SUPPLIERS]
                   + [("C02", "V01", "소재상사", 1)]),

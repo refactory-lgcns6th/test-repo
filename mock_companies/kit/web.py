@@ -268,14 +268,14 @@ def make_gateway(name: str, upstreams: dict[str, str], authorize, forward_header
     app = App(name)
 
     def proxy(req: Request):
-        authorize(req)
+        decided = authorize(req)  # dict 를 돌려주면 그 헤더만 넘긴다(키 주인으로 바꿔 넘길 때)
         svc, rest = req.params["svc"], "/" + req.params.get("rest", "")
         if svc not in upstreams:
             raise HttpError(404, "알 수 없는 서비스")
         if rest.startswith("/internal"):
             raise HttpError(404, "경로 없음")
         qs = ("?" + urllib.parse.urlencode(req.query)) if req.query else ""
-        headers = {h: req.header(h) for h in forward_headers if req.header(h)}
+        headers = decided if isinstance(decided, dict) else {h: req.header(h) for h in forward_headers if req.header(h)}
         body = req.json if req.method in ("POST", "PUT") else None
         return call(upstreams[svc], req.method, rest + qs, headers, body)
 

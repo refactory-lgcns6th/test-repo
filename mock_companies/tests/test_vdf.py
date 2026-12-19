@@ -11,10 +11,10 @@ class VdfFlowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         env = start()
-        cls.raw = Client(env["vdf"], {"X-Api-Key": "vdf-demo-key"})
+        cls.raw = Client(env["vdf"], {})  # 외부 API: 직원 한 명의 API 키로 들어온다(Odoo 사용자 API 키)
         cls.web = Client(env["vdf_web"], {})
 
-    def vf(self, who, m, p, b=None): return self.raw(m, p, b, X_Erp_User=who)
+    def vf(self, who, m, p, b=None): return self.raw(m, p, b, X_Api_Key=f"vdf-demo-{who.split('/')[-1]}")
     def kim(self, *a): return self.vf("C01/IC/kim", *a)
     def vf_park(self, *a): return self.vf("C01/IC/park", *a)
     def park(self, m, p, b=None): return self.web(m, p, b, X_Erp_User="C01/IC/park")
@@ -36,16 +36,25 @@ class VdfFlowTest(unittest.TestCase):
 
     def test_2_scope(self):
         for who in ("C01/PT/lee", "C02/IC/han"):
-            st, _ = self.raw("GET", "/purchase/purchase-requests/PR-1042", X_Erp_User=who)
+            st, _ = self.vf(who, "GET", "/purchase/purchase-requests/PR-1042")
             self.assertEqual(st, 404, who)
-        st, _ = self.raw("GET", "/purchase/purchase-requests/PR-1042", X_Erp_User="C01/IC/park", X_Api_Key="wrong")
-        self.assertEqual(st, 401)
+        self.assertEqual(self.raw("GET", "/purchase/purchase-requests/PR-1042", X_Api_Key="wrong")[0], 401)
+        self.assertEqual(self.raw("GET", "/purchase/purchase-requests/PR-1042", X_Erp_User="C01/IC/park")[0], 401, "키 없이 사용자만 적어서는 못 들어온다")
+        st, me = self.raw("GET", "/master/me", X_Api_Key="vdf-demo-park", X_Erp_User="C01/IC/choi")
+        self.assertEqual((st, me["login"]), (200, "park"), "X-Erp-User 를 적어도 키 주인으로 들어온다")
         st, _ = self.vf_park("GET", "/master/internal/members/C01/IC/park")
         self.assertEqual(st, 404, "내부 API는 게이트웨이 밖으로 안 나간다")
-        for m, p in (("POST", "/purchase/purchase-requests/PR-1042/review"), ("POST", "/purchase/purchase-orders/1/award"),
-                     ("GET", "/purchase/purchase-orders/1"), ("GET", "/master/stock")):
-            self.assertEqual(self.vf_park(m, p, {})[0], 404, f"Ven:Fit 대응표 밖 경로: {m} {p}")
-        self.assertEqual(self.park("GET", "/master/stock")[0], 200, "직원용 진입점은 연다")
+        # 경로 허용 목록 대신 키 주인의 역할로 막는다(Odoo 그룹 권한과 같은 자리)
+        self.assertEqual(self.vf_park("GET", "/master/stock")[0], 200, "구매 담당자 키로는 직원 화면에서 하는 조회를 다 할 수 있다")
+        self.assertEqual(self.kim("POST", "/purchase/purchase-requests/PR-1042/review", {})[0], 403, "요청자 키로 승인은 못 한다")
+
+    def test_2b_api_keys(self):
+        st, made = self.park("POST", "/master/me/api-keys", {"name": "테스트 연동"})
+        self.assertEqual(st, 201, made)
+        self.assertEqual(self.raw("GET", "/master/me", X_Api_Key=made["key"])[1]["login"], "park")
+        self.assertNotIn("key", self.park("GET", "/master/me/api-keys")[1][-1], "원문은 다시 보여 주지 않는다")
+        self.assertEqual(self.park("DELETE", f"/master/me/api-keys/{made['id']}")[0], 200)
+        self.assertEqual(self.raw("GET", "/master/me", X_Api_Key=made["key"])[0], 401, "지운 키는 못 쓴다")
 
     def test_3_full_flow_remaining(self):
         # 1차 승인은 요청 부서(설비팀) 팀장, 2차 승인은 구매팀 승인자. 단계마다 다른 기록
@@ -140,7 +149,7 @@ class VdfFlowTest(unittest.TestCase):
         st, made = self.park("POST", f"/purchase/purchase-requests/{key}/rfqs", {"suppliers": [{"supplier": "V01"}]})
         oid = made["documents"][0]["order_id"]
         st, rfq_mail = self.park("POST", "/mail/documents", {"order_id": oid})
-        self.assertEqual(self.vf_park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})[0], 404, "Ven:Fit은 발주를 확정하지 못한다")
+        self.assertEqual(self.kim("POST", f"/purchase/purchase-orders/{oid}/confirm", {})[0], 403, "요청자 역할은 발주를 확정하지 못한다")
 
         st, po = self.park("POST", f"/purchase/purchase-orders/{oid}/confirm", {})
         self.assertEqual((st, po["state"], po["award"]), (200, "purchase", None), po)
@@ -153,12 +162,9 @@ class VdfFlowTest(unittest.TestCase):
         # 견적요청 메일은 닫히고, 발주서 메일은 확정된 문서에만 쓸 수 있다 (Ven:Fit은 못 쓴다)
         eventually(lambda: self.park("GET", f"/mail/documents/{rfq_mail['id']}")[1]["state"] == "closed")
         self.assertEqual(self.park("POST", "/mail/documents", {"order_id": oid})[0], 409)
-        self.assertEqual(self.vf_park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})[0], 403)
         st, po_mail = self.park("POST", "/mail/documents", {"order_id": oid, "template": "PO"})
         self.assertEqual(st, 201, po_mail)
         self.assertIn("MAT-100101 2EA × 120,000원", po_mail["body"])
-        for step, b in (("approve", {"approval_key": "vf-po", "revision": 1}), ("dispatch", {"outcome": "accepted"})):
-            self.assertEqual(self.vf_park("POST", f"/mail/documents/{po_mail['id']}/{step}", b)[0], 403, f"Ven:Fit은 발주서 메일 {step} 불가")
         st, sent = self.park("POST", f"/mail/documents/{po_mail['id']}/approve", {"approval_key": f"po-{oid}", "revision": 1})
         self.assertEqual(self.park("POST", f"/mail/documents/{po_mail['id']}/dispatch", {"outcome": "accepted"})[1]["state"], "queued")
         self.assertEqual(self.park("GET", f"/purchase/purchase-orders/{oid}")[1]["state"], "purchase", "발주서 메일은 상태를 되돌리지 않는다")
@@ -257,7 +263,7 @@ class VdfFlowTest(unittest.TestCase):
         self.assertTrue(m["read_at"])
         self.assertEqual(self.park("POST", f"/mail/inbox/{unread['id']}/read", {})[1]["read_at"], m["read_at"], "처음 읽은 시각 유지")
         self.assertEqual(self.web("GET", f"/mail/inbox/{unread['id']}", X_Erp_User="C01/PT/lee")[0], 404, "다른 사업장 메일은 안 보인다")
-        self.assertEqual(self.vf_park("GET", "/mail/inbox")[0], 404, "Ven:Fit 대응표 밖 경로")
+        self.assertEqual(self.vf_park("GET", "/mail/inbox")[0], 200, "구매 담당자 키로는 받은 메일도 본다")
         st, sent = self.park("GET", "/mail/documents")
         self.assertEqual(st, 200, sent)
         original = next(m for m in sent if m["id"] == quote["reply_to"])

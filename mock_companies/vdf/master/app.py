@@ -1,4 +1,6 @@
 """VDF디스플레이 기준정보 서비스: 조직, 사용자, 거래처, 품목, 단가, 예시 재고."""
+import hashlib
+import secrets
 from pathlib import Path
 
 from vdf.common import SEED_ENV, db_env, parse_user
@@ -17,7 +19,7 @@ def _scope(req) -> tuple[str, str]:
     return company, plant
 
 
-# ---- 기준정보 관리 (관리자, 직원용 화면). 게이트웨이 허용 목록에 없어 Ven:Fit 은 못 부른다 ----
+# ---- 기준정보 관리 (관리자 역할만) ----
 # 경로 이름: (테이블, 키 열, 값 열, 회사별 여부). 회사 열은 관리자의 회사로 채운다.
 ADMIN = {
     "plants": ("plant", ("code",), ("name", "ship_to", "purchasing_dept"), True),
@@ -118,7 +120,54 @@ def internal_plant(req):
     return pl
 
 
-# ---- 외부(벤핏 등)에 공개하는 조회 API ----
+@app.route("GET", "/internal/api-keys/{key_hash}")
+def internal_api_key(req):
+    """게이트웨이용: 키 해시 → 키 주인. 키가 없거나 주인이 지워졌으면 404."""
+    with store.read() as c:
+        m = one(c.execute("SELECT m.* FROM api_key k JOIN member m ON m.company_id=k.company_id AND m.plant_code=k.plant_code AND m.login=k.login "
+                          "WHERE k.key_hash=?", (req.params["key_hash"],)))
+    if not m:
+        raise HttpError(404, "키 없음")
+    return m
+
+
+def key_hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+# ---- 내 API 키 (Odoo 환경설정 > 계정 보안 > API 키와 같은 자리) ----
+@app.route("GET", "/me/api-keys")
+def my_keys(req):
+    company, plant, login = parse_user(req.header("X-Erp-User"))
+    with store.read() as c:
+        return rows(c.execute("SELECT id, name, created_at FROM api_key WHERE company_id=? AND plant_code=? AND login=? ORDER BY id", (company, plant, login)))
+
+
+@app.route("POST", "/me/api-keys")
+def new_key(req):
+    """키를 만든다. 원문은 이 응답에서 한 번만 보여 준다."""
+    company, plant, login = parse_user(req.header("X-Erp-User"))
+    (name,) = need(req.json, "name")
+    key = f"vdf_{secrets.token_urlsafe(24)}"
+    with store.write() as c:
+        if not one(c.execute("SELECT 1 FROM member WHERE company_id=? AND plant_code=? AND login=?", (company, plant, login))):
+            raise HttpError(401, "등록되지 않은 ERP 사용자입니다.")
+        cur = c.execute("INSERT INTO api_key(company_id,plant_code,login,name,key_hash) VALUES (?,?,?,?,?)", (company, plant, login, name, key_hash(key)))
+        return 201, {"id": cur.lastrowid, "name": name, "key": key}
+
+
+@app.route("DELETE", "/me/api-keys/{key_id}")
+def drop_key(req):
+    company, plant, login = parse_user(req.header("X-Erp-User"))
+    with store.write() as c:
+        cur = c.execute("DELETE FROM api_key WHERE id=? AND company_id=? AND plant_code=? AND login=?",
+                        (int(req.params["key_id"]) if req.params["key_id"].isdigit() else -1, company, plant, login))
+        if not cur.rowcount:
+            raise HttpError(404, "키 없음")
+        return {"deleted": int(req.params["key_id"])}
+
+
+# ---- 조회 API ----
 @app.route("GET", "/me")
 def me(req):
     company, plant, login = parse_user(req.header("X-Erp-User"))

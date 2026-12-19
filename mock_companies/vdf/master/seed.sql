@@ -45,6 +45,32 @@ INSERT INTO member(company_id,plant_code,login,dept_code,role,name) VALUES
  ('C01','AS','P10031','P100','buyer','박민수'),
  ('C02','IC','han','PUR','buyer','한소재');
 
+-- 시연용 API 키: 원문은 'vdf-demo-<로그인>' (예: vdf-demo-park). 운영이면 직원이 /master/me/api-keys 로 직접 만든다.
+INSERT INTO api_key(company_id,plant_code,login,name,key_hash) VALUES
+ ('C01','IC','kim','외부 연동(시연)','99f1fddda24974dc8a9a29fbe37f62b8005e5f7ce3f9678591a3070068c848ef'),
+ ('C01','IC','jung','외부 연동(시연)','dc1d2b8dbc3748e5a8f575f66602de232ba7e6dca5c7852c8706b13a4261b7f3'),
+ ('C01','IC','jang','외부 연동(시연)','318762916331453fc0a8518523bfef857ff0638a36fcf42115cb47709a062620'),
+ ('C01','IC','ahn','외부 연동(시연)','cd4450af647ffc972e0097a972b52482537624280901f698b44cfae3f79a551f'),
+ ('C01','IC','song','외부 연동(시연)','870e8878a2cf5e166b41895daf425a81bfbb618705856f2ee9c05d6f45021e65'),
+ ('C01','IC','oh','외부 연동(시연)','d633d3d6ae1b620b5b870b17bcbd62bdde25f37fa4cc95dac8732829fcb3232b'),
+ ('C01','IC','ryu','외부 연동(시연)','19deb734c60bda8901732bb30aa84bea849a068bdf6e8debfb4bde00bdb59f54'),
+ ('C01','IC','bae','외부 연동(시연)','ae18e09bf904f572661496fa29545761b809a81e81347e1dc44679fbbf77452a'),
+ ('C01','IC','park','외부 연동(시연)','db8dcb4dae6c7a66c26f64950948a3c93620d331d50076c56e884fabc6e658d4'),
+ ('C01','IC','yoo','외부 연동(시연)','490af241a80625b92091837bce10a05c8f0fa763f2202b01b852347ccae060ff'),
+ ('C01','IC','choi','외부 연동(시연)','6fdd01ca554620b4401f90408362df6625e5c5107f61ce6ad546342076a59892'),
+ ('C01','PT','kwon','외부 연동(시연)','ea55fd5cefd98937547aa1cc3040d0e7138d87ce40ee2652213dc07f4fcc3ff0'),
+ ('C01','PT','moon','외부 연동(시연)','0ea4bfdbc2296a4548f06538aa80392ac5b60308d2a5d70c1b3128a6a942923a'),
+ ('C01','PT','lim','외부 연동(시연)','8f0cf2cc87e93e4abc8916f463edda42fa428f54a930bdf6f5ba3dd17e079343'),
+ ('C01','PT','noh','외부 연동(시연)','4cbe74bb0f51a86f3e0e81937ff24d8fe0bae96f4079e276cf33903c59967851'),
+ ('C01','PT','lee','외부 연동(시연)','924275cc68481142d7b9125e0e4b40f789420ece65b26894504335f93af968d1'),
+ ('C01','PT','seo','외부 연동(시연)','aaaad873a54da89a3c5235c2ae91fd189629d056068cfcadca790ff7a024534b'),
+ ('C01','AS','M12345','외부 연동(시연)','11479c696249734d8ebaea1678a31f6148e8e6a49062c840735d1b50877fc8f3'),
+ ('C01','AS','M12377','외부 연동(시연)','104d346352c3f02f0dc4c36c3b3dc833847d58d85033538fc5fe15f06b4cd0a0'),
+ ('C01','AS','M10021','외부 연동(시연)','4f03169c31c6c25b4e641b5b8b424fbe709635fa3759a72c96a02ac1197f40d5'),
+ ('C01','AS','P10007','외부 연동(시연)','cbb5df9a509642c0281993c500f50273426979f38d251836306c9ef18eee27c8'),
+ ('C01','AS','P10031','외부 연동(시연)','bc53190ef43249f752d908e15c40240a0a73a7e0adb3bbb93d8b0ec5960bf3ab'),
+ ('C02','IC','han','외부 연동(시연)','21b865caaf52c81c9b8af623d39a6b7db50d71a801541fa719166bf76e8ec1e6');
+
 INSERT INTO uom(code,label_ko) VALUES
  ('BOX','박스'),
  ('RL','롤'),
