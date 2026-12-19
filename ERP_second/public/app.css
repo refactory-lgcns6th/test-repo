@@ -135,9 +135,9 @@ main { max-width: 1500px; margin: 0 auto; padding: 0 clamp(.85rem, 3vw, 2.5rem) 
   display: inline-flex; align-items: center; padding: .12rem .49rem; border-radius: .2rem;
   font-size: .79rem; font-weight: 700; background: #eaece3; color: #3c483d; white-space: nowrap;
 }
-.pill.approved, .pill.accepted, .pill.ordered { background: var(--success-bg); color: var(--success); }
-.pill.reviewed, .pill.queued { background: var(--warn-bg); color: var(--warn); }
-.pill.failed, .pill.cancelled { background: var(--error-bg); color: var(--error); }
+.pill.approved, .pill.accepted, .pill.ordered, .pill.submitted, .pill.to-receive-and-bill { background: var(--success-bg); color: var(--success); }
+.pill.reviewed, .pill.queued, .pill.pending-review, .pill.partially-ordered, .pill.pending, .pill.on-hold { background: var(--warn-bg); color: var(--warn); }
+.pill.failed, .pill.cancelled, .pill.rejected, .pill.stopped { background: var(--error-bg); color: var(--error); }
 
 button, .action-link {
   min-height: var(--control-height); padding: .4rem .78rem; background: var(--white);
@@ -187,11 +187,9 @@ tbody th { font-weight: 650; }
 .mail-card summary { padding: .65rem .8rem; overflow-wrap: anywhere; background: var(--subtle); }
 .mail-card summary strong { margin-right: .5rem; }
 .mail-content { border-top: 1px solid var(--line); padding: .8rem; display: grid; gap: .65rem; }
-.mail-content p, .mail-content ol, td, .handoff-reason { overflow-wrap: anywhere; }
+.mail-content p, .mail-content ol, td { overflow-wrap: anywhere; }
 .mail-content pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .mail-content ol { margin: 0; padding-left: 1.4rem; font-size: .88rem; color: var(--muted); }
-.receipts { margin: .75rem 0 0; padding-left: 1.3rem; }
-.receipts li + li { margin-top: .4rem; }
 .order + .order { margin-top: .9rem; }
 
 .signin { max-width: 460px; margin: clamp(2.5rem, 10vh, 7rem) auto; padding: clamp(1.25rem, 4vw, 2.25rem); border-top: .35rem solid var(--accent); }

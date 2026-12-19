@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import os
 import re
 import secrets
 import sqlite3
@@ -17,12 +16,12 @@ from urllib.parse import unquote, urlsplit
 
 if __package__:
     from . import purchasing as erp
-    from . import rfq_mail, mail_reintegration, venfit
+    from . import rfq_mail, mail_reintegration, resource
 else:
     import purchasing as erp
     import rfq_mail
     import mail_reintegration
-    import venfit
+    import resource
 
 COOKIE_NAME = "erp_second"
 SESSION_TTL = 8 * 60 * 60
@@ -40,9 +39,8 @@ def session_hash(token):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, database, venfit_config=None, **kwargs):
+    def __init__(self, *args, database, **kwargs):
         self.database = database
-        self.venfit_config = venfit_config
         super().__init__(*args, **kwargs)
 
     def send_json(self, payload, status=200, cookie=None):
@@ -52,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         if status == 405:
-            self.send_header("Allow", "GET")
+            self.send_header("Allow", "GET, POST")
         if cookie is not None:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -88,7 +86,26 @@ class Handler(BaseHTTPRequestHandler):
             return session_hash(token.value)
         return None
 
+    def api_token(self):
+        """Frappe token auth: "Authorization: token <api_key>:<api_secret>"."""
+        header = self.headers.get("Authorization")
+        if header is None:
+            return None
+        scheme, _, credentials = header.partition(" ")
+        key, _, secret = credentials.strip().partition(":")
+        if scheme.lower() != "token" or not key or not secret:
+            raise erp.DomainError("Authorization: token api_key:api_secret 형식이 필요합니다.", 401)
+        return key, secret
+
     def current_user(self, db):
+        token = self.api_token()
+        if token is not None:
+            key, secret = token
+            row = db.execute("SELECT * FROM api_key WHERE api_key=? AND enabled=1", (key,)).fetchone()
+            if row is None or not secrets.compare_digest(row["secret_sha256"], session_hash(secret)):
+                raise erp.DomainError("API 키 또는 시크릿이 올바르지 않습니다.", 401)
+            return db.execute("SELECT * FROM member WHERE company_id=? AND plant_code=? AND login=?",
+                              (row["company_id"], row["plant_code"], row["login"])).fetchone()
         user = db.execute("""SELECT m.* FROM erp_sessions s JOIN member m
             ON (m.company_id,m.plant_code,m.login)=(s.company_id,s.plant_code,s.login)
             WHERE s.token_hash=? AND s.expires_at>?""", (self.token_hash(), int(time()))).fetchone()
@@ -116,18 +133,24 @@ class Handler(BaseHTTPRequestHandler):
     def cookie(token, max_age):
         return f"{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
 
-    def get(self, db, path):
+    def get(self, db, path, query=""):
         if path == ["health"]:
             return {"status": "ok"}
         user = self.current_user(db)
         match path:
+            case ["resource", doctype]:
+                return resource.list_documents(db, user, doctype, query)
+            case ["resource", doctype, name]:
+                return resource.get_document(db, user, doctype, name)
+            case ["method", method]:
+                return resource.call_method(db, user, method, resource.query_args(query), write=False)
             case ["auth", "me"]:
                 return dict(user)
             case ["items"]:
                 return erp.records(db, "SELECT * FROM item WHERE company_id=? ORDER BY code",
                                    (user["company_id"],))
             case ["suppliers"]:
-                return erp.records(db, """SELECT s.code AS vendor,s.name,c.code AS contact_code,
+                return erp.records(db, """SELECT s.code AS supplier,s.name,c.code AS contact,
                     c.name AS contact_name,c.email FROM supplier s JOIN contact c
                     ON (c.company_id,c.vendor)=(s.company_id,s.code)
                     WHERE s.company_id=? AND s.active=1 ORDER BY s.code,c.code""", (user["company_id"],))
@@ -138,17 +161,19 @@ class Handler(BaseHTTPRequestHandler):
             case ["requests", key]:
                 return erp.request_detail(db, user, key)
             case ["requests", key, "rfqs"]:
-                return erp.list_rfqs(db, user, key)
-            case ["requests", key, "handoffs"]:
-                return erp.list_handoffs(db, user, key)
+                return erp.rfqs_for_request(db, user, key)
             case ["requests", key, "orders"]:
-                return erp.list_orders(db, user, key)
+                return erp.orders_for_request(db, user, key)
             case ["rfqs", rfq]:
                 return erp.rfq_detail(db, user, rfq)
             case ["rfqs", rfq, "quotes"]:
-                return erp.quote_list(db, user, rfq)
+                return erp.quotes_for_rfq(db, user, rfq)
             case ["rfqs", rfq, "mail"]:
                 return rfq_mail.messages(db, user, rfq)
+            case ["quotes", quote]:
+                return erp.quote_detail(db, user, quote)
+            case ["orders", order]:
+                return erp.order_detail(db, user, order)
         raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
 
     def post(self, db, path, data):
@@ -160,16 +185,29 @@ class Handler(BaseHTTPRequestHandler):
                 return {"ok": True}, 200, self.cookie("", 0)
         user = self.current_user(db)
         match path:
+            case ["resource", doctype]:
+                return resource.insert_document(db, user, doctype, data), 200, None
+            case ["method", method]:
+                return resource.call_method(db, user, method, data, write=True), 200, None
             case ["requests"]:
                 return erp.save_request(db, user, data), 201, None
-            case ["requests", key, ("review" | "approve") as action]:
-                return erp.transition(db, user, key, action), 200, None
+            case ["requests", key, "workflow"]:
+                return erp.apply_workflow(db, user, key, erp.text(data, "action")), 200, None
+            case ["requests", key, "status"]:
+                return erp.update_request_status(db, user, key, erp.text(data, "status")), 200, None
             case ["requests", key, "rfqs"]:
-                return erp.create_rfq(db, user, key, data), 201, None
+                return erp.create_rfq_for_request(db, user, key, data), 201, None
             case ["rfqs", rfq, "quotes"]:
                 if erp.text(data, "external_number").startswith("MOCK-"):
                     raise erp.DomainError("MOCK- 번호는 모의 회신에 예약되어 있습니다.")
                 return erp.register_quote(db, user, rfq, data), 201, None
+            case ["quotes", quote, "cancel"]:
+                erp.require_role(user, "buyer")
+                erp.set_quote_docstatus(db, user, quote, 2)
+                return erp.quote_detail(db, user, quote), 200, None
+            case ["quotes", quote, "amend"]:
+                erp.require_role(user, "buyer")
+                return erp.amend_quote(db, user, quote, data), 201, None
             case ["rfqs", rfq, "mail", vendor, "draft"]:
                 return rfq_mail.save_draft(db, user, rfq, vendor, data), 200, None
             case ["rfqs", rfq, "mail", vendor, "approve"]:
@@ -178,21 +216,26 @@ class Handler(BaseHTTPRequestHandler):
                 return rfq_mail.process_delivery(db, user, rfq, vendor, data), 200, None
             case ["rfqs", rfq, "mail", vendor, "reply"]:
                 return rfq_mail.mock_reply(db, user, rfq, vendor), 200, None
-            case ["requests", key, "handoffs"]:
-                return erp.handoff(db, user, key, data), 200, None
-            case ["requests", key, "orders"]:
-                return erp.issue_order(db, user, key, data), 201, None
+            case ["orders"]:
+                return erp.issue_order(db, user, data), 201, None
+            case ["orders", order, "cancel"]:
+                erp.require_role(user, "buyer")
+                erp.set_order_docstatus(db, user, order, 2)
+                return erp.order_detail(db, user, order), 200, None
         raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
 
-    def change_request(self, db, path, data):
+    def change(self, db, path, data):
+        user = self.current_user(db)
         match path:
-            case ["requests", key]:
-                user = self.current_user(db)
-                if self.command == "PATCH":
-                    return erp.save_request(db, user, data, key), 200, None
-                return erp.transition(db, user, key, "cancel"), 200, None
+            case ["resource", doctype, name] if self.command == "PUT":
+                return resource.update_document(db, user, doctype, name, data), 200, None
+            case ["resource", doctype, name] if self.command == "DELETE":
+                return resource.delete_document(db, user, doctype, name), 200, None
+            case ["requests", key] if self.command == "PATCH":
+                return erp.save_request(db, user, data, key), 200, None
+            case ["requests", key] if self.command == "DELETE":
+                return erp.delete_request(db, user, key), 200, None
         raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
-
 
     def handle_api(self, *, write=False):
         try:
@@ -202,7 +245,8 @@ class Handler(BaseHTTPRequestHandler):
             if host not in allowed_hosts:
                 raise erp.DomainError("로컬 주소로 접속해 주세요.", 403)
             origin = self.headers.get("Origin")
-            if write and origin is not None and origin != f"http://{host}":
+            token = self.headers.get("Authorization") is not None
+            if write and not token and origin is not None and origin != f"http://{host}":
                 raise erp.DomainError("같은 주소에서 API를 호출해 주세요.", 403)
             url = urlsplit(self.path)
             target = url.path
@@ -221,20 +265,15 @@ class Handler(BaseHTTPRequestHandler):
             path = [unquote(part) for part in target.split("/")[1:]]
             if path[0] != "api":
                 raise erp.DomainError("API 경로를 찾을 수 없습니다.", 404)
-            is_venfit = path[1:] == venfit.ROUTE
-            if is_venfit and write:
-                raise erp.DomainError("조회 API는 GET을 사용해 주세요.", 405)
             data = self.body() if write and self.command != "DELETE" else None
             with closing(erp.connect(self.database)) as db:
                 if write:
                     with erp.transaction(db):
-                        handler = self.post if self.command == "POST" else self.change_request
+                        handler = self.post if self.command == "POST" else self.change
                         response = handler(db, path[1:], data)
                 else:
                     db.execute("BEGIN")
-                    payload = (venfit.read(db, self.venfit_config, self.headers.get("Authorization"), url.query)
-                               if is_venfit else self.get(db, path[1:]))
-                    response = (payload, 200, None)
+                    response = (self.get(db, path[1:], url.query), 200, None)
         except erp.DomainError as error:
             response = ({"error": str(error)}, error.status, None)
         except sqlite3.OperationalError as error:
@@ -251,6 +290,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def do_PATCH(self):
+        self.handle_api(write=True)
+
+    def do_PUT(self):
         self.handle_api(write=True)
 
     def do_DELETE(self):
@@ -280,14 +322,7 @@ def main():
     if args.setup:
         print(f"ERP_second DB: {args.db}")
         return
-    try:
-        venfit_config = venfit.Config.from_env(os.environ)
-        if venfit_config:
-            with closing(erp.connect(args.db)) as db:
-                venfit.member(db, venfit_config)
-    except (ValueError, erp.DomainError) as error:
-        parser.error(str(error))
-    handler = partial(Handler, database=args.db, venfit_config=venfit_config)
+    handler = partial(Handler, database=args.db)
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
         print(f"ERP_second: http://127.0.0.1:{server.server_port}/", flush=True)
         try:

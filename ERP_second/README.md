@@ -1,8 +1,53 @@
 # 나루결 ERP (ERP_second)
 
-A안의 구매요청, 견적요청, 공급사 견적, 발주를 별도 문서로 저장하는 로컬 데모입니다. `sql/`에 A안 구매·메일 스키마와 기준정보·시연 시드를 포함합니다.
+나루결은 **ERPNext v15 구매(Buying) 모듈**을 원형으로 삼은 모놀리스 구매 ERP입니다. 시연용이지만 문서 구조, 상태, 승인 방식, 외부 연동 API를 ERPNext와 같은 모양으로 맞췄습니다.
+
+> 이 구조 변경은 ERP를 실제 ERP처럼 고치기 위한 것입니다. Ven:Fit 쪽 연동 규격에는 변경이 없습니다. 이런 ERP와 연동하는 일은 Ven:Fit 어댑터의 책임입니다. 어댑터가 쓸 API는 [어댑터 연동 API](docs/adapter-api.md)에 정리했습니다.
 
 팀원용 실행과 화면 사용 순서는 [나루결 ERP 사용 매뉴얼](MANUAL.md)을 참고합니다.
+
+## 원형: ERPNext 구매 모듈
+
+| ERPNext | 나루결 | 메모 |
+| --- | --- | --- |
+| Material Request | 구매요청 `material_request` | `material_request_type`(Purchase 등), 승인은 Workflow |
+| Request for Quotation | 견적요청 `request_for_quotation` | 한 RFQ에 여러 구매요청 행을 묶을 수 있음 |
+| Supplier Quotation | 공급사 견적 `supplier_quotation` | 제출 후 수정은 Cancel → Amend(`amended_from`) |
+| Purchase Order | 발주서 `purchase_order` | 진행 상태 To Receive and Bill / On Hold / Closed |
+| Workflow | `workflow`, `workflow_document_state`, `workflow_transition` | 상태·전이·역할을 표로 설정 |
+| Naming Series | `naming_series` | `MAT-MR-2026-00001`, `PUR-RFQ-…`, `PUR-SQTN-…`, `PUR-ORD-…` |
+| REST API | `/api/resource/{DocType}`, `/api/method/{경로}` | `Authorization: token api_key:api_secret` |
+
+ERPNext와 같은 세 가지 원칙을 따릅니다.
+
+1. **문서 상태와 진행 상태를 나눕니다.** 모든 전표는 `docstatus`(0 임시저장, 1 제출, 2 취소)를 갖습니다. 구매요청은 따로 `status`(Pending, Partially Ordered, Ordered, Stopped)와 `per_ordered`를 갖고, 발주서는 `status`(To Receive and Bill, On Hold, Closed)를 갖습니다.
+2. **출처는 행에서 가리킵니다.** RFQ 행은 `material_request`·`material_request_item`, 공급사 견적 행은 여기에 `request_for_quotation`·`request_for_quotation_item`, 발주 행은 `supplier_quotation`·`supplier_quotation_item`을 갖습니다. 그래서 한 견적요청에 여러 구매요청을, 한 발주서에 여러 견적을 담을 수 있습니다.
+3. **제출된 전표는 고치지 않습니다.** 취소(`docstatus` 2)하고 수정본을 새로 만듭니다. 공급사 견적 `SQ-DEMO-062`의 수정본은 `SQ-DEMO-062-1`입니다.
+
+차이도 있습니다. 시연을 단순하게 하려고 입고(Purchase Receipt)와 매입 송장(Purchase Invoice)은 없습니다. 수량은 1/1,000 단위 정수(`qty_milli`), 금액은 통화 최소 단위 정수(`unit_minor`), 세율은 bp(`tax_bp`)로 저장합니다. 행 번호는 ERPNext의 행 해시 대신 `idx`를 씁니다.
+
+## 구매요청 승인 Workflow
+
+| 상태 | docstatus | 수정할 수 있는 역할 |
+| --- | --- | --- |
+| Draft | 0 | 요청자(본인) |
+| Pending Review | 0 | 구매 담당자 |
+| Reviewed | 0 | 승인자 |
+| Rejected | 0 | 요청자(본인) |
+| Approved | 1 | 승인자 |
+| Cancelled | 2 | 승인자 |
+
+| 현재 상태 | 액션 | 다음 상태 | 할 수 있는 역할 |
+| --- | --- | --- | --- |
+| Draft | Submit for Review | Pending Review | 요청자 |
+| Pending Review | Review | Reviewed | 구매 담당자 |
+| Pending Review | Reject | Rejected | 구매 담당자 |
+| Reviewed | Approve | Approved | 승인자 |
+| Reviewed | Reject | Rejected | 승인자 |
+| Rejected | Revise | Draft | 요청자 |
+| Approved | Cancel | Cancelled | 승인자 (제출된 연결 문서가 없을 때) |
+
+상태와 전이는 `sql/A-seed.sql`의 표에서 바꿀 수 있습니다. 승인된 요청은 구매 담당자나 승인자가 **중지(Stopped)** 하고 **다시 열(Submitted)** 수 있습니다. 중지된 요청으로는 RFQ와 발주를 만들 수 없습니다.
 
 ## 초기화, 실행, 테스트
 
@@ -14,121 +59,79 @@ python -B ERP_second/server.py
 python -B -m unittest discover -s ERP_second/tests -v
 ```
 
-`run_local.py`도 같은 서버를 시작합니다. 단일 Python 프로세스가 화면, 구매 API, RFQ 메일을 제공하며 `erp-second.sqlite3` 한 파일에 저장합니다. 기본 포트는 `8768`이며, `--db`와 `--port`로 변경할 수 있습니다. 시스템 Python 별칭이 동작하지 않으면 설치된 `python.exe`의 전체 경로를 사용합니다. [API 상태 확인](http://127.0.0.1:8768/api/health)
+단일 Python 프로세스가 화면, 구매 API, RFQ 메일을 제공하며 `erp-second.sqlite3` 한 파일에 저장합니다. 기본 포트는 `8768`이며 `--db`, `--port`로 바꿀 수 있습니다. [API 상태 확인](http://127.0.0.1:8768/api/health)
 
-이전 두 서비스가 실행 중이면 먼저 둘 다 종료합니다. 기본 구매 DB로 시작할 때 같은 폴더의 `erp-second-mail.sqlite3`가 있으면 초안·첨부·발송 큐·처리 이력을 한 번 병합합니다. 별도 경로를 사용하는 경우 `--db <구매 DB> --mail-db <기존 메일 DB>`를 함께 지정합니다. 병합은 하나의 트랜잭션으로 처리하고, 데이터가 충돌하면 기동을 중단합니다. 이전 메일 DB 파일은 보관용으로 그대로 남습니다.
+이전 구조로 만든 DB는 열지 않습니다. 구조가 바뀌었으므로 새 파일로 `--setup` 하거나 `--db`에 새 경로를 지정합니다. 기본 구매 DB로 시작할 때 같은 폴더의 `erp-second-mail.sqlite3`가 있으면 메일 초안·발송 이력을 한 번 병합합니다. 경로가 다르면 `--db <구매 DB> --mail-db <기존 메일 DB>`를 지정합니다.
 
 ## 시연 데이터
 
-새 DB에는 구매요청·견적요청·공급사 견적·발주 각 20건의 가상 전표가 들어 있습니다. 별도로 상태별 예제 6건과 대표 구매요청 `MR-1042`가 있습니다. 20건 표본의 전표번호에는 `SAMPLE`이 포함됩니다. 구매 담당자 `park`로 로그인하면 구매요청 목록에서 접수·검토 완료·구매 승인 상태를 조회할 수 있습니다. 상태 필터를 **철회**로 바꾸면 철회 건이 표시됩니다. `MR-DEMO-006`에서 두 업체의 견적과 기존 부분 발주, 밸브 8개·가스켓 24개 잔량을 확인할 수 있습니다.
+새 DB에는 표본 전표가 종류별로 20건(`SAMPLE`) 있고, 상태별 예제 `MR-DEMO-001`~`008`과 대표 요청 `MR-1042`가 있습니다.
 
-기존 DB에는 시연 데이터가 추가되지 않습니다. 기존 기록을 그대로 두고 별도 파일에서 시연하려면 저장소 루트에서 실행합니다. `erp-demo.sqlite3`는 처음 실행 시 새로 만들어집니다.
-
-```powershell
-python -B ERP_second/server.py --db ERP_second/erp-demo.sqlite3 --port 8770
-```
-
-[별도 시연 서버 열기](http://127.0.0.1:8770/)
-
-## 화면에서 시연
-
-[나루결 ERP 사용 매뉴얼](MANUAL.md#3-구매요청부터-부분-발주까지)에서 계정 전환, RFQ 메일, 견적 비교, 발주와 잔량 확인 순서를 안내합니다.
-
-ERP_first 회귀 테스트는 저장소 루트에서 실행합니다.
-
-```powershell
-Push-Location ERP_first
-python -B -m unittest discover -s tests -v
-Pop-Location
-```
-
-## Ven:Fit 조회 API
-
-같은 PC의 Ven:Fit 백엔드에서 사용할 읽기 전용 API입니다. 저장소 루트의 PowerShell에서 계정과 토큰을 설정한 뒤 서버를 실행합니다. 환경변수에는 서버와 호출자가 공유하는 같은 값을 사용합니다. 브라우저의 스크립트나 저장소에 토큰을 넣지 않습니다.
-
-```powershell
-$env:VENFIT_ERP_ACCOUNT = 'C01/IC/park'
-$env:VENFIT_ERP_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
-$env:VENFIT_ERP_INSTANCE_ID = 'narugyeol-local'
-python -B ERP_second/server.py --db ERP_second/erp-demo.sqlite3 --port 8770
-```
-
-토큰은 32~128자의 영문·숫자·밑줄·하이픈을 사용합니다. 계정과 토큰을 설정하지 않으면 경로는 비활성화됩니다. 여러 ERP 설치를 연결할 때는 설치별로 다른 `VENFIT_ERP_INSTANCE_ID`를 지정합니다.
-
-호출 예시에서 `VENFIT_ERP_TOKEN`은 서버와 공유한 값입니다.
-
-```powershell
-$venfitHeader = @{ Authorization = "Bearer $env:VENFIT_ERP_TOKEN" }
-$venfitUrl = 'http://127.0.0.1:8770/api/venfit/v1/purchase-requests'
-Invoke-RestMethod -Uri "${venfitUrl}?limit=50" -Headers $venfitHeader
-Invoke-RestMethod -Uri "${venfitUrl}?requestId=MR-DEMO-006" -Headers $venfitHeader
-```
-
-| 조회 | JSON 응답 |
+| 예제 | 보여 주는 것 |
 | --- | --- |
-| 목록 | `erpInstanceId`, `companyId`, `plantId`, `requests[]`, `nextOffset`. `limit` 기본값 50, 최대 100. 다음 호출에 `offset=nextOffset`을 전달하며 마지막 페이지는 `null`을 반환합니다. |
-| 상세 | 같은 조직 정보와 `request`, `lines[]`, `rfqs[]`, `handoffs[]`, `orders[]`. RFQ 안에 공급사 견적과 메일 처리 상태가 포함됩니다. `requestId`는 목록의 원본 요청번호입니다. |
+| `MR-1042` | Pending Review. 검토 → 승인 → RFQ → 견적 → 발주의 대표 흐름 |
+| `MR-DEMO-005`, `MR-DEMO-007` | Rejected, Draft |
+| `MR-DEMO-006` | 부분 발주(20%). `RFQ-DEMO-006`의 견적 3건 중 `SQ-DEMO-062`는 취소되고 `SQ-DEMO-062-1`로 수정됨 |
+| `RFQ-DEMO-004` | 구매요청 `MR-DEMO-004`, `MR-DEMO-008`을 한 견적요청에 묶음 |
+| `PO-DEMO-006` | To Receive and Bill 상태의 발주서 |
 
-각 요청의 `externalKey`는 설치·회사·사업장·요청번호를 함께 식별합니다. `requestVersion`은 원본 요청의 변경 버전입니다. 상세의 원본 품목 행은 `requestLineId`로 연결하며 `qtyMilli`, `orderedQtyMilli`, `remainingQtyMilli`에서 1,000은 해당 단위의 1을 뜻합니다. 금액은 통화의 최소 단위 정수입니다. 예를 들어 `totalMinor: 792000`, `currency: "KRW"`는 792,000원입니다.
+기존 기록을 두고 따로 시연하려면 새 파일을 지정합니다.
 
-API는 토큰에 설정된 조직과 역할을 사용합니다. 토큰 누락·불일치는 `401`, 접근 범위 밖이나 존재하지 않는 문서는 `404`, 잘못된 조회 조건은 `400`입니다. 추천 전송과 발주는 서로 다른 배열로 제공됩니다. 메일 응답은 공급사 코드·처리 상태·모의 회신 견적 ID만 반환합니다.
+```powershell
+python -B ERP_second/server.py --db ERP_second/erp-demo.sqlite3 --port 8770
+```
 
-## RFQ 메일 API
+## 계정과 인증
 
-구매 담당자가 같은 사업장과 본인 작성 범위에서 호출합니다. 메일 목록은 `GET /api/rfqs/{rfq}/mail`에서 확인합니다. 아래 액션은 `POST /api/rfqs/{rfq}/mail/{vendor}/{action}`을 사용합니다.
+| 계정 | 역할 | API 키 / 시크릿 |
+| --- | --- | --- |
+| `C01/IC/kim` | 인천 요청자 | `nrg-kim` / `narugyeol-demo-kim` |
+| `C01/IC/park` | 인천 구매 담당자 | `nrg-park` / `narugyeol-demo-park` |
+| `C01/IC/choi` | 인천 승인자 | `nrg-choi` / `narugyeol-demo-choi` |
+| `C01/IC/lee`, `C01/CJ/han`, `C02/IC/yoon` | 다른 요청자·사업장·회사 범위 확인용 | `nrg-<로그인>` / `narugyeol-demo-<로그인>` |
+
+- **화면**은 `POST /api/auth/login {"account":"C01/IC/kim"}`로 받은 세션 쿠키를 씁니다. 비밀번호 없는 시연 로그인이라 루프백에서만 엽니다.
+- **외부 연동**은 Frappe와 같은 `Authorization: token <api_key>:<api_secret>` 헤더를 씁니다. 직원마다 키가 있고, 그 직원의 회사·사업장·역할 범위로만 동작합니다. DB에는 시크릿의 SHA-256만 저장합니다. 위 키는 로컬 시연용입니다.
+- 범위 밖 문서는 `404`, 인증 실패는 `401`, 역할에 없는 작업은 `403`, 상태가 맞지 않는 작업은 `409`입니다.
+
+## 외부 연동 API (Frappe 형식)
+
+ERPNext에 붙는 시스템이 쓰는 경로와 같은 모양입니다. 특정 시스템 전용 경로는 없습니다. 자세한 예시와 필드는 [어댑터 연동 API](docs/adapter-api.md)에 있습니다.
+
+| 작업 | 경로 |
+| --- | --- |
+| 목록 | `GET /api/resource/{DocType}?fields=[...]&filters=[...]&order_by=&limit_start=&limit_page_length=` |
+| 상세 | `GET /api/resource/{DocType}/{name}` (하위 표 `items`, `suppliers` 포함) |
+| 생성 | `POST /api/resource/{DocType}` (`docstatus: 1`을 주면 생성과 제출을 한 번에) |
+| 수정·제출·취소 | `PUT /api/resource/{DocType}/{name}` (`{"docstatus":1}` 제출, `{"docstatus":2}` 취소) |
+| 임시저장 삭제 | `DELETE /api/resource/{DocType}/{name}` |
+| 워크플로 | `GET /api/method/frappe.model.workflow.get_transitions`, `POST /api/method/frappe.model.workflow.apply_workflow` |
+| 매핑 | `erpnext.stock.doctype.material_request.material_request.make_request_for_quotation`, `erpnext.buying.doctype.supplier_quotation.supplier_quotation.make_purchase_order` |
+| 상태 | `erpnext.stock.doctype.material_request.material_request.update_status`, `erpnext.buying.doctype.purchase_order.purchase_order.update_status` |
+
+DocType은 `Material Request`, `Request for Quotation`, `Supplier Quotation`, `Purchase Order`와 읽기 전용 `Supplier`, `Item`입니다.
+
+## 화면용 API
+
+화면(`public/app.js`)은 세션 쿠키로 아래 경로를 부릅니다. 외부 연동은 위 Frappe 형식 API를 씁니다.
+
+| 작업 | 경로 |
+| --- | --- |
+| 기준정보 | `GET /api/items`, `GET /api/suppliers` |
+| 구매요청 | `GET`·`POST /api/requests`, `GET`·`PATCH`·`DELETE /api/requests/{name}` |
+| 워크플로·중지 | `POST /api/requests/{name}/workflow {action}`, `POST /api/requests/{name}/status {status}` |
+| 견적요청 | `GET`·`POST /api/requests/{name}/rfqs`, `GET /api/rfqs/{rfq}` |
+| 공급사 견적 | `GET`·`POST /api/rfqs/{rfq}/quotes`, `GET /api/quotes/{name}`, `POST /api/quotes/{name}/cancel`, `POST /api/quotes/{name}/amend` |
+| 발주 | `GET /api/requests/{name}/orders`, `POST /api/orders`, `GET /api/orders/{name}`, `POST /api/orders/{name}/cancel` |
+| 전표 목록 | `GET /api/documents/rfqs`, `/quotes`, `/orders` |
+
+## RFQ 메일
+
+구매 담당자가 제출된 RFQ에서 공급사별 메일을 처리합니다. 메일 목록은 `GET /api/rfqs/{rfq}/mail`, 액션은 `POST /api/rfqs/{rfq}/mail/{supplier}/{action}`입니다.
 
 | 액션 | JSON 본문 |
 | --- | --- |
-| `draft` | 빈 객체로 초안을 만들거나 다시 엽니다. `revision`, `subject`, `body`로 저장된 초안을 수정합니다. |
-| `approve` | `revision`, `approval_key`로 검토한 버전을 발송 큐에 넣습니다. 같은 승인 키로 재요청하면 기존 결과를 반환합니다. |
+| `draft` | 빈 객체로 초안을 만들거나 다시 엽니다. `revision`, `subject`, `body`로 수정합니다. |
+| `approve` | `revision`, `approval_key`로 검토한 버전을 발송 큐에 넣습니다. |
 | `process` | 다음 `attempt` 번호와 `outcome`(`accepted` 또는 `failed`)으로 로컬 시도 이력을 남깁니다. |
-| `reply` | 로컬 접수된 메일에서 빈 객체로 모의 회신을 등록합니다. 재요청하면 같은 견적을 반환합니다. |
-
-## 계정과 권한
-
-`POST /api/auth/login`에 `{"account":"C01/IC/kim"}` 형식의 JSON을 보냅니다. 반환되는 `erp_second` 세션 쿠키를 이후 요청에 보냅니다. `GET /api/auth/me`는 현재 계정을 확인하고 `POST /api/auth/logout`은 세션을 종료합니다. POST의 Content-Type은 `application/json`이며, 입력 필드가 없는 경우 `{}`를 보냅니다.
-
-| 계정 | 역할 |
-| --- | --- |
-| `C01/IC/kim` | 인천 요청자. 본인 요청과 연결 문서 조회 |
-| `C01/IC/park` | 인천 구매 담당자. 검토, RFQ, 견적 등록·전송, 발주 |
-| `C01/IC/choi` | 인천 구매 승인자. 검토된 요청 승인 |
-| `C01/IC/lee`, `C01/CJ/han`, `C02/IC/yoon` | 다른 요청자·사업장·회사 권한 확인용 |
-
-시연 로그인은 비밀번호 없이 계정을 선택하므로 루프백에서만 사용합니다. 서버는 세션에서 회사·사업장·로그인·역할을 확인합니다. 문서 범위 밖 조회는 `404`, 로그인하지 않은 상태는 `401`, 역할에 허용되지 않은 작업은 `403`입니다.
-
-## 구매 흐름
-
-아래 경로에는 `/api`를 붙입니다. 문서 응답의 `name`이 이후 호출의 ID입니다. 날짜는 `YYYY-MM-DD`, 수량은 1/1,000 단위의 정수, 단가는 통화 최소 단위, 세율은 bp입니다. 개(EA) 품목은 정수 수량만 입력하며, 길이(M)처럼 나눌 수 있는 단위는 소수 셋째 자리까지 입력할 수 있습니다.
-
-| 작업 | 경로 | 요청과 확인 |
-| --- | --- | --- |
-| 기준정보 | `GET /items`, `GET /suppliers` | 회사 품목과 활성 공급사·담당자 목록 |
-| 구매요청 | `POST /requests` | `transaction_date`, `schedule_date`, `reason`, `lines`의 `item_code`·`qty_milli`. 초기화로 등록된 `MR-1042`도 사용 가능 |
-| 요청·잔량 확인 | `GET /requests`, `GET /requests/{request}` | 요청 상세의 `lines`에 `qty_milli`, `ordered_milli`, `remaining_milli` 포함 |
-| 요청 수정·철회 | PATCH /requests/{request}, DELETE /requests/{request} | 작성자 본인의 접수 상태만 가능. 수정은 요청 생성 필드와 상세의 version을 전송. 철회한 요청은 별도 이력에서 조회 |
-| 검토와 승인 | `POST /requests/{request}/review`, `POST /requests/{request}/approve` | `park`로 검토하고 `choi`로 별도 승인. 같은 상태를 다시 요청하면 기존 결과 반환 |
-| RFQ | `GET`·`POST /requests/{request}/rfqs`, `GET /rfqs/{rfq}` | `suppliers`에 `vendor`·`contact_code` 지정. 원본 요청의 전체 라인이 RFQ에 연결됨 |
-| 견적 등록·비교 | `GET`·`POST /rfqs/{rfq}/quotes` | 신뢰할 수 있는 회신 데이터를 구매 담당자가 등록. 조회 결과에서 공급사별 조건과 RFQ·요청 원본 라인 확인 |
-| 추천 견적 전송 | `GET`·`POST /requests/{request}/handoffs` | `approval_key`, `selection_reason`, 순위대로 정렬한 `offers`의 견적 ID. 같은 키와 본문을 재전송하면 기존 영수증 반환. 같은 키의 내용 변경은 `409` |
-| 발주 | `GET`·`POST /requests/{request}/orders` | `quote`와 `lines`의 `quote_idx`·`qty_milli`. 가격·세율·납기는 견적에서 가져오며, 만료 견적 또는 요청·견적 잔량 초과는 `409` |
-
-대표 시연은 `MR-1042`를 검토·승인한 뒤 아래 RFQ를 생성합니다.
-
-```json
-{"suppliers":[{"vendor":"V01","contact_code":"SALES"},{"vendor":"V02","contact_code":"SALES"}]}
-```
-
-예를 들어 V01 견적은 다음처럼 등록합니다. 날짜는 시연 시점에 맞게 바꿉니다. V02는 `V02-OFFER` 첨부와 별도 견적번호로 같은 RFQ에 등록합니다. 새 원본은 `attachment_id` 대신 `attachment`에 `filename`, `mime_type`, `content_base64`를 담아 등록할 수 있습니다.
-
-```json
-{
-  "vendor": "V01", "external_number": "EXT-031", "valid_till": "2026-12-20", "attachment_id": "V01-OFFER",
-  "lines": [
-    {"rfq_idx": 1, "offered_milli": 10000, "unit_minor": 120000, "tax_bp": 1000, "delivery_on": "2026-12-12"},
-    {"rfq_idx": 2, "offered_milli": 20000, "unit_minor": 4000, "tax_bp": 1000, "delivery_on": "2026-12-12"}
-  ]
-}
-```
-
-두 견적을 추천 전송한 뒤 발주 목록이 비어 있는지 확인합니다. 이후 발주 API 본문에 `{"quote":"<V01 견적 ID>","lines":[{"quote_idx":1,"qty_milli":6000}]}`을 보냅니다. 요청 상세의 밸브 잔량 `4000`, 가스켓 잔량 `20000`과 발주 총액 `792000`원을 확인합니다.
+| `reply` | 로컬 접수된 메일에서 모의 회신을 받아 제출된 공급사 견적(`MOCK-` 번호)으로 등록합니다. |
