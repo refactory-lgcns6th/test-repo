@@ -3,7 +3,6 @@ import type { User } from '../shared/contract.ts'
 
 const BASE = process.env.VDF_API_BASE ?? 'http://127.0.0.1:8101/api'
 const KEY = process.env.VDF_API_KEY ?? 'vdf-demo-key'
-export const VDF_WEB = process.env.VDF_WEB_URL ?? 'http://127.0.0.1:8100'
 
 export class ErpError extends Error {
   status: number
@@ -41,7 +40,6 @@ export type ErpPr = {
 export type ErpPrice = { supplier: string; supplier_name: string; item_code: string; unit_minor: number; minimum_qty_milli: number; lead_days: number }
 export type ErpHistory = { supplier?: string; supplier_name?: string; awarded_at?: string; qty?: number; unit_minor?: number; delivery_on?: string }
 export type ErpSupplier = { code: string; name: string; active: number; contacts: { code: string; name: string; email: string }[] }
-export type ErpHandoff = { receipt_no: string; request_key: string; received_at: string; replay: boolean }
 
 export const vdf = {
   ping: async (user: User) => { await call(user, 'GET', '/master/me'); return true },
@@ -52,5 +50,4 @@ export const vdf = {
   history: (user: User, item: string) => call<ErpHistory[]>(user, 'GET', `/purchase/purchase-history?item=${encodeURIComponent(item)}`),
   suppliers: (user: User) => call<ErpSupplier[]>(user, 'GET', '/master/suppliers'),
   createPr: (user: User, body: unknown) => call<ErpPr>(user, 'POST', '/purchase/purchase-requests', body),
-  handoff: (user: User, body: unknown) => call<ErpHandoff>(user, 'POST', '/purchase/quote-handoffs', body),
 }

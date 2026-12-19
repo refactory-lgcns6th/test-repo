@@ -177,9 +177,13 @@ def me(req):
 
 @app.route("GET", "/sites/{site}/items")
 def items(req):
+    """품목 기준정보. q 를 주면 품목코드·품목명·규격에 그 글자가 들어간 것만(공백으로 나눈 낱말을 모두 포함)."""
     _guard(req)
+    sql, args = "SELECT item_code, name, spec, uom_code, pack_uom_code, pack_qty_milli FROM item WHERE company_code=?", [COMPANY]
+    for word in (req.query.get("q") or "").split():
+        sql += " AND (item_code LIKE ? OR name LIKE ? OR spec LIKE ?)"; args += [f"%{word}%"] * 3
     with store.read() as c:
-        return rows(c.execute("SELECT item_code, name, spec, uom_code, pack_uom_code, pack_qty_milli FROM item WHERE company_code=? ORDER BY item_code", (COMPANY,)))
+        return rows(c.execute(sql + " ORDER BY item_code", args))
 
 
 @app.route("GET", "/sites/{site}/vendors")

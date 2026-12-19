@@ -27,16 +27,16 @@
 <td width="50%" valign="top">
 <a href="docs/images/vdf/g03-rfq-compare.png"><img src="docs/images/vdf/g03-rfq-compare.png" alt="VDF디스플레이 견적 비교"></a>
 <h3>VDF디스플레이</h3>
-<b>mock 고객사 ERP · Odoo 18형 구매</b><br>
-구매요청 → 2단계 승인 → 견적요청서(유형 4종) → 공급사별 발송·견적 비교 → 발주. 마이크로서비스 5개, 회사 전용 Kafka.<br>
-<sub>직원 화면 <code>:8100</code> · Ven:Fit API <code>:8101/api</code> · <a href="mock_companies/README.md#VDF디스플레이-b형">mock_companies</a></sub>
+<b>mock 고객사 ERP · SAP S/4HANA 참고 구매</b><br>
+구매요청 → 2단계 승인 → 견적요청서(유형 4종) → 공급사별 발송·견적 비교 → 업체 선정 → 발주. 마이크로서비스 5개, 회사 전용 Kafka.<br>
+<sub>직원 화면 <code>:8100</code> · Ven:Fit API <code>:8101/api</code> · <a href="mock_companies/README.md#vdf디스플레이-sap-s4hana-참고">mock_companies</a></sub>
 </td>
 <td width="50%" valign="top">
 <a href="docs/images/dodam/d02-req.png"><img src="docs/images/dodam/d02-req.png" alt="도담푸드 청구품의등록"></a>
 <h3>도담푸드</h3>
-<b>mock 고객사 ERP · K-ERP형 구매·입고</b><br>
-청구품의 → 결재 → 견적요청·비교 → 발주 → 입고·검사·재고 반영. 사번 × 사업장 × 메뉴 × 행위 권한.<br>
-<sub>직원 화면 <code>:8200</code> · Ven:Fit API <code>:8201/erp</code> · <a href="mock_companies/README.md#도담푸드-k-erp형">mock_companies</a></sub>
+<b>mock 고객사 ERP · SAP S/4HANA 참고 구매·입고</b><br>
+청구품의 → 결재 → 견적요청·견적 접수 → 업체선정 → 발주 → 입고·검사·재고 반영. 사번 × 사업장 × 메뉴 × 행위 권한.<br>
+<sub>직원 화면 <code>:8200</code> · Ven:Fit API <code>:8201/erp</code> · <a href="mock_companies/README.md#도담푸드-sap-s4hana-참고">mock_companies</a></sub>
 </td>
 </tr>
 <tr>
@@ -44,7 +44,7 @@
 <a href="docs/images/erp-first/work-compare.png"><img src="docs/images/erp-first/work-compare.png" alt="ERP_first 벤핏 Work 견적 비교"></a>
 <h3>ERP_first</h3>
 <b>기존 시연 · ERP + 벤핏 Chat·Work 한 서버</b><br>
-자연어 요청 접수, 견적요청·비교·ERP 전달, 시연 메일함, 법령 검토, 현장 입고·검수.<br>
+자연어 요청 접수, 견적요청·비교, 시연 메일함, 법령 검토, 현장 입고·검수.<br>
 <sub>화면 <code>:8765</code> · <a href="ERP_first/README.md">ERP_first</a></sub>
 </td>
 <td width="50%" valign="top">
@@ -59,8 +59,8 @@
 
 ## 무엇을 만들었나
 
-- **Ven:Fit이 붙을 고객사 ERP를 진짜처럼.** VDF(Odoo 18형)과 도담(K-ERP형)은 서로 모르는 두 회사입니다. DB, Kafka, 네트워크, 인증이 모두 따로이고, 직원 화면은 실제 ERP 화면 배치를 따릅니다.
-- **Ven:Fit 전용 외부 API 하나.** 회사마다 gateway가 허용 목록에 있는 경로만 엽니다. Ven:Fit이 쓰는 곳은 **PR 등록**과 **추천 견적 전송** 두 곳뿐이고, 승인·발주 확정·입고는 회사 직원이 합니다. 응답을 못 받고 다시 보내도 요청 키로 한 번만 처리되고, VDF는 견적 내용을 받아 회신 견적으로 기록합니다(수행계획서 v1.0, 실제 ERP 방식 기준).
+- **Ven:Fit이 붙을 고객사 ERP를 진짜처럼.** VDF와 도담은 수행계획서 v1.8대로 SAP S/4HANA 구조를 참고한 간이 ERP이고, 서로 모르는 두 회사입니다. DB, Kafka, 네트워크, 인증이 모두 따로이고, 직원 화면은 실제 ERP 화면 배치를 따릅니다.
+- **연동 API와 직원 화면.** 게이트웨이는 구매요청 등록·조회, 품목·거래처·구매이력 조회와 VDF 견적요청 메일에 필요한 경로를 엽니다. 공급사 견적은 직원 화면에서 기존 견적요청서에 등록하고 비교합니다. 발주는 ERP 구매 담당자가 확정합니다.
 - **마이크로서비스와 이벤트.** 서비스 10개(회사마다 기준정보·구매·메일/입고·gateway·web)가 각자 DB를 갖고, 조회는 내부 API로, 상태 변화는 트랜잭셔널 아웃박스를 거친 Kafka 이벤트로 알립니다. 같은 이벤트가 두 번 와도 한 번만 반영합니다.
 - **GitOps 배포.** kind 클러스터에 Argo CD가 회사별 네임스페이스로 배포하고, NetworkPolicy로 회사끼리 막습니다. 로컬에서는 `pip install` 없이 표준 라이브러리만으로 같은 주소에 뜹니다.
 - **업무 규칙은 서버가 지킵니다.** 잔량 초과 발주, 입고된 발주의 취소(이중 구매), 재고 중복 반영, 수정 전 견적으로 발주, 다른 사업장 권한 부여 같은 실수를 막고, 각각 자동 테스트로 재현합니다.
@@ -75,8 +75,8 @@
 | :---: | :---: |
 | <img src="docs/images/vdf/g01-pr-list.png" alt="VDF 구매요청 목록"> | <img src="docs/images/vdf/g06-rfq-compose.png" alt="VDF 견적요청 메일 작성"> |
 | 구매요청 목록과 상세 (상태 바, 잔량) | 견적요청 메일 작성 |
-| <img src="docs/images/vdf/g04-pr-venfit.png" alt="VDF Ven:Fit 추천"> | <img src="docs/images/vdf/g07-po-award.png" alt="VDF 회신 견적으로 발주"> |
-| Ven:Fit이 보낸 추천 견적 (1·2순위) | 회신 견적으로 부분 발주, 합계 792,000원 |
+| <img src="docs/images/vdf/g05-rfq-list.png" alt="VDF 견적요청 목록"> | <img src="docs/images/vdf/g07-po-award.png" alt="VDF 회신 견적으로 발주"> |
+| 견적요청 목록 | 회신 견적으로 부분 발주, 합계 792,000원 |
 
 </details>
 
@@ -86,8 +86,8 @@
 
 | | |
 | :---: | :---: |
-| <img src="docs/images/dodam/d01-home.png" alt="도담 HOME 업무흐름"> | <img src="docs/images/dodam/d04-inbox.png" alt="도담 추천견적접수"> |
-| HOME 업무흐름 (상자를 누르면 그 화면) | Ven:Fit 추천견적접수 → 이 거래처로 발주 작성 |
+| <img src="docs/images/dodam/d01-home.png" alt="도담 HOME 업무흐름"> | <img src="docs/images/dodam/d13-rfq-compare.png" alt="도담 견적접수비교"> |
+| HOME 업무흐름 (상자를 누르면 그 화면) | 견적접수비교에서 회신을 확인하고 발주 |
 | <img src="docs/images/dodam/d06-order.png" alt="도담 발주등록"> | <img src="docs/images/dodam/d10-receiving.png" alt="도담 입고처리"> |
 | 발주등록 (발주서 인쇄, 종결처리) | 입고처리 (검사 합격 후 재고 반영) |
 
@@ -136,8 +136,8 @@ flowchart LR
     DW["web :8200<br/>직원 화면"] --> DS
     DS -. 상태 변화 .- DK[("Kafka")]
   end
-  VF -- "PR 등록, 추천 견적 전송, 조회" --> GG
-  VF -- "PR 등록, 추천 견적 전송, 조회" --> DG
+  VF -- "PR 등록, 기준정보·이력 조회" --> GG
+  VF -- "PR 등록, 기준정보·이력 조회" --> DG
 ```
 
 - VDF와 도담은 **서로 모르는 두 회사**입니다. 각자 외부 API 하나로만 Ven:Fit과 이어집니다.

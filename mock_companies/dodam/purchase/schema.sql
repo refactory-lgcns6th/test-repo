@@ -149,22 +149,6 @@ CREATE TABLE purchase_order_line (
       OR (price_basis = 'quote' AND price_id IS NULL AND prior_order_site IS NULL AND prior_order_no IS NULL AND prior_order_line IS NULL
           AND quote_response IS NOT NULL AND quote_line IS NOT NULL))
 ) STRICT;
--- 확장: 외부(벤핏)가 보낸 추천 견적을 받아 두는 접수함. K-ERP 참고 모델에는 견적 테이블이 없어서 추가했다.
--- 발주는 만들지 않는다. 구매 담당자가 이 접수 내용을 보고 ERP에서 직접 발주한다.
-CREATE TABLE quote_inbox (
-  company_code TEXT NOT NULL, site_code TEXT NOT NULL, handoff_key TEXT NOT NULL, request_no TEXT NOT NULL,
-  sender_emp TEXT NOT NULL, selection_reason TEXT NOT NULL, content_hash TEXT, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  receipt_no TEXT NOT NULL, -- ERP 접수번호 QI+날짜+순번, 품의번호처럼 사업장마다 매김 (2026-12-08, 수행계획서 v1.0 FR-15)
-  PRIMARY KEY (company_code, handoff_key), UNIQUE (company_code, site_code, receipt_no),
-  FOREIGN KEY (company_code, site_code, request_no) REFERENCES approval_request(company_code, site_code, request_no)
-) STRICT;
-CREATE TABLE quote_inbox_line (
-  company_code TEXT NOT NULL, handoff_key TEXT NOT NULL, rank INTEGER NOT NULL CHECK (rank > 0), request_line INTEGER NOT NULL,
-  vendor_code TEXT NOT NULL, vendor_name TEXT NOT NULL DEFAULT '', item_code TEXT, offered_qty_milli INTEGER NOT NULL CHECK (offered_qty_milli > 0),
-  unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor >= 0), delivery_on TEXT NOT NULL, source_ref TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (company_code, handoff_key, rank, request_line),
-  FOREIGN KEY (company_code, handoff_key) REFERENCES quote_inbox(company_code, handoff_key)
-) STRICT;
 -- 처리한 이벤트: 같은 이벤트가 다시 와도 한 번만 반영한다 (kit/events.py).
 CREATE TABLE processed_event (id TEXT PRIMARY KEY, processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;
 -- 입고 서비스가 알려 온 재고 반영(StockPosted)의 사본. 입고 서비스 DB를 직접 보지 않고 이벤트로 채운다.

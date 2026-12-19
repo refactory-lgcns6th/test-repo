@@ -103,10 +103,6 @@ class VdfRfqTest(unittest.TestCase):
         self.assertEqual(sorted(got[ox["offer_id"]]["request_keys"]), sorted([a, b]))
         st, cb = self.api("GET", f"/purchase/purchase-requests/{b}/offers", X_Erp_User="C01/AS/P10031")
         self.assertEqual([[ln["request_line"] for ln in o["lines"]] for o in cb["offers"]], [[f"{b}/10"]])
-        body = {"request_key": b, "approval_key": f"h-{b}", "selection_reason": "단가", "offer_ids": [oy["offer_id"]]}
-        self.assertEqual(self.api("POST", "/purchase/quote-handoffs", body, X_Erp_User="C01/AS/P10031")[0], 400, "다른 PR 견적은 거절")
-        st, h = self.api("POST", "/purchase/quote-handoffs", {**body, "offer_ids": [ox["offer_id"]]}, X_Erp_User="C01/AS/P10031")
-        self.assertEqual((st, [ln["request_line"] for ln in h["offers"][0]["lines"]]), (201, [f"{b}/10"]))
         # 묶인 RFQ 로 발주하면 두 PR 잔량이 같이 준다
         self.assertEqual(self.buyer("POST", f"/purchase/purchase-orders/{x['documents'][0]['order_id']}/award", {"offer_id": ox["offer_id"]})[0], 200)
         rem = lambda k: [ln["remaining"] for ln in self.buyer("GET", f"/purchase/purchase-requests/{k}")[1]["lines"]]

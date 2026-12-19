@@ -427,7 +427,7 @@ async function prList(v, purchases) {
     ["상태", prBadge], ["", rowAct, "nw"]], rows, r => `data-pr="${esc(r.request_key)}"`)
     : v.state ? empty(`${todo[v.state][0]}이 없습니다.`) : empty(["requester", "buyer"].includes(me.role) ? "구매요청이 없습니다. <b>신규</b>로 시작하세요. Ven:Fit이 등록한 요청도 여기에 나타납니다." : "이 사업장에 구매요청이 없습니다."));
 }
-function nextStep(pr, offers, handoffs) {
+function nextStep(pr, offers) {
   const left = sum(pr.lines, "remaining");
   const turn = myTurn(pr);
   if (turn) return `지금 내 차례입니다. 요청 내용을 확인하고 승인하세요. ${btn(turn, turn === "review" ? "1차 승인" : "2차 승인", 1)}`;
@@ -437,14 +437,13 @@ function nextStep(pr, offers, handoffs) {
   if (!pr.rfqs.length && me.role === "buyer") return `다음 단계: 견적요청서를 만들고 공급사를 고릅니다. ${btn("new-rfq", "견적요청서 작성", 1)}`;
   if (!pr.rfqs.length) return "다음 단계: 구매 담당자가 [견적요청서 작성]으로 견적요청서(RFQ)를 만들고 공급사를 고릅니다. 여러 구매요청의 품목을 한 RFQ에 묶거나 품목을 나눠 여러 RFQ로 보낼 수 있습니다.";
   if (!offers.offers.length) return `다음 단계: 견적요청서에서 공급사에 메일을 보내고, 회신이 오면 견적을 등록합니다. ${pr.rfqs.map(r => `<button type="button" class="btn" data-rfq="${r.id}">${esc(r.name)} 열기</button>`).join(" ")}`;
-  if (!handoffs.length) return "Ven:Fit이 추천 견적을 보내면 [Ven:Fit 추천] 탭에 순위대로 쌓입니다. 발주는 구매 담당자가 확정합니다.";
-  return `다음 단계: 추천 견적을 보고 [견적 비교]에서 발주를 확정합니다. (남은 수량 ${left})`;
+  return `다음 단계: [견적 비교]에서 공급사 견적을 확인하고 발주합니다. (남은 수량 ${left})`;
 }
 const offerCell = o => o.lines.map(l => `${esc(l.item_code || l.item_name)} ${l.offered} × ${won(l.unit_minor)} · ${esc(l.delivery_on)}${l.is_substitute ? ` · 대체품 ${esc(l.offered_product)}` : ""}`).join("<br>");
 async function prForm(v) {
   const pr = await api("GET", `/purchase/purchase-requests/${v.pr}`), isBuyer = me.role === "buyer", open = pr.lines.some(l => l.remaining > 0);
   v.label = pr.request_key;
-  const [offers, handoffs, p] = await Promise.all([api("GET", `/purchase/purchase-requests/${v.pr}/offers`), api("GET", `/purchase/quote-handoffs?request_key=${v.pr}`), pol()]);
+  const [offers, p] = await Promise.all([api("GET", `/purchase/purchase-requests/${v.pr}/offers`), pol()]);
   const docs = pr.documents, acts = [];
   if (myTurn(pr)) acts.push(btn(myTurn(pr), myTurn(pr) === "review" ? "1차 승인" : "2차 승인", 1));
   if (pr.status.code === "30" && isBuyer && open) acts.push(btn("new-rfq", "견적요청서 작성", !pr.rfqs.length));
@@ -452,7 +451,7 @@ async function prForm(v) {
   const step = prStep(pr);
   $("#main").innerHTML = ohead(`구매요청서 · ${esc(pr.request_key)}`, esc(pr.title), acts, [["요청자", esc(pname(pr.plant, pr.requested_by))], ["요청 부서", esc(deptName(pr.plant, pr.dept))],
       ["필요 납기(최종)", esc(pr.need_by)], ["잔량 / 요청", `${sum(pr.lines, "remaining")} / ${sum(pr.lines, "requested")}`]], PR_FLOW, step)
-    + `<div class="form"><div><div class="sheet"><p class="alert">${nextStep(pr, offers, handoffs)}</p>
+    + `<div class="form"><div><div class="sheet"><p class="alert">${nextStep(pr, offers)}</p>
     ${grp([["문서유형", `${esc(pr.doc_type.code)} (${esc(pr.doc_type.label)})`], ["요청 제목", esc(pr.title)], ["구매 목적", esc(pr.reason)],
       ["사업장", esc(plantName(pr.plant))], ["구매 담당 조직", `${esc(deptName(pr.plant, pr.purchasing_dept))} (${esc(pr.purchasing_dept)})`], ["요청일", esc(pr.requested_on)]])}
     ${tabs([
@@ -468,9 +467,6 @@ async function prForm(v) {
         ["", o => stateOf(o.order_id) === "purchase" ? '<span class="badge purchase">발주</span>' : isBuyer && open && ["draft", "sent"].includes(stateOf(o.order_id))
           ? btn("award", "이 견적으로 발주", 0, `data-order="${o.order_id}" data-offer="${o.offer_id}"`) : ""]], offers.offers)
         : `<p class="muted">공급사가 회신한 견적이 없습니다. 견적요청서의 발송 건을 열어 회신 견적을 등록합니다.</p>`],
-      [`Ven:Fit 추천 (${handoffs.length})`, handoffs.map(h => `<p><b>${esc(h.received_at)}</b> · 보낸 계정 ${esc(h.actor)} · 사유: ${esc(h.selection_reason)}</p>`
-        + table([["순위", o => o.rank], ["공급사", o => esc(o.supplier)], ["견적", o => esc(o.external_number)], ["합계", o => won(o.total.gross_minor), "num"]], h.offers)).join("")
-        || `<p class="muted">아직 받은 추천 견적이 없습니다. Ven:Fit이 보낸 추천은 받기만 하고, 발주는 ERP에서 담당자가 확정합니다.</p>`],
     ], v)}
     <h2>첨부 파일 (${pr.attachments.length})</h2>${files(pr.attachments)}
     <h2>비고</h2><p class="pre">${esc(pr.remark) || '<span class="muted">-</span>'}</p>
