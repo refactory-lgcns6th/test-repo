@@ -1,4 +1,4 @@
-// 벤핏 에이전트: Claude가 도구로 ERP를 조회하고 카드를 만든다. 쓰기(PR 등록·메일 발송·ERP 전송)는 카드 버튼(actions.ts)으로만 한다.
+// 벤핏 에이전트: Claude가 도구로 ERP를 조회하고 카드를 만든다. 쓰기(PR 등록·메일 발송)는 카드 버튼(actions.ts)으로만 한다.
 import Anthropic from '@anthropic-ai/sdk'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -23,7 +23,6 @@ export type Ctx = { user: User; s: StoredSession; cards: Card[]; emit: Emit }
 export const won = (n: number) => `${Math.round(n).toLocaleString('ko-KR')}원`
 export const mmdd = (d: string) => { const [, m, day] = d.slice(0, 10).split('-'); return `${+m}월 ${+day}일` }
 const dayKr = (d: string) => `${new Date(d).getFullYear()}년 ${mmdd(d)} (${'일월화수목금토'[new Date(d).getDay()]})`
-const addDays = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10) }
 const pending = (s: StoredSession) => ((s.context as Record<string, unknown>).pending ??= {}) as Record<string, any>
 
 // ---------- 도구 ----------
@@ -102,7 +101,7 @@ export const tools: Record<string, Tool> = {
   },
   show_request_progress: {
     roles: ['requester', 'buyer'], status: '진행 상황 확인 중', visual: true,
-    def: { name: 'show_request_progress', description: '구매요청 하나가 ERP 등록부터 ERP 전송까지 어디까지 왔는지 단계 카드로 보여 준다. 진행 상황을 물으면 쓴다.', input_schema: obj({ request_key: str('PR 번호') }) },
+    def: { name: 'show_request_progress', description: '구매요청 하나가 ERP 등록부터 견적 비교까지 어디까지 왔는지 단계 카드로 보여 준다. 진행 상황을 물으면 쓴다.', input_schema: obj({ request_key: str('PR 번호') }) },
     run: async ({ request_key }, c) => {
       const pr = await vdf.pr(c.user, request_key)
       if (c.user.role === 'requester' && pr.requested_by !== c.user.id) return { error: '본인이 등록한 구매요청만 볼 수 있어요.' }
@@ -120,7 +119,6 @@ export const tools: Record<string, Tool> = {
         { label: '견적 요청', at: first('sent'), note: sent.length ? `${vendors(sent)}곳에 요청` : undefined },
         { label: '업체 회신', at: first('replied'), note: replied ? `${replied}곳 회신` : undefined },
         { label: '견적 비교', at: first('compared') },
-        { label: 'ERP 전송', at: first('handed_off') },
       ]
       const nowAt = raw.findIndex((step) => !step.at)
       const steps = raw.map((step, i) => ({
@@ -243,31 +241,6 @@ export const tools: Record<string, Tool> = {
       return { quotes: qs.map(({ source: _s, ...q }) => q), waiting }
     },
   },
-  prepare_erp_handoff: {
-    roles: ['buyer'], status: 'ERP 전송 묶음 만드는 중', visual: true,
-    def: { name: 'prepare_erp_handoff', description: 'ERP로 보낼 최종 견적 묶음 승인 카드를 만든다. ERP에 등록된 업체(V로 시작하는 코드)의 받은 견적만, 추천 순서대로.', input_schema: obj({ request_key: str('PR 번호'), line_no: num('품목행'), vendors: strs('업체 코드, 추천 순서대로'), reason: str('추천 사유, 비교표 숫자 그대로') }) },
-    run: async (i, c) => {
-      const { pr, line } = await prLine(c.user, i.request_key, i.line_no)
-      const picked = (i.vendors as string[]).map((v) => quotes().find((q) => (q.vendor === v || q.vendorName === v) && q.requestKey === pr.request_key && q.lineNo === line.line_no)).filter(Boolean) as ReturnType<typeof quotes>
-      if (!picked.length) return { error: '받은 견적 중 ERP 등록 업체가 없어요.' }
-      const id = newId('c')
-      const top = picked[0]
-      c.cards.push({ id, type: 'bundle', title: `최종 견적 묶음 v1 · ${pr.request_key}`, meta: '비교표 기준',
-        rows: [
-          { label: `품목행 ${line.line_no}`, value: `${line.item_name} ${line.remaining} ${line.uom}` },
-          { label: '업체', value: picked.map((q, n) => `${n + 1}순위 ${q.vendorName}(${q.vendor})`).join(' · ') },
-          { label: '금액', value: `단가 ${won(top.unit)} · 물품 금액 ${won(top.unit * line.remaining)}` },
-          { label: '납기', value: `${mmdd(top.leadDate)}${top.leadEstimated ? ' 추정' : ' 확정'}` },
-          { label: '추천 사유', value: i.reason, note: '금액·날짜는 비교표 값과 맞춰 봤어요' },
-          { label: 'ERP 상태', value: pr.status.label, note: pr.status.code === '30' ? undefined : 'ERP에서 2차 승인이 끝나야 받을 수 있어요' },
-        ],
-        actions: [{ id: 'approve', label: '승인', kind: 'primary' }, { id: 'reject', label: '거절' }] })
-      pending(c.s)[id] = { request_key: pr.request_key, approval_key: `venfit-${id}`, selection_reason: i.reason,
-        offers: picked.map((q) => ({ supplier: q.vendor, contact: 'S1', external_number: `${q.vendor}-${pr.request_key}-v${q.version}`, valid_till: addDays(30), currency: 'KRW', lines: [{ request_line: line.line_no, offered_qty: line.remaining, unit_minor: q.unit, tax_bp: 1000, delivery_on: q.leadDate }] })) }
-      save()
-      return '승인 카드를 보여 줬어요. 사용자가 승인하면 ERP로 보내요.'
-    },
-  },
   search_law: {
     roles: ['buyer'], status: '법령 근거 찾는 중',
     def: { name: 'search_law', description: '저장소에 받아 둔 하도급법·민법 등 공식 조문에서 관련 조문을 찾는다. 결과 원문만 인용한다.', input_schema: obj({ keywords: strs('찾을 낱말 2~5개') }) },
@@ -285,7 +258,7 @@ export const tools: Record<string, Tool> = {
   // 보류·재개는 밖으로 나가는 일이 아니라 되돌릴 수 있어서 승인 카드 없이 말로 바로 처리함
   hold_work: {
     roles: ['buyer'], status: '보류 처리 중',
-    def: { name: 'hold_work', description: '이 대화의 구매 업무를 보류한다. 보류 중에는 메일 발송·ERP 전송 승인이 막히고, 업체 회신은 기록만 한다.', input_schema: obj({ reason: str('사용자가 말한 보류 사유') }) },
+    def: { name: 'hold_work', description: '이 대화의 구매 업무를 보류한다. 보류 중에는 메일 발송 승인이 막히고, 업체 회신은 기록만 한다.', input_schema: obj({ reason: str('사용자가 말한 보류 사유') }) },
     run: async ({ reason }, c) => {
       if (c.s.hold) return `이미 보류 중이에요(사유: ${c.s.hold.reason}).`
       c.s.hold = { reason, at: new Date().toISOString() }
@@ -342,9 +315,9 @@ function system(user: User) {
 일하는 방식
 - 진행 상황을 물으면 show_request_progress로 단계 카드를 보여 주고, 답은 지금 단계와 다음에 일어날 일만 한두 문장으로 쓴다.
 - 요청자는 대화로 구매요청 초안을 만들고(show_request_draft), 빠진 규격·희망 입고일만 되묻고, ERP 품목을 찾아(search_erp_items) 등록 확인 카드(propose_pr)를 보여 준다.
-- 구매 담당자는 구매요청을 열어 업체 후보를 추천(recommend_vendors)하고, 견적요청 메일 초안(draft_rfq_mails), 회신 비교(compare_quotes), 후속 메일(draft_followup_mail), 법률 검토(search_law → show_legal_review), ERP 전송 묶음(prepare_erp_handoff)으로 이어 간다.
+- 구매 담당자는 구매요청을 열어 업체 후보를 추천(recommend_vendors)하고, 견적요청 메일 초안(draft_rfq_mails), 회신 비교(compare_quotes), 후속 메일(draft_followup_mail), 법률 검토(search_law → show_legal_review)를 진행한다. 공급사 견적 등록은 ERP의 견적요청서에서 처리하도록 안내한다.
 - 구매 담당자가 "멈춰·보류해" 같이 말하면 hold_work, "다시 진행해"면 resume_work를 부른다. 보류 사유가 말에 없으면 먼저 묻는다.
-- ERP 등록·메일 발송·ERP 전송은 네가 직접 하지 않는다. 카드를 만들고 사용자가 버튼을 누르게 한다. "[화면 조작]"으로 시작하는 메시지는 사용자가 카드 버튼을 눌러 이미 일어난 일이다.
+- ERP 등록과 메일 발송은 네가 직접 하지 않는다. 카드를 만들고 사용자가 버튼을 누르게 한다. "[화면 조작]"으로 시작하는 메시지는 사용자가 카드 버튼을 눌러 이미 일어난 일이다.
 - 숫자·날짜·판정·업체 정보는 도구 결과에만 근거한다. 모르면 지어내지 말고 묻거나 request_human_check로 멈춘다.
 - 사용자 역할에 없는 업무를 요청받으면 권한이 없다고 말하고 할 수 있는 일을 알려 준다. 구매 업무와 상관없는 요청은 정중히 범위를 알려 준다.
 - 카드가 보여 주는 내용을 답에 다시 늘어놓지 않는다.

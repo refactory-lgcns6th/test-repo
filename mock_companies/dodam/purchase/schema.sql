@@ -149,46 +149,6 @@ CREATE TABLE purchase_order_line (
       OR (price_basis = 'quote' AND price_id IS NULL AND prior_order_site IS NULL AND prior_order_no IS NULL AND prior_order_line IS NULL
           AND quote_response IS NOT NULL AND quote_line IS NOT NULL))
 ) STRICT;
--- 견적 접수함: 외부 소싱 시스템이 받은 거래처 견적(S/4HANA 공급사 견적 자리). 보낼 때마다 접수번호 하나, 같은 거래처의 재견적은 revision 이 오른다.
--- 순위·추천 사유 같은 외부 시스템의 판단은 ERP 가 갖지 않는다(seq 는 받은 순서). 발주는 만들지 않는다. (2026-12-19, 수행계획서 v1.8 FR-15)
-CREATE TABLE quote_inbox (
-  company_code TEXT NOT NULL, site_code TEXT NOT NULL, handoff_key TEXT NOT NULL, request_no TEXT NOT NULL,
-  sender_emp TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', content_hash TEXT, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  receipt_no TEXT NOT NULL, -- ERP 접수번호 QI+날짜+순번, 품의번호처럼 사업장마다 매김
-  PRIMARY KEY (company_code, handoff_key), UNIQUE (company_code, site_code, receipt_no),
-  FOREIGN KEY (company_code, site_code, request_no) REFERENCES approval_request(company_code, site_code, request_no)
-) STRICT;
-CREATE TABLE quote_inbox_line (
-  company_code TEXT NOT NULL, handoff_key TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq > 0), request_line INTEGER NOT NULL,
-  vendor_code TEXT NOT NULL, vendor_name TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0), item_code TEXT,
-  offered_qty_milli INTEGER NOT NULL CHECK (offered_qty_milli > 0),
-  unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor >= 0), delivery_on TEXT NOT NULL, source_ref TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (company_code, handoff_key, seq, request_line),
-  FOREIGN KEY (company_code, handoff_key) REFERENCES quote_inbox(company_code, handoff_key)
-) STRICT;
--- 접수 건의 문서(거래처 견적)별 결과. 거절된 문서도 code·message 와 함께 남는다. replay=1 이면 같은 견적 번호로 먼저 접수된 문서(source_key, source_seq)를 가리킨다.
-CREATE TABLE quote_inbox_doc (
-  company_code TEXT NOT NULL, handoff_key TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq > 0), vendor_code TEXT, external_ref TEXT,
-  status TEXT NOT NULL CHECK (status IN ('received','rejected')), revision INTEGER, replay INTEGER NOT NULL DEFAULT 0 CHECK (replay IN (0,1)),
-  source_key TEXT, source_seq INTEGER, code TEXT, message TEXT, content_hash TEXT,
-  PRIMARY KEY (company_code, handoff_key, seq),
-  FOREIGN KEY (company_code, handoff_key) REFERENCES quote_inbox(company_code, handoff_key),
-  CHECK ((status = 'received' AND revision IS NOT NULL) OR (status = 'rejected' AND code IS NOT NULL))
-) STRICT;
--- 업체선정 결과(S/4HANA 견적 비교의 품목 낙찰 자리). 라인 하나에 하나(quote_award_line). 선정 거래처의 마지막 견적 접수번호를 같이 둔다. 발주는 만들지 않는다.
-CREATE TABLE quote_award (
-  company_code TEXT NOT NULL, site_code TEXT NOT NULL, award_key TEXT NOT NULL, request_no TEXT NOT NULL, vendor_code TEXT NOT NULL,
-  quote_receipt_no TEXT NOT NULL, sender_emp TEXT NOT NULL, reason TEXT NOT NULL CHECK (reason <> ''), content_hash TEXT,
-  received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, receipt_no TEXT NOT NULL, -- 접수번호 QA+날짜+순번
-  PRIMARY KEY (company_code, award_key), UNIQUE (company_code, site_code, receipt_no),
-  FOREIGN KEY (company_code, site_code, request_no) REFERENCES approval_request(company_code, site_code, request_no),
-  FOREIGN KEY (company_code, site_code, quote_receipt_no) REFERENCES quote_inbox(company_code, site_code, receipt_no)
-) STRICT;
-CREATE TABLE quote_award_line (
-  company_code TEXT NOT NULL, site_code TEXT NOT NULL, request_no TEXT NOT NULL, request_line INTEGER NOT NULL, award_key TEXT NOT NULL,
-  PRIMARY KEY (company_code, site_code, request_no, request_line),
-  FOREIGN KEY (company_code, award_key) REFERENCES quote_award(company_code, award_key)
-) STRICT;
 -- 처리한 이벤트: 같은 이벤트가 다시 와도 한 번만 반영한다 (kit/events.py).
 CREATE TABLE processed_event (id TEXT PRIMARY KEY, processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;
 -- 입고 서비스가 알려 온 재고 반영(StockPosted)의 사본. 입고 서비스 DB를 직접 보지 않고 이벤트로 채운다.

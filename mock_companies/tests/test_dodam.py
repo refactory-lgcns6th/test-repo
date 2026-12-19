@@ -27,6 +27,10 @@ class DodamFlowTest(unittest.TestCase):
     def vf_buyer(self, *a): return self.vf("E2001", *a)
 
     def test_1_permissions(self):
+        for path in ("/purchase/sites/IC/quote-inbox", "/purchase/sites/IC/quote-awards"):
+            for method in ("GET", "POST"):
+                self.assertEqual(self.vf_buyer(method, path)[0], 404)
+                self.assertEqual(self.buyer(method, path)[0], 404)
         self.assertEqual(self.vf("E2001", "GET", f"/purchase/sites/IC/approval-requests/{REQ}")[0], 200)
         self.assertEqual(self.vf("E9001", "GET", f"/purchase/sites/IC/approval-requests/{REQ}")[0], 403, "안성 사번은 인천 품의를 못 봄")
         self.assertEqual(self.as_("E1001", "POST", "/purchase/sites/IC/purchase-orders", {"vendor_code": "V100", "lines": []})[0], 403, "생산팀은 발주 권한 없음")
@@ -52,55 +56,6 @@ class DodamFlowTest(unittest.TestCase):
         self.assertEqual(st, 409, "종결된 품의는 발주 불가")
 
     def test_3_flow_three_remainders(self):
-        # 외부에서 받은 거래처 견적 접수 → 발주는 생기지 않음
-        body = {"handoff_key": "vf-1", "request_no": REQ, "offers": [
-            {"vendor_code": "V100", "vendor_name": "한맥위생", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 95000, "delivery_on": "2026-12-15"}]},
-            {"vendor_code": "V200", "vendor_name": "청솔기계", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 93000, "delivery_on": "2026-12-21"}]}]}
-        st, inbox = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)
-        self.assertEqual((st, len(inbox["offers"]), inbox["status"]), (201, 2, "received"), inbox)
-        self.assertEqual([(o["seq"], o["revision"]) for o in inbox["offers"]], [(1, 1), (2, 1)])
-        self.assertRegex(inbox["receipt_no"], r"^QI\d{11}$", "ERP 가 매긴 접수번호(FR-15)")
-        again = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", body)[1]
-        self.assertEqual((again["replay"], again["receipt_no"]), (True, inbox["receipt_no"]), "재전송은 같은 접수번호")
-        st, listed = self.vf_buyer("GET", f"/purchase/sites/IC/quote-inbox?request_no={REQ}")
-        self.assertEqual((st, [x["receipt_no"] for x in listed]), (200, [inbox["receipt_no"]]))
-        first = body["offers"][0]
-        changed = {**body, "offers": [{**first, "lines": [{**first["lines"][0], "unit_price_minor": 90000}]}, body["offers"][1]]}
-        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", changed)[0], 409, "같은 키·같은 품의라도 단가가 다르면 거절")
-        self.assertEqual(self.vf_buyer("GET", f"/purchase/sites/IC/purchase-orders?request_no={REQ}")[1], [])
-
-        # 문서 단위 접수: 없는 거래처·라인은 그 문서만 거절
-        st, mixed = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", {"handoff_key": "vf-m", "request_no": REQ, "offers": [
-            {"vendor_code": "V999", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 1, "delivery_on": "2026-12-15"}]},
-            {"vendor_code": "V200", "external_ref": "Q-V200-1", "lines": [{"request_line": 9, "qty": 10, "unit_price_minor": 1, "delivery_on": "2026-12-15"}]}]})
-        self.assertEqual((st, mixed["status"], [r["code"] for r in mixed["results"]]), (201, "rejected", ["UNKNOWN_VENDOR", "UNKNOWN_LINE"]), mixed)
-
-        # 같은 거래처의 재견적은 revision 2, 새 접수번호. 같은 견적 번호는 다시 쌓지 않는다
-        v100 = {"vendor_code": "V100", "vendor_name": "한맥위생", "external_ref": "Q-V100-2", "lines": [{"request_line": 1, "qty": 10, "unit_price_minor": 91000, "delivery_on": "2026-12-15"}]}
-        st, second = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", {"handoff_key": "vf-2", "request_no": REQ, "note": "V100 단가 조정", "offers": [v100]})
-        self.assertEqual((st, second["offers"][0]["revision"], second["note"]), (201, 2, "V100 단가 조정"), second)
-        self.assertNotEqual(second["receipt_no"], inbox["receipt_no"])
-        st, again2 = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", {"handoff_key": "vf-2b", "request_no": REQ, "offers": [v100]})
-        self.assertEqual((again2["results"][0]["replay"], again2["offers"][0]["revision"], again2["offers"][0]["lines"][0]["unit_price_minor"]), (True, 2, 91000))
-        bad = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", {"handoff_key": "vf-2c", "request_no": REQ,
-                                                                       "offers": [{**v100, "lines": [{**v100["lines"][0], "unit_price_minor": 1}]}]})[1]
-        self.assertEqual(bad["results"][0]["code"], "EXTERNAL_REF_CONFLICT")
-        self.assertEqual([x["handoff_key"] for x in self.vf_buyer("GET", "/purchase/sites/IC/quote-inbox?external_ref=Q-V100-2")[1]], ["vf-2", "vf-2b", "vf-2c"])
-
-        # 업체선정 결과: 견적한 거래처만, 라인 하나에 하나, 발주는 생기지 않음
-        award = {"award_key": "aw-1", "request_no": REQ, "vendor_code": "V100", "reason": "납기 충족, 조정 단가 최저"}
-        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", {**award, "vendor_code": "V300"})[0], 400, "견적 없는 거래처")
-        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", {**award, "request_lines": [9]})[0], 400, "견적에 없는 라인")
-        st, aw = self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", award)
-        self.assertEqual((st, aw["quote_receipt_no"], aw["request_lines"]), (201, again2["receipt_no"], [1]), "그 거래처의 마지막 견적, 견적한 라인 전부")
-        self.assertRegex(aw["receipt_no"], r"^QA\d{11}$")
-        self.assertTrue(self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", award)[1]["replay"])
-        self.assertEqual(self.vf_buyer("POST", "/purchase/sites/IC/quote-awards", {**award, "award_key": "aw-2", "vendor_code": "V200"})[0], 409, "1번 라인은 이미 선정")
-        late = self.vf_buyer("POST", "/purchase/sites/IC/quote-inbox", {**body, "handoff_key": "vf-3"})[1]
-        self.assertEqual([r["code"] for r in late["results"]], ["LINE_AWARDED", "LINE_AWARDED"], "선정 끝난 라인의 견적은 받지 않는다")
-        self.assertEqual([a["receipt_no"] for a in self.vf_buyer("GET", f"/purchase/sites/IC/quote-awards?request_no={REQ}")[1]], [aw["receipt_no"]])
-        self.assertEqual(self.vf_buyer("GET", f"/purchase/sites/IC/purchase-orders?request_no={REQ}")[1], [], "선정만 기록, 발주 없음")
-
         # 단가 출처 규칙
         def po(lines, vendor="V100"):
             return self.buyer("POST", "/purchase/sites/IC/purchase-orders", {"vendor_code": vendor, "ordered_on": "2026-12-07", "lines": lines})

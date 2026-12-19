@@ -138,7 +138,7 @@ function Mail({ card: c, busy, held, panel, onAct, onPanel }: Props & { card: Ex
 const lawLevel = { 위험: 'risk', 주의: 'warn', '판단 불가': 'unk', '해당 없음': 'ok' } as const
 
 export function CardView(p: Props) {
-  const { card: c, busy, held, panel, onAct, onSend, onPanel } = p
+  const { card: c, busy, panel, onAct, onSend, onPanel } = p
   switch (c.type) {
     case 'kv':
       if (!c.rows.some((r) => r.status)) return <Card title={c.title} meta={c.meta}><div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div></Card>
@@ -160,9 +160,9 @@ export function CardView(p: Props) {
     case 'erp_item':
     case 'bundle':
       return (
-        <Card title={c.title} meta={c.meta} className={c.type === 'bundle' && !c.done ? 'decide' : ''}>
+        <Card title={c.title} meta={c.meta}>
           <div className="card-body"><KV rows={c.rows.map((r) => [r.label, r.value, r.note])} /></div>
-          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} blocked={(a) => c.type === 'bundle' && !!held && a.id === 'approve'} note={c.type === 'bundle' ? held ? '보류 중이라 보낼 수 없어요.' : 'ERP는 견적을 받기만 하고, 발주는 ERP 담당자가 확정해요.' : undefined} />
+          <Actions actions={c.actions} done={c.done} busy={busy} stamp={stamp} onPress={(a) => onAct(c.id, a.id)} blocked={() => c.type === 'bundle'} note={c.type === 'bundle' && !c.done ? '이전 견적 전송 카드입니다. ERP에서 견적을 등록해 주세요.' : undefined} />
         </Card>
       )
     case 'vendors':

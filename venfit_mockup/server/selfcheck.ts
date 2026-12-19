@@ -48,23 +48,12 @@ s.hold = null
 assert.equal(store.quotes().filter((q) => q.requestKey === 'PR-1043').length, 2, '두 곳 회신이 와야 함')
 assert.equal(s.notice, 'reply')
 assert.equal(store.requestWork(s).filter((event) => event.kind === 'replied').length, 2)
-assert.deepEqual(store.summary(s).stage?.completed, [true, true, true, false, false])
+assert.deepEqual(store.summary(s).stage?.completed, [true, true, true, false])
 
 const cmp = await turn('compare_quotes', { request_key: 'PR-1043', line_no: 10 })
 assert.equal((cmp.cards[0] as any).rows.length, 2)
 
-const bundle = await turn('prepare_erp_handoff', { request_key: 'PR-1043', line_no: 10, vendors: ['V14', 'V16'], reason: '단가 우위' })
-s.hold = { reason: 'ERP 전송 대기', at: store.now() }
-await assert.rejects(act(buyer, s, bundle.cards[0].id, 'approve', undefined, emit), /보류 중이라/)
-s.hold = null
-await act(buyer, s, bundle.cards[0].id, 'approve', undefined, emit)
-const result = s.messages.flatMap((m) => m.cards).find((c) => c.type === 'result') as Extract<Card, { type: 'result' }>
-assert.ok(result, 'ERP 전송 결과 카드가 있어야 함')
-assert.equal(result.tone, 'ok', result.rows.map((row) => row.value).join(' · '))
-const receipt = result.rows.find((row) => row.label === '접수번호')?.value
-assert.ok(receipt, 'ERP 접수번호가 있어야 함')
-assert.deepEqual(store.summary(s).stage?.completed, [true, true, true, true, true])
-console.log(`ERP 접수 ${receipt}`)
+assert.deepEqual(store.summary(s).stage?.completed, [true, true, true, true])
 // 요청자: 확인 카드 → 등록 버튼 → VDF에 PR 생성
 const requester = USERS.find((u) => u.role === 'requester')!
 const rs = store.createSession(requester.id)

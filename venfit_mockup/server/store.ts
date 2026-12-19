@@ -105,8 +105,8 @@ export const workOf = (prKey: string): WorkEvent[] => db.sessions.flatMap((other
   .sort((a, b) => a.at.localeCompare(b.at))
 
 function stageOf(s: StoredSession, work: WorkEvent[]): SessionSummary['stage'] {
-  const steps = ['업체 추천', '견적 요청', '업체 회신', '견적 비교', 'ERP 전송']
-  const completed = (['recommended', 'sent', 'replied', 'compared', 'handed_off'] as const)
+  const steps = ['업체 추천', '견적 요청', '업체 회신', '견적 비교']
+  const completed = (['recommended', 'sent', 'replied', 'compared'] as const)
     .map((kind) => work.some((event) => event.kind === kind))
   if (USERS.some((user) => user.id === s.owner && user.role === 'requester')) {
     // 요청자 머리줄은 요청 처리 절차(ERP 등록까지)만. 구매 진행은 물으면 진행 상황 카드로 보여 줌
@@ -169,9 +169,9 @@ export function setNotice(s: StoredSession, notice?: Notice, text?: string) {
   save()
 }
 
-// 아직 처리하지 않은 카드로 알림을 맞춤: 쓰기 승인 카드(ERP 등록·메일 발송·ERP 전송)는 '승인 대기',
+// 아직 처리하지 않은 카드로 알림을 맞춤: 쓰기 승인 카드(ERP 등록·메일 발송)는 '승인 대기',
 // 사람 확인 카드는 '확인 필요'. 안 읽은 업체 회신 알림은 덮지 않음
-const APPROVAL = new Set<Card['type']>(['erp_item', 'mail', 'bundle'])
+const APPROVAL = new Set<Card['type']>(['erp_item', 'mail'])
 export function syncPending(s: StoredSession) {
   if (s.notice === 'reply') return
   const open = s.messages.flatMap((m) => m.cards).filter((c) => 'actions' in c && !c.done)

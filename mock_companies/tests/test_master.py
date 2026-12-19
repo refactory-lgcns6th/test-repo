@@ -29,7 +29,7 @@ class EmptyStartTest(unittest.TestCase):
         store = Store("MOCK_ERP_EMPTY_DB", ROOT / "vdf" / "mail", "unused.sqlite3", "MOCK_ERP_NO_DEMO")
         store.init()
         with store.read() as c:
-            self.assertEqual([r[0] for r in c.execute("SELECT id FROM mail_template ORDER BY id")], ["GEN", "PO", "RFQ"])
+            self.assertEqual([r[0] for r in c.execute("SELECT id FROM mail_template ORDER BY id")], ["PO", "RFQ"])
 
 
 class StaffScreenAndDemoTest(unittest.TestCase):

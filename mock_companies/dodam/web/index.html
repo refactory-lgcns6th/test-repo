@@ -119,14 +119,14 @@
 <section id="print" aria-hidden="true"></section>
 
 <script>
-const MENUS = { PUR_REQ: "청구품의", RFQ: "견적요청", PUR_ORD: "발주", QT_IN: "견적접수", RCV: "입고", QC: "검사", MST: "기준정보" };
+const MENUS = { PUR_REQ: "청구품의", RFQ: "견적요청", PUR_ORD: "발주", RCV: "입고", QC: "검사", MST: "기준정보" };
 const ACTIONS = { read: "조회", create: "등록", approve: "승인", close: "종결", post: "재고반영", manage: "관리" };
 const STATE = { draft: "작성", submitted: "상신", approved: "승인", rejected: "반려" };
 const ORD = { issued: "발행", cancelled: "취소" };
 // 구매관리 화면: [이름, 메뉴, 필요한 행위]. K-ERP 제안서 p.17 구매 흐름 순서
 // 견적요청등록·견적접수비교는 Ven:Fit 가상 고객사 RFQ 작성 정책에 따라 2026-12-07 더했다
 const SCREENS = { reqReg: ["청구품의등록", "PUR_REQ", "read"], reqApv: ["청구품의승인", "PUR_REQ", "approve"], rfqReg: ["견적요청등록", "RFQ", "read"],
-  rfqCmp: ["견적접수비교", "RFQ", "read"], ordReg: ["발주등록", "PUR_ORD", "read"], inbox: ["견적접수", "QT_IN", "read"], rcv: ["입고처리", "RCV", "read"] };
+  rfqCmp: ["견적접수비교", "RFQ", "read"], ordReg: ["발주등록", "PUR_ORD", "read"], rcv: ["입고처리", "RCV", "read"] };
 const DOC_TYPES = { ZMNT: "설비 유지보수 자재", ZCON: "일반 소모품", ZCAP: "설비·자산", ZDEV: "신규 개발 부품" };
 const BASIS = { item: "공통 단가", vendor: "거래처 단가", last_item: "직전 품목", last_vendor: "직전 거래처", quote: "견적" };
 // 기준정보: [이름, 열 목록, 방식]. 열 옵션 key=키, ref=다른 기준정보에서 고름, opt=비워도 됨, bool=예/아니오, milli=1/1000 단위로 저장
@@ -231,7 +231,7 @@ async function draw() {
   document.querySelectorAll("#tree button[data-open]").forEach(b => b.setAttribute("aria-current", b.dataset.open === cur));
   $("#fn").innerHTML = "";
   try {
-    await (cur === "home" ? scrHome() : cur === "m-rfqpol" ? scrRfqPolicy() : cur.startsWith("m-") ? scrMaster(cur.slice(2)) : { reqReg: scrReq, reqApv: scrReq, rfqReg: scrRfq, rfqCmp: scrRfq, ordReg: scrOrd, inbox: scrInbox, rcv: scrRcv }[cur](cur));
+    await (cur === "home" ? scrHome() : cur === "m-rfqpol" ? scrRfqPolicy() : cur.startsWith("m-") ? scrMaster(cur.slice(2)) : { reqReg: scrReq, reqApv: scrReq, rfqReg: scrRfq, rfqCmp: scrRfq, ordReg: scrOrd, rcv: scrRcv }[cur](cur));
   } catch (e) { $("#screen").innerHTML = ""; fail(e); }
   const t = n => $(`.tools [data-tool=${n}]`);
   t("search").disabled = t("close").disabled = cur === "home";
@@ -247,8 +247,7 @@ function scrHome() {
   const box = id => `<button type="button" data-open="${id}" ${can(id) ? "" : "disabled title='권한 없음'"}>${nameOf(id)}</button>`;
   $("#screen").innerHTML = `<div class="pane home"><h2>구매관리 업무흐름</h2>
     <div class="flow">${box("reqReg")}<span>→</span>${box("reqApv")}<span>→</span>${box("rfqReg")}<span>→</span>${box("rfqCmp")}<span>→</span>${box("ordReg")}<span>→</span>${box("rcv")}</div>
-    <div class="flow"><span class="vf">Ven:Fit (외부 API)</span><span>⇢</span>${box("inbox")}<span>⇢</span>${box("ordReg")}</div>
-    <p class="next">외부 연동은 외부 API로 청구품의를 등록·상신하고, 받은 견적과 업체선정 결과를 [견적접수]로 보냅니다. 승인·견적요청·발주·입고는 이 ERP에서 담당자가 합니다.
+    <p class="next">공급사 회신은 [견적접수비교]에서 견적요청서에 등록합니다.
       단가표가 있는 품목은 견적요청 없이 바로 발주해도 됩니다.
       왼쪽 메뉴나 위 상자를 누르면 화면이 탭으로 열립니다.</p>
     ${has("MST", "manage") ? `<h2>기준정보 등록 순서</h2><div class="flow">${Object.keys(MNAME).map(e => box("m-" + e)).join("<span>→</span>")}</div>` : ""}</div>`;
@@ -287,7 +286,7 @@ function reqNext(r) {
   const left = r.lines.reduce((a, l) => a + l.remaining, 0);
   return { draft: "작성 중입니다. 상신하면 승인자에게 결재가 올라갑니다.", submitted: "결재 대기 중입니다. [청구품의승인]에서 승인자가 승인 또는 반려합니다.",
     rejected: "반려되었습니다. 내용을 확인해 다시 상신할 수 있습니다.",
-    approved: left ? `승인되었습니다. 남은 수량 ${left}을(를) [견적요청등록]으로 거래처에 견적을 받아 발주하거나, 단가표로 [발주등록]에서 바로 발주합니다. Ven:Fit 추천 견적이 오면 [추천견적접수]에 쌓입니다.`
+    approved: left ? `승인되었습니다. 남은 수량 ${left}을(를) [견적요청등록]으로 거래처에 견적을 받아 발주하거나, 단가표로 [발주등록]에서 바로 발주합니다.`
       : "모든 수량을 발주했습니다." }[r.approval_state];
 }
 async function reqDetail(s, apv) {
@@ -377,24 +376,6 @@ function printPO(o) {  // K-ERP 구매 흐름의 발주서 출력. 화면에는 
     ${o.lines.map((l, i) => { const it = item(l.item_code); return `<tr><td>${i + 1}</td><td>${esc(l.item_code)}</td><td>${esc(it.name)}</td><td>${esc(it.spec)}</td><td>${esc(it.uom_code)}</td>
       <td class="num">${l.ordered}</td><td class="num">${won(l.unit_price_minor)}</td><td class="num">${won(l.amount_minor)}</td></tr>`; }).join("")}
     <tr><th colspan="7">공급가액 합계 (부가세 별도)</th><td class="num"><b>${won(o.supply_amount_minor)}원</b></td></tr></table>`;
-}
-
-// ---------- 견적접수 ----------
-async function scrInbox(id) {
-  const s = S_(id), [all, awards] = await Promise.all([api("GET", `/purchase${S()}/quote-inbox`), api("GET", `/purchase${S()}/quote-awards`)]);
-  const rows = qf(all, s, h => h.request_no), h = rows.find(x => x.handoff_key === s.sel), aws = h ? awards.filter(a => a.request_no === h.request_no) : [];
-  cache.inbox = rows;
-  layout(qCond(s, "청구품의"), `<h2>견적 접수 (${rows.length}건)</h2>` + grid([["접수번호", h => esc(h.receipt_no)], ["청구품의", h => esc(h.request_no)], ["접수일시", h => esc(h.received_at)],
-    ["거래처", h => h.offers.map(o => `${esc(o.vendor_code)}${o.revision > 1 ? ` rev${o.revision}` : ""}`).join(", ")]], rows, h => h.handoff_key, true, s.sel, "아직 접수한 견적이 없습니다."),
-    h ? `<h2>견적 접수 ${esc(h.receipt_no)}</h2>` + fields([["청구품의", esc(h.request_no)], ["보낸 사번", esc(h.sender_emp)], ["접수일시", esc(h.received_at)], ["비고", esc(h.note) || "-"],
-        ["업체선정", aws.length ? aws.map(a => `라인 ${a.request_lines.join(",")} ${esc(a.vendor_code)} (${esc(a.receipt_no)}) · ${esc(a.reason)}`).join("<br>") : "아직 없음"]])
-      + h.results.filter(r => r.status === "rejected").map(r => `<p class="next">거절: ${esc(r.vendor_code || "-")} ${esc(r.code)} · ${esc(r.message)}</p>`).join("")
-      + `<p class="next">외부 소싱에서 받은 거래처 견적입니다. 접수만 하며, 발주는 담당자가 [발주등록]에서 작성합니다.</p>`
-      + h.offers.map(o => `<h2>${esc(o.vendor_code)} ${esc(o.vendor_name)} <small class="muted">rev${o.revision} ${esc(o.source_ref)}</small>
-        ${has("PUR_ORD", "create") ? btn("from-offer", "이 거래처로 발주 작성", `data-seq="${o.seq}"`) : ""}</h2>`
-        + grid([["품의 라인", l => l.request_line, "num"], ["품목", l => esc(l.item_code)], ["수량", l => l.offered, "num"], ["단가", l => won(l.unit_price_minor), "num"],
-          ["납기", l => esc(l.delivery_on)]], o.lines, l => l.request_line)).join("")
-      : hint("왼쪽 목록에서 견적 접수 건을 고릅니다. 외부 API로 받은 견적이 쌓입니다."));
 }
 
 // ---------- 견적요청등록 · 견적접수비교 (Ven:Fit 가상 고객사 RFQ 작성 정책, 정책 표는 서버의 /rfq-policy) ----------
@@ -670,11 +651,6 @@ document.addEventListener("click", e => {
     "close-req": () => closeDialog("req", s.sel),
     "close-ord": () => closeDialog("ord", s.sel),
     "to-order": () => { Object.assign(S_("ordReg"), { sel: "new", prefill: { request: s.sel } }); openScreen("ordReg").catch(fail); },
-    "from-offer": () => {
-      const h = cache.inbox.find(x => x.handoff_key === s.sel), o = h.offers.find(x => x.seq === +d.seq);
-      Object.assign(S_("ordReg"), { sel: "new", prefill: { request: h.request_no, vendor: o.vendor_code, qty: Object.fromEntries(o.lines.map(l => [l.request_line, l.offered])) } });
-      openScreen("ordReg").catch(fail);
-    },
     "po-print": () => { printPO(cache.order); window.print(); },
     inspect: () => run(() => api("POST", `/receiving${S()}/receipts/${no}/${line}/${d.rno}/inspection`,
       { accepted: +row.querySelector("[name=acc]").value, rejected: +row.querySelector("[name=rej]").value, reject_reason: row.querySelector("[name=why]").value }), "검사 결과를 등록했습니다."),

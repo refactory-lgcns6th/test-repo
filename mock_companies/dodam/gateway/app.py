@@ -17,10 +17,6 @@ VENFIT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET", r"/purchase/sites/[^/]+/approval-requests(/[^/]+)?"),
     ("POST", r"/purchase/sites/[^/]+/approval-requests"),
     ("POST", r"/purchase/sites/[^/]+/approval-requests/[^/]+/submit"),
-    ("GET", r"/purchase/sites/[^/]+/quote-inbox"),
-    ("POST", r"/purchase/sites/[^/]+/quote-inbox"),
-    ("GET", r"/purchase/sites/[^/]+/quote-awards"),
-    ("POST", r"/purchase/sites/[^/]+/quote-awards"),
     ("GET", r"/purchase/sites/[^/]+/purchase-orders"),
 )]
 

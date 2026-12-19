@@ -1,8 +1,8 @@
-// 카드 버튼 처리: 쓰기 동작(ERP 등록·메일 발송·ERP 전송)은 여기서만 일어난다. 끝나면 결과를 모델에 알려 다음 말을 잇게 한다.
+// 카드 버튼 처리: 쓰기 동작(ERP 등록·메일 발송)은 여기서만 일어난다. 끝나면 결과를 모델에 알려 다음 말을 잇게 한다.
 import type { Card, User } from '../shared/contract.ts'
 import { mmdd, runTurn, tools, won, type Emit } from './agent.ts'
 import { addMessage, addOutbox, addQuote, findCard, findSession, newId, now, outbox, quotes, replaceCard, recordWork, save, setNotice, type StoredSession } from './store.ts'
-import { ErpError, vdf, VDF_WEB } from './vdf.ts'
+import { ErpError, vdf } from './vdf.ts'
 import { BUYER } from './accounts.ts'
 import { queueRecommendation } from './recommendations.ts'
 import { readFileSync } from 'node:fs'
@@ -19,7 +19,8 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
   const hit = findCard(s, cardId)
   if (!hit) throw new Error('카드를 찾지 못했어요.')
   const { msg, card } = hit
-  if (action === 'approve' && (card.type === 'mail' || card.type === 'bundle')) {
+  if (card.type === 'bundle') throw new Error('이전 견적 전송 카드는 종료됐어요. ERP에서 견적을 등록해 주세요.')
+  if (action === 'approve' && card.type === 'mail') {
     if (user.role !== 'buyer') throw new Error('구매 담당자만 승인할 수 있어요.')
     if (s.hold) throw new Error('보류 중이라 보낼 수 없어요.')
   }
@@ -132,22 +133,6 @@ export async function act(user: User, s: StoredSession, cardId: string, action: 
     const openMails = s.messages.find((m) => m.id === msg.id)!.cards.filter((c) => c.type === 'mail' && !c.done)
     if (!openMails.length) return runTurn(user, s, '[화면 조작] 이 카드의 메일 승인·거절을 모두 마쳤어요. 보낸 곳과 회신 기한을 짧게 알리고, 회신이 오면 알려 준다고 해 주세요.', emit)
     return
-  }
-
-  if (card.type === 'bundle') {
-    if (action === 'reject') { update({ ...card, done }); return runTurn(user, s, '[화면 조작] 사용자가 최종 견적 묶음을 거절했어요. ERP로 보내지 않았어요. 다음에 할 일을 물어봐 주세요.', emit) }
-    try {
-      const h = await vdf.handoff(user, p)
-      update({ ...card, done: { ...done, label: '승인함' } })
-      recordWork(s, { kind: 'approved', label: `${card.title} 승인 · ${user.name}`, cardId })
-      recordWork(s, { kind: 'handed_off', label: `ERP 전송 · ${h.receipt_no}`, cardId })
-      emit({ type: 'message', message: addMessage(s, { role: 'assistant', text: 'VDF ERP에 보냈어요.', mascot: 'completed', cards: [{ id: newId('c'), type: 'result', title: 'ERP 전송 결과', tone: 'ok', rows: [{ label: 'PR', value: h.request_key }, { label: '접수번호', value: h.receipt_no }, { label: '받은 시각', value: new Date(h.received_at.replace(' ', 'T') + 'Z').toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) } /* VDF는 UTC로 줌 */, { label: '견적', value: `${p.offers.length}건 · 순위대로` }], note: 'ERP는 견적을 받기만 하고, 발주는 ERP 구매 담당자가 확정해요.', link: { label: 'VDF ERP에서 보기', href: VDF_WEB } }] }) })
-      return runTurn(user, s, `[화면 조작] 사용자가 승인해 ERP 전송을 마쳤어요(접수번호 ${h.receipt_no}). 마무리 인사와 남은 일을 제안해 주세요.`, emit)
-    } catch (e) {
-      if (!(e instanceof ErpError)) throw e
-      emit({ type: 'message', message: addMessage(s, { role: 'assistant', text: 'ERP가 받지 않았어요.', mascot: 'error', cards: [{ id: newId('c'), type: 'result', title: 'ERP 전송 결과', tone: 'fail', rows: [{ label: '사유', value: e.message }, { label: '보낸 범위', value: `${p.request_key} · 견적 ${p.offers.length}건` }], note: '승인 카드는 그대로 두었어요. 원인을 고친 뒤 다시 승인할 수 있어요.', link: { label: 'VDF ERP 열기', href: VDF_WEB } }] }) })
-      return
-    }
   }
 
   if (card.type === 'human_check') {

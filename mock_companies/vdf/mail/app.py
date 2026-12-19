@@ -1,7 +1,4 @@
-"""VDF디스플레이 메일 서비스: 견적요청·발주서·일반 업무 메일 초안, 발송 승인, 로컬 발송 큐(스텁).
-
-메일은 업무 문서에 붙는다. 견적요청(RFQ)·발주서(PO)는 발송 건(purchase.order)에, 일반 업무 메일(GEN)은 구매요청(purchase.request)에 붙는다.
-S/4HANA 출력 관리처럼 문서 기준으로 보내고, 공급사 회신은 받은 메일에서 원래 메일과 문서로 찾아간다.
+"""VDF디스플레이 메일 서비스: 견적요청 메일 초안, 발송 승인, 로컬 발송 큐(스텁).
 
 실제 SMTP 발송은 하지 않는다. dispatch 의 outcome 으로 성공·실패를 흉내 낸다.
 첫 발송이 성공하면 MailDispatched 이벤트로 구매 서비스에 알린다(RFQ 문서 draft → sent).
@@ -48,10 +45,8 @@ def load_doc(c, user, doc_id: str) -> dict:
 
 
 def doc_view(c, d: dict) -> dict:
-    out = {k: d[k] for k in ("id", "author", "template", "subject", "body", "attachment_id", "recipient", "revision", "state")}
-    out["order_id"] = d["res_id"] if d["res_model"] == "purchase.order" else None
-    out["request_key"] = f"PR-{d['res_id']}" if d["res_model"] == "purchase.request" else None
-    out["supplier"] = d["partner"]
+    out = {k: d[k] for k in ("id", "res_id", "author", "template", "subject", "body", "attachment_id", "recipient", "revision", "state")}
+    out["order_id"] = out.pop("res_id")
     out["deliveries"] = rows(c.execute("SELECT recipient, approval_key, revision, status FROM mail_delivery WHERE company_id=? AND message_id=?", (d["company_id"], d["id"])))
     out["attempts"] = rows(c.execute("SELECT recipient, attempt, outcome, happened_at FROM mail_attempt WHERE company_id=? AND message_id=? ORDER BY attempt", (d["company_id"], d["id"])))
     out["replies"] = c.execute("SELECT COUNT(*) FROM mail_inbound WHERE company_id=? AND reply_to=?", (d["company_id"], d["id"])).fetchone()[0]
@@ -84,14 +79,11 @@ def templates(req):
 
 @app.route("POST", "/documents")
 def create_draft(req):
-    """메일 초안. 수신자는 거래처 담당자 이메일로 채운다.
-    - order_id: 발송 건 메일. template=RFQ(기본)는 견적요청 중인 문서에, template=PO 는 발주 확정된 문서에만 쓴다.
-    - request_key + supplier: 구매요청에 붙는 일반 업무 메일(template=GEN). subject·body 필수."""
+    """RFQ 문서(order_id)에 대한 메일 초안. 수신자는 거래처 담당자 이메일로 채운다.
+    template=RFQ(기본)는 견적요청 중인 문서에, template=PO 는 발주 확정된 문서에만 쓴다."""
     user = resolve_user(req)
     require_role(user, "buyer")
     data = req.json
-    if data.get("request_key") and not data.get("order_id"):
-        return create_request_mail(user, data)
     (order_id,) = need(data, "order_id")
     st, order = call(URLS["purchase"], "GET", f"/internal/purchase-orders/{order_id}", {"X-Erp-User": user.header})
     if st != 200:
@@ -112,45 +104,18 @@ def create_draft(req):
                 "rfq": order.get("rfq_text", "")}
         subject = data.get("subject") or tpl["subject"].format(**fill)
         body = data.get("body") or tpl["body"].format(**fill)
-        cur = c.execute("INSERT INTO mail_document(company_id,res_model,res_id,partner,author,plant_code,template,subject,body,attachment_id,recipient) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                        (user.company, "purchase.order", int(order_id), order["supplier"], user.login, user.plant, template_id, subject, body,
-                         data.get("attachment_id"), data.get("recipient") or contact["email"]))
-        return 201, doc_view(c, load_doc(c, user, str(cur.lastrowid)))
-
-
-def create_request_mail(user, data: dict):
-    """구매요청에 붙는 일반 업무 메일 초안(GEN). 견적요청서 문서가 없는 연락(재문의, 독촉, 조건 문의 등)에 쓴다.
-    무엇을 쓰는지는 보내는 사람이 정하고, ERP 는 서명을 붙여 문서에 남기고 같은 승인·발송 절차로 보낸다."""
-    key, supplier, subject, body = need(data, "request_key", "supplier", "subject", "body")
-    if data.get("template", "GEN") != "GEN":
-        raise HttpError(400, "구매요청에는 일반 업무 메일(GEN)만 붙일 수 있습니다. 견적요청·발주서 메일은 발송 건(order_id)에 씁니다.")
-    st, pr = call(URLS["purchase"], "GET", f"/purchase-requests/{key}", {"X-Erp-User": user.header})
-    if st != 200:
-        raise HttpError(404 if st == 404 else 502, "구매요청을 찾을 수 없습니다.")
-    st, contact = master(f"/internal/contacts/{user.company}/{supplier}/{data.get('contact', 'S1')}")
-    if st != 200:
-        raise HttpError(400, f"ERP 에 없는 공급사·담당자입니다: {supplier}")
-    with store.write() as c:
-        tpl = one(c.execute("SELECT * FROM mail_template WHERE company_id=? AND id='GEN'", (user.company,)))
-        fill = {"subject": subject, "body": body, "vendor_name": contact.get("vendor_name", supplier)}
-        cur = c.execute("INSERT INTO mail_document(company_id,res_model,res_id,partner,author,plant_code,template,subject,body,attachment_id,recipient) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                        (user.company, "purchase.request", int(str(pr["request_key"]).removeprefix("PR-")), supplier, user.login, user.plant, "GEN",
-                         tpl["subject"].format(**fill), tpl["body"].format(**fill), data.get("attachment_id"), data.get("recipient") or contact["email"]))
+        cur = c.execute("INSERT INTO mail_document(company_id,res_id,author,plant_code,template,subject,body,attachment_id,recipient) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (user.company, int(order_id), user.login, user.plant, template_id, subject, body, data.get("attachment_id"), data.get("recipient") or contact["email"]))
         return 201, doc_view(c, load_doc(c, user, str(cur.lastrowid)))
 
 
 @app.route("GET", "/documents")
 def list_docs(req):
-    """보낸 메일(초안 포함) 목록. order_id 는 그 발송 건·발주의 메일만, request_key 는 그 구매요청의 일반 업무 메일만, supplier 는 그 공급사로 간 메일만."""
+    """보낸 메일(초안 포함) 목록. 직원용 화면에서 쓴다. order_id 를 주면 그 구매 문서(RFQ 발송 건·발주)의 메일만."""
     user = resolve_user(req)
     sql, args = "SELECT * FROM mail_document WHERE company_id=? AND plant_code=?", [user.company, user.plant]
     if "order_id" in req.query:
-        sql += " AND res_model='purchase.order' AND res_id=?"; args.append(int(req.query["order_id"]) if req.query["order_id"].isdigit() else -1)
-    if req.query.get("request_key"):
-        raw = req.query["request_key"].upper().removeprefix("PR-")
-        sql += " AND res_model='purchase.request' AND res_id=?"; args.append(int(raw) if raw.isdigit() else -1)
-    if req.query.get("supplier"):
-        sql += " AND partner=?"; args.append(req.query["supplier"])
+        sql += " AND res_id=?"; args.append(int(req.query["order_id"]) if req.query["order_id"].isdigit() else -1)
     with store.read() as c:
         return [doc_view(c, d) for d in rows(c.execute(sql + " ORDER BY id", args))]
 
@@ -227,30 +192,24 @@ def dispatch(req):
             c.execute("INSERT INTO mail_attempt(company_id,message_id,recipient,attempt,outcome) VALUES (?,?,?,?,?)", (user.company, d["id"], dl["recipient"], n, outcome))
             c.execute("UPDATE mail_delivery SET status=? WHERE company_id=? AND message_id=? AND recipient=?", (outcome, user.company, d["id"], dl["recipient"]))
             first_success = first_success or outcome == "accepted"
-        if first_success and d["res_model"] == "purchase.order":  # 발송 건을 sent 로 바꾸는 알림. 구매요청 메일은 문서 상태를 바꾸지 않는다.
+        if first_success:
             emit(c, "vdf.mail.events", "MailDispatched", d["res_id"],
                  {"company": user.company, "plant": user.plant, "login": user.login, "order_id": d["res_id"], "message_id": d["id"]})
         return doc_view(c, load_doc(c, user, req.params["doc_id"]))
 
 
-INBOX = ("SELECT i.id, i.reply_to, d.template AS reply_to_template, d.subject AS reply_to_subject, i.res_id AS order_id, "
-         "CASE WHEN d.res_model='purchase.request' THEN 'PR-' || d.res_id END AS request_key, d.partner AS supplier, i.sender, i.sender_name, "
+INBOX = ("SELECT i.id, i.reply_to, d.template AS reply_to_template, d.subject AS reply_to_subject, i.res_id AS order_id, i.sender, i.sender_name, "
          "i.subject, i.body, i.attachment_name, i.received_at, i.read_at FROM mail_inbound i LEFT JOIN mail_document d ON d.id=i.reply_to "
          "WHERE i.company_id=? AND i.plant_code=?")
 
 
 @app.route("GET", "/inbox")
 def inbox(req):
-    """받은 메일(공급사 회신), 최근 것부터. order_id·request_key·supplier 로 원래 메일이 붙은 문서·공급사의 회신만 볼 수 있다."""
+    """받은 메일(공급사 회신), 최근 것부터. order_id 를 주면 그 구매 문서의 회신만."""
     user = resolve_user(req)
     sql, args = INBOX, [user.company, user.plant]
     if "order_id" in req.query:
         sql += " AND i.res_id=?"; args.append(int(req.query["order_id"]) if req.query["order_id"].isdigit() else -1)
-    if req.query.get("request_key"):
-        raw = req.query["request_key"].upper().removeprefix("PR-")
-        sql += " AND d.res_model='purchase.request' AND d.res_id=?"; args.append(int(raw) if raw.isdigit() else -1)
-    if req.query.get("supplier"):
-        sql += " AND d.partner=?"; args.append(req.query["supplier"])
     with store.read() as c:
         return rows(c.execute(sql + " ORDER BY i.received_at DESC, i.id DESC", args))
 
